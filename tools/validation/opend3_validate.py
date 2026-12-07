@@ -156,6 +156,9 @@ PENDING_TESTS = {
         "one launch plays all 27 maps in about 22 minutes with a window parked off the desktop, "
         "so it is run by hand, not by a profile"
     ),
+    "console_presentation_contract.py": (
+        "roadmap MENU-01: it imports upstream's `tools/ui/retained_keyboard.py`, which builds on `retained_mp_menus.py` and reads Quake 4's `src/game/MultiplayerGame.h`; `baseod3` ships no `guis/console.rui` (upstream's `tools/ui/retained_console.py` writes Quake 4's) and no on-screen keyboard, so the console stays classic. The native `ConsolePresentationTest.cpp` still runs"
+    ),
     "content_pack_release_tests.py": (
         "roadmap PLAT-04: tests the release packager, installer and update archives, which still expect upstream's `pak1.pk4` light-grid pack and GitHub release workflow"
     ),
@@ -171,11 +174,17 @@ PENDING_TESTS = {
     "renderer_budget_contract.py": (
         "roadmap GFX-03: the per-map renderer budgets, which name Quake 4 maps until Doom 3 budgets are declared"
     ),
+    "renderer_md5_refinement.py": (
+        "roadmap GFX-07: the runtime qualification of upstream's `r_md5Subdivision`, which drives Quake 4 maps (`mp/q4dm1`, `game/mcc_landing`)"
+    ),
     "renderer_gles_symbol_closure.py": (
         "roadmap PLAT-03: the OpenGL ES module calls `R_ARBProgramUsesInteractionInputs` and `R_LoadARBProgramsForStartup`, which live only in `draw_arb2.cpp`, excluded from that module; openPREY's `gles_Backend.cpp` has stubs that openD3's lacks"
     ),
+    "renderer_vulkan_ray_tracing.py": (
+        "roadmap GFX-07: the baseline and qualification runs of upstream's Vulkan `r_rayTracing`, by hand with `baseline` or `qualify`; its scenes are Quake 4 maps (`mp/q4dm1`, `game/airdefense1`, `game/mcc_landing` and others)"
+    ),
     "renderer_vulkan_shadow_compatibility.py": (
-        "a merge gap: the `d8aacfccc` sync did not bring upstream's shadow-map shader changes into `content/baseod3/pak0/glprogs` (`dof.fs` and `dof.vs` are missing, `shadow_interaction.*` and `shadow_point_interaction.fs` are stale), which need a three-way merge with openD3's stock-specular site"
+        "roadmap GFX-03: it imports `renderer_gameplay_benchmark.py`, retired by QA-02 because its scenes were Prey and Quake 4 maps. The shader gap it was first held for closed with the `dd7c826e5` sync"
     ),
     "server_browser_contract.py": (
         "a Game Browser defect: `ServerScan.cpp` filters on Quake 4's game types (\"DM\", \"Arena CTF\" and so on; id's list is Deathmatch, Tourney, Team DM, Last Man, CTF) and labels them with 16 Quake 4 string ids that no Doom 3 or openD3 table defines"

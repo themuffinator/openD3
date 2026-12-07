@@ -491,6 +491,9 @@ void						FS_RaiseDeferredContentPackFailure( void );
 // openD3 MP-22: every pack on the search path as "<game dir>/<pack>:<checksum>",
 // in search order, for a demo to record what its game data came from.
 void						FS_ListLoadedPacks( idStrList &entries );
+// Verify a downloaded pk4's checksum before mounting it on searchPaths so a
+// mismatched download is closed and unmounted immediately and can be deleted.
+int							FS_AddVerifiedZipFile( const char *path, int expectedChecksum );
 
 /*
 ================================================

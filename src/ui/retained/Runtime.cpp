@@ -981,7 +981,9 @@ public:
 		bool textOpacity=false;
 		std::vector<Filter*> maskFilters;
 		for (auto handle : filters) {
-			auto& filter = *reinterpret_cast<Filter*>(handle);
+			auto* filterPtr = reinterpret_cast<Filter*>(handle);
+			if (!filterPtr) continue;
+			auto& filter = *filterPtr;
 			opacity *= filter.opacitySource ? *filter.opacitySource : filter.opacity;
 			if (filters.size()==1) { opacitySource=filter.opacitySource; textOpacity=filter.textOpacity; }
 			if (filter.mask || filter.recording) {
@@ -1202,7 +1204,8 @@ private:
 		std::vector<RecordedDraw> output;
 		for (const auto& image:images) {
 			const auto& quad=image.Vertices();
-			if (!additiveImages.count(image.texture) || quad.size()!=4 || image.Indices()!=std::vector<int>{0,1,2,0,2,3}) return false;
+			static const std::vector<int> quadIndices{0,1,2,0,2,3};
+			if (!additiveImages.count(image.texture) || quad.size()!=4 || image.Indices()!=quadIndices) return false;
 			const auto& a=quad[0]; const auto& b=quad[1]; const auto& c=quad[3];
 			const float bx=b.x-a.x, by=b.y-a.y, cx=c.x-a.x, cy=c.y-a.y, determinant=bx*cy-by*cx;
 			if (std::abs(determinant)<1e-6f || std::abs(quad[2].x-b.x-c.x+a.x)>.001f ||
@@ -1510,14 +1513,18 @@ public:
 	}
 	void Close(Rml::FileHandle handle) override { delete reinterpret_cast<File*>(handle); }
 	size_t Read(void* buffer, size_t size, Rml::FileHandle handle) override {
-		auto& file = *reinterpret_cast<File*>(handle);
+		auto* filePtr = reinterpret_cast<File*>(handle);
+		if (!filePtr || !buffer || size == 0 || filePtr->position >= filePtr->data.size()) return 0;
+		auto& file = *filePtr;
 		size = std::min(size, file.data.size() - file.position);
 		if (size) std::memcpy(buffer, file.data.data() + file.position, size);
 		file.position += size;
 		return size;
 	}
 	bool Seek(Rml::FileHandle handle, long offset, int origin) override {
-		auto& file = *reinterpret_cast<File*>(handle);
+		auto* filePtr = reinterpret_cast<File*>(handle);
+		if (!filePtr) return false;
+		auto& file = *filePtr;
 		if (origin != SEEK_SET && origin != SEEK_CUR && origin != SEEK_END) return false;
 		const auto base = static_cast<std::int64_t>(origin == SEEK_SET ? 0 : origin == SEEK_CUR ? file.position : file.data.size());
 		const auto position = base + static_cast<std::int64_t>(offset);
@@ -1525,7 +1532,10 @@ public:
 		file.position = static_cast<size_t>(position);
 		return true;
 	}
-	size_t Tell(Rml::FileHandle handle) override { return reinterpret_cast<File*>(handle)->position; }
+	size_t Tell(Rml::FileHandle handle) override {
+		auto* filePtr = reinterpret_cast<File*>(handle);
+		return filePtr ? filePtr->position : 0;
+	}
 private:
 	Host& host;
 };
@@ -1583,10 +1593,15 @@ public:
 			face->size = size;
 			face->metrics = {size, metrics.ascent, metrics.descent, metrics.lineSpacing, metrics.xHeight,
 				metrics.descent * .5f, std::max(1.f, size / 16.f), false};
+			liveFaces[reinterpret_cast<std::uintptr_t>(face.get())] = face.get();
 		}
 		return reinterpret_cast<Rml::FontFaceHandle>(face.get());
 	}
-	const Rml::FontMetrics& GetFontMetrics(Rml::FontFaceHandle handle) override { return reinterpret_cast<Face*>(handle)->metrics; }
+	const Rml::FontMetrics& GetFontMetrics(Rml::FontFaceHandle handle) override {
+		static const Rml::FontMetrics emptyMetrics{};
+		const auto it = liveFaces.find(static_cast<std::uintptr_t>(handle));
+		return it != liveFaces.end() ? it->second->metrics : emptyMetrics;
+	}
 	// A 'pre' line reaches the engine with its line break, and a control
 	// character has no glyph: it draws nothing and takes no room, rather than
 	// the face's missing-glyph mark.
@@ -1598,9 +1613,9 @@ public:
 	// font submission. Unknown/released handles and non-editable strings fail
 	// without dereferencing a stale face or changing the legacy streaming path.
 	std::shared_ptr<const TextRun> QueryRun(std::uintptr_t handle, std::string_view string, float letterSpacing) {
-		const Face* face = nullptr;
-		for (const auto& item : faces) if (reinterpret_cast<std::uintptr_t>(item.second.get()) == handle) { face = item.second.get(); break; }
-		if (!face) return {};
+		const auto it = liveFaces.find(handle);
+		if (it == liveFaces.end()) return {};
+		const Face* face = it->second;
 		std::string error;
 		return runs.Get(handle, string, letterSpacing,
 			[&](std::uint32_t codepoint) { return Lookup(*face, codepoint); }, error);
@@ -1608,7 +1623,9 @@ public:
 	int GetStringWidth(Rml::FontFaceHandle handle, Rml::StringView string, const Rml::TextShapingContext& shaping, Rml::Character) override {
 		const std::string_view text(string.begin(), string.size());
 		if (const auto run = QueryRun(handle, text, shaping.letter_spacing)) return run->roundedWidth;
-		const auto& face = *reinterpret_cast<Face*>(handle);
+		const auto it = liveFaces.find(static_cast<std::uintptr_t>(handle));
+		if (it == liveFaces.end()) return 0;
+		const auto& face = *it->second;
 		const float width = WalkTextRun(text, shaping.letter_spacing,
 			[&](std::uint32_t codepoint) { return Lookup(face, codepoint); });
 		return static_cast<int>(std::lround(width));
@@ -1618,12 +1635,17 @@ public:
 		const Rml::TextShapingContext& shaping, Rml::TexturedMeshList& meshes) override {
 		const std::string_view text(string.begin(), string.size());
 		std::string lastMaterial;
-		const auto emit = [&](const TextRunGlyph& record) {
+		const auto emit = [&](const TextRunGlyph& record, std::size_t reserveGlyphs = 0) {
 			const auto& glyph = record.glyph;
 			if (!glyph.material.empty() && glyph.width > 0 && glyph.height > 0) {
 				if (meshes.empty() || lastMaterial != glyph.material) {
 					meshes.push_back({{}, manager.LoadTexture("material:" + glyph.material)});
 					lastMaterial = glyph.material;
+					if (reserveGlyphs > 0) {
+						auto& newMesh = meshes.back().mesh;
+						newMesh.vertices.reserve(reserveGlyphs * 4);
+						newMesh.indices.reserve(reserveGlyphs * 6);
+					}
 				}
 				auto& mesh = meshes.back().mesh;
 				const int base = static_cast<int>(mesh.vertices.size());
@@ -1635,21 +1657,39 @@ public:
 			}
 		};
 		if (const auto run = QueryRun(handle, text, shaping.letter_spacing)) {
-			for (const auto& record : run->glyphs) emit(record);
+			const auto& glyphs = run->glyphs;
+			for (std::size_t i = 0; i < glyphs.size(); ++i) {
+				const auto& g = glyphs[i].glyph;
+				std::size_t batchCount = 0;
+				if (!g.material.empty() && g.width > 0 && g.height > 0 && (meshes.empty() || lastMaterial != g.material)) {
+					batchCount = 1;
+					for (std::size_t j = i + 1; j < glyphs.size(); ++j) {
+						const auto& ng = glyphs[j].glyph;
+						if (ng.material.empty() || ng.width <= 0 || ng.height <= 0) continue;
+						if (ng.material != g.material) break;
+						++batchCount;
+					}
+				}
+				emit(glyphs[i], batchCount);
+			}
 			return run->roundedWidth;
 		}
-		const auto& face = *reinterpret_cast<Face*>(handle);
+		const auto it = liveFaces.find(static_cast<std::uintptr_t>(handle));
+		if (it == liveFaces.end()) return 0;
+		const auto& face = *it->second;
 		const float width = WalkTextRun(text, shaping.letter_spacing,
-			[&](std::uint32_t codepoint) { return Lookup(face, codepoint); }, emit);
+			[&](std::uint32_t codepoint) { return Lookup(face, codepoint); },
+			[&](const TextRunGlyph& record) { emit(record, 0); });
 		return static_cast<int>(std::lround(width));
 	}
-	void ReleaseFontResources() override { runs.Clear(); faces.clear(); }
-	void Shutdown() override { runs.Clear(); faces.clear(); }
+	void ReleaseFontResources() override { runs.Clear(); liveFaces.clear(); faces.clear(); }
+	void Shutdown() override { runs.Clear(); liveFaces.clear(); faces.clear(); }
 private:
 	Host& host;
 	System& system;
 	TextRunCache runs;
 	std::map<std::string, std::unique_ptr<Face>> faces;
+	std::unordered_map<std::uintptr_t, const Face*> liveFaces;
 };
 
 // openD3: a canonical load builds its elements from the model with typed
@@ -1943,7 +1983,23 @@ struct Runtime::Impl {
 	// HUD source can be several MiB; checkpoints must not escape it every time.
 	Motion motion;
 	State state;
-	struct StateSource { std::string id, cvar, view; size_t type; };
+	enum class ViewSourceKind : unsigned char { None, Text, Variant, Device, Keyboard, Mouse, Physical, Target, Aspect, SafeLeft, SafeTop, SafeRight, SafeBottom };
+	static ViewSourceKind ClassifyViewSource(const std::string& view) {
+		if (view.empty()) return ViewSourceKind::None;
+		if (view == "text") return ViewSourceKind::Text;
+		if (view == "variant") return ViewSourceKind::Variant;
+		if (view == "device") return ViewSourceKind::Device;
+		if (view == "keyboard") return ViewSourceKind::Keyboard;
+		if (view == "mouse") return ViewSourceKind::Mouse;
+		if (view == "physical") return ViewSourceKind::Physical;
+		if (view == "target") return ViewSourceKind::Target;
+		if (view == "aspect") return ViewSourceKind::Aspect;
+		if (view == "safeLeft") return ViewSourceKind::SafeLeft;
+		if (view == "safeTop") return ViewSourceKind::SafeTop;
+		if (view == "safeRight") return ViewSourceKind::SafeRight;
+		return ViewSourceKind::SafeBottom;
+	}
+	struct StateSource { std::string id, cvar, view; size_t type; ViewSourceKind viewKind = ViewSourceKind::None; };
 	std::vector<StateSource> stateSources;
 	std::string stateError;
 	std::uint64_t appliedStateRevision = 0;
@@ -2042,19 +2098,25 @@ struct Runtime::Impl {
 	// whether this subject was reached within a group (a tooltip shown
 	// moments before, so this one replaces it at once), and the card's last
 	// placement relative to its containing block.
-	std::string tooltipSubject;
+	std::string tooltipSubject, tooltipEvalSubject, tooltipEvalText;
+	std::uint64_t tooltipEvalRevision = ~std::uint64_t{0};
 	bool tooltipByPointer = false, tooltipShown = false, tooltipQuiet = false, tooltipGroup = false, tooltipPlaced = false;
 	// Focus shows tooltips only once a key or button has moved it: a page
 	// opening on its first control shows none to a player at the mouse.
 	bool tooltipKeyed = false;
 	double tooltipSince = 0, tooltipHidden = -std::numeric_limits<double>::infinity();
+	// A tooltip fading out (TooltipSpec::leave): its state keeps the text
+	// until the exit's end, so the card stays shown while it fades.
+	bool tooltipLeaving = false;
+	double tooltipLeaveEnd = 0;
 	float tooltipLeft = 0, tooltipTop = 0;
 	static constexpr double TooltipPointerSeconds = 0.3, TooltipFocusSeconds = 0.5, TooltipGroupSeconds = 0.3;
 	// Input hides a tooltip until the subject changes, and ends its group.
 	void QuietTooltip() { tooltipQuiet = true; tooltipHidden = -std::numeric_limits<double>::infinity(); }
 	void ResetTooltip() {
-		tooltipSubject.clear(); tooltipByPointer = tooltipShown = tooltipQuiet = tooltipGroup = tooltipPlaced = tooltipKeyed = false;
-		tooltipSince = 0; tooltipHidden = -std::numeric_limits<double>::infinity();
+		tooltipSubject.clear(); tooltipEvalSubject.clear(); tooltipEvalText.clear(); tooltipEvalRevision = ~std::uint64_t{0};
+		tooltipByPointer = tooltipShown = tooltipQuiet = tooltipGroup = tooltipPlaced = tooltipKeyed = tooltipLeaving = false;
+		tooltipSince = 0; tooltipLeaveEnd = 0; tooltipHidden = -std::numeric_limits<double>::infinity();
 	}
 	// A program's focus request that the current layout could not take: its
 	// control appears with the same state change. The next frame's layout
@@ -2424,31 +2486,59 @@ struct Runtime::Impl {
 	void ReadStateSources() {
 		StateValues changes; std::string error;
 		for (const auto& source : stateSources) {
+			const auto previous=state.Variables().find(source.id);
 			StateValue value;
-			if (!source.view.empty()) {
+			if (source.viewKind != ViewSourceKind::None) {
 				// The text size the runtime applies to font lengths, or the safe
 				// area's shape or an inset to it in dp, which a view not yet laid
 				// out keeps from the last.
-				if (source.view == "text") value = static_cast<double>(viewport.TextRatio());
-				else if (source.view == "variant") value = std::string(InterfaceVariantName(viewport.variant));
-				else if (source.view == "device") value = std::string(InterfaceDeviceClassName(viewport.device));
-				else if (source.view == "keyboard") value = viewport.keyboard;
-				else if (source.view == "mouse") value = viewport.mouse;
-				else if (viewport.width <= 0 || viewport.height <= 0) continue;
-				else if (source.view == "physical") value = static_cast<double>(viewport.DpRatio()/Positive(viewport.displayScale));
-				else if (source.view == "target") value = viewport.variant == InterfaceVariant::Touch ?
-					static_cast<double>(TouchTargetDp*Positive(viewport.displayScale)/viewport.DpRatio()) : 0.0;
-				else if (source.view == "aspect") value = static_cast<double>(viewport.SafeWidth())/static_cast<double>(viewport.SafeHeight());
-				else {
-					const float inset = source.view == "safeLeft" ? viewport.safeLeft : source.view == "safeTop" ? viewport.safeTop :
-						source.view == "safeRight" ? viewport.safeRight : viewport.safeBottom;
-					const float extent = static_cast<float>(source.view == "safeLeft" || source.view == "safeRight" ? viewport.width : viewport.height);
+				switch (source.viewKind) {
+				case ViewSourceKind::Text: value = static_cast<double>(viewport.TextRatio()); break;
+				case ViewSourceKind::Variant: {
+					const char* name = InterfaceVariantName(viewport.variant);
+					if (previous != state.Variables().end()) {
+						if (const auto* existing = std::get_if<std::string>(&previous->second); existing && *existing == name) continue;
+					}
+					value = std::string(name);
+					break;
+				}
+				case ViewSourceKind::Device: {
+					const char* name = InterfaceDeviceClassName(viewport.device);
+					if (previous != state.Variables().end()) {
+						if (const auto* existing = std::get_if<std::string>(&previous->second); existing && *existing == name) continue;
+					}
+					value = std::string(name);
+					break;
+				}
+				case ViewSourceKind::Keyboard: value = viewport.keyboard; break;
+				case ViewSourceKind::Mouse: value = viewport.mouse; break;
+				case ViewSourceKind::Physical:
+					if (viewport.width <= 0 || viewport.height <= 0) continue;
+					value = static_cast<double>(viewport.DpRatio()/Positive(viewport.displayScale));
+					break;
+				case ViewSourceKind::Target:
+					if (viewport.width <= 0 || viewport.height <= 0) continue;
+					value = viewport.variant == InterfaceVariant::Touch ?
+						static_cast<double>(TouchTargetDp*Positive(viewport.displayScale)/viewport.DpRatio()) : 0.0;
+					break;
+				case ViewSourceKind::Aspect:
+					if (viewport.width <= 0 || viewport.height <= 0) continue;
+					value = static_cast<double>(viewport.SafeWidth())/static_cast<double>(viewport.SafeHeight());
+					break;
+				default: {
+					if (viewport.width <= 0 || viewport.height <= 0) continue;
+					const bool horizontal = source.viewKind == ViewSourceKind::SafeLeft || source.viewKind == ViewSourceKind::SafeRight;
+					const float inset = source.viewKind == ViewSourceKind::SafeLeft ? viewport.safeLeft :
+						source.viewKind == ViewSourceKind::SafeTop ? viewport.safeTop :
+						source.viewKind == ViewSourceKind::SafeRight ? viewport.safeRight : viewport.safeBottom;
+					const float extent = static_cast<float>(horizontal ? viewport.width : viewport.height);
 					value = static_cast<double>(std::isfinite(inset) ? std::clamp(inset,0.f,extent) : 0.f)/viewport.DpRatio();
+					break;
+				}
 				}
 			} else if (!host.ReadCVar(source.cvar,source.type,value)) {
 				error = "Unavailable or invalid CVar source '"+source.cvar+"' for state '"+source.id+"'"; break;
 			}
-			const auto previous=state.Variables().find(source.id);
 			if (previous==state.Variables().end() || previous->second!=value) changes.emplace(source.id,std::move(value));
 		}
 		if (error.empty()) {
@@ -2484,11 +2574,22 @@ struct Runtime::Impl {
 		if (!node || !node->control || !node->control->detail) subject.clear();
 		if (subject != detailSubject || byPointer != detailByPointer) detailPlaced = false;
 		detailSubject = subject; detailByPointer = byPointer;
-		const StateValues change{{spec.state, subject.empty() ? spec.none : *node->control->detail}};
+		const double nextValue = subject.empty() ? spec.none : *node->control->detail;
+		const auto current = state.Variables().find(spec.state);
+		if (current != state.Variables().end()) {
+			if (const auto* existing = std::get_if<double>(&current->second); existing && *existing == nextValue) return false;
+		}
+		const StateValues change{{spec.state, nextValue}};
 		if (!state.WouldChange(change)) return false;
-		State candidate = state; std::string error;
-		if (!candidate.Set(change,error) || !ValidModals(candidate,motion,error)) { host.Log(true,error); return false; }
-		state = std::move(candidate); ApplyControlBindings();
+		std::string error;
+		if (!interaction.HasAuthoredModals()) {
+			if (!state.Set(change,error)) { host.Log(true,error); return false; }
+		} else {
+			State candidate = state;
+			if (!candidate.Set(change,error) || !ValidModals(candidate,motion,error)) { host.Log(true,error); return false; }
+			state = std::move(candidate);
+		}
+		ApplyControlBindings();
 		// openD3: the new subject's detail arrives with the document's own motion.
 		if (!spec.shown.empty() && !subject.empty()) motion.Play(spec.shown,time);
 		ApplyMotion(); return true;
@@ -2529,6 +2630,21 @@ struct Runtime::Impl {
 		card->SetProperty(Rml::PropertyId::Top,Rml::Property(top,Rml::Unit::PX));
 		return true;
 	}
+	// Puts the values the tooltip's exit animates back to their authored ones.
+	void RestoreTooltipCard(const TooltipSpec& spec) {
+		motion.Cancel(spec.leave,CancelPolicy::Hold,time);
+		PropertyValues authored;
+		for (const auto& timeline : canonical->Model().timelines) {
+			if (timeline.id != spec.leave) continue;
+			for (const auto& track : timeline.tracks) {
+				const PropertyKey key{track.node,track.property};
+				if (const auto found = motion.Base().find(key); found != motion.Base().end()) authored.emplace(key,found->second);
+			}
+			break;
+		}
+		std::string error;
+		if (!authored.empty() && !motion.WriteValues(authored,error)) host.Log(true,error);
+	}
 	// Writes the tooltip's text to its state once its subject has waited its
 	// delay (TooltipSpec), and empties it otherwise. True when the state
 	// changed (its bindings are then applied).
@@ -2540,12 +2656,21 @@ struct Runtime::Impl {
 		std::string subject = touchPointer ? std::string{} : byPointer ? (pointerPresent ? interaction.Hovered() : std::string{}) :
 			tooltipKeyed ? interaction.Focused() : std::string{};
 		std::string text;
-		const auto* node = subject.empty() ? nullptr : canonical->Model().FindNode(subject);
-		if (node && node->control && node->control->tooltip) {
-			StateValue value; std::string error;
-			if (EvaluateStateExpression(*node->control->tooltip,state.Variables(),value,error)) {
-				if (const auto* result = std::get_if<std::string>(&value)) text = *result;
-			} else host.Log(true,error);
+		if (!subject.empty()) {
+			if (subject == tooltipEvalSubject && state.Revision() == tooltipEvalRevision) {
+				text = tooltipEvalText;
+			} else {
+				const auto* node = canonical->Model().FindNode(subject);
+				if (node && node->control && node->control->tooltip) {
+					StateValue value; std::string error;
+					if (EvaluateStateExpression(*node->control->tooltip,state.Variables(),value,error)) {
+						if (const auto* result = std::get_if<std::string>(&value)) text = *result;
+					} else host.Log(true,error);
+				}
+				tooltipEvalSubject = subject;
+				tooltipEvalRevision = state.Revision();
+				tooltipEvalText = text;
+			}
 		}
 		// An open list, or a field being typed in, holds the player's attention.
 		if (!text.empty()) {
@@ -2563,12 +2688,38 @@ struct Runtime::Impl {
 		const bool enter = show && !tooltipShown && !tooltipGroup;
 		// The group runs from the last moment one showed.
 		if (show) tooltipHidden = time;
-		tooltipShown = show;
-		const StateValues change{{spec.state, show ? text : std::string{}}};
+		const bool wasShown = std::exchange(tooltipShown,show);
+		if (show && tooltipLeaving) {
+			// One shows again mid-exit: the card comes back at rest.
+			tooltipLeaving = false; motion.Cancel(spec.leave,CancelPolicy::RestoreBase,time);
+		}
+		// One that goes without another taking its place fades out
+		// (popover.leave), from wherever its entrance had reached.
+		bool fading = false;
+		if (!show && wasShown && !spec.leave.empty()) {
+			for (const auto& timeline : canonical->Model().timelines) {
+				if (timeline.id != spec.leave) continue;
+				tooltipLeaving = fading = motion.Play(spec.leave,time);
+				tooltipLeaveEnd = time+timeline.durationMs/1000.0;
+				if (fading) ApplyMotion();
+				break;
+			}
+		}
+		if (tooltipLeaving) {
+			if (time < tooltipLeaveEnd) return fading;
+			// Faded out: the card goes, and returns to its authored values
+			// so the next one shown at once (a replacement) is not invisible.
+			tooltipLeaving = false; RestoreTooltipCard(spec);
+		}
+		const std::string nextTooltip = show ? text : std::string{};
+		const auto current = state.Variables().find(spec.state);
+		if (current != state.Variables().end()) {
+			if (const auto* existing = std::get_if<std::string>(&current->second); existing && *existing == nextTooltip) return false;
+		}
+		const StateValues change{{spec.state, nextTooltip}};
 		if (!state.WouldChange(change)) return false;
-		State candidate = state; std::string error;
-		if (!candidate.Set(change,error)) { host.Log(true,error); return false; }
-		state = std::move(candidate);
+		std::string error;
+		if (!state.Set(change,error)) { host.Log(true,error); return false; }
 		if (enter && !spec.enter.empty()) motion.Play(spec.enter,time);
 		ApplyControlBindings(); ApplyMotion(); return true;
 	}
@@ -2702,7 +2853,7 @@ struct Runtime::Impl {
 			for (int i = 0; i < node->GetNumChildren(); ++i) {
 				auto* child = node->GetChild(i);
 				const auto& id = child->GetId();
-				if ((!id.empty() && std::find(controls.begin(),controls.end(),id) != controls.end()) || holdsControl(child)) return true;
+				if ((!id.empty() && interaction.Role(id).has_value()) || holdsControl(child)) return true;
 			}
 			return false;
 		};
@@ -3661,6 +3812,14 @@ void Runtime::CloseDocument() {
 	if (impl->backend) impl->backend->renderer.InvalidateFrame();
 	impl->paintDirty=true;
 	impl->changedProjections.clear();
+	impl->ReleaseModelScenes();
+	if (impl->document) {
+		ContextClock clock(*impl->services,impl->time,impl->strictPreparation?&impl->preparationFailed:nullptr);
+		impl->document->Close();
+		impl->document = nullptr;
+		impl->canonicalElements.clear();
+		impl->context->Update();
+	}
 	impl->canonical.reset(); impl->documentFontCss.clear(); impl->inlineAuthored=false; impl->inlineOverridden.clear();
 	impl->appliedInputs.clear(); impl->deferredInputs.clear(); impl->inputKeys.clear(); impl->indexedKeys = nullptr; impl->motion.Reset(DocumentModel{});
 	impl->state = {}; impl->stateSources.clear(); impl->appliedStateRevision = 0; impl->stateError.clear();
@@ -3668,13 +3827,6 @@ void Runtime::CloseDocument() {
 	impl->pendingFocus.clear();
 	// Closing the document destroys the rim light's element with it.
 	impl->ResetTouch(); impl->rimElement = nullptr; impl->rimPlaced = {};
-	if (!impl->document) return;
-	ContextClock clock(*impl->services,impl->time,impl->strictPreparation?&impl->preparationFailed:nullptr);
-	impl->document->Close();
-	impl->document = nullptr;
-	impl->ReleaseModelScenes();
-	impl->canonicalElements.clear();
-	impl->context->Update();
 }
 bool Runtime::LoadMarkup(const std::string& markup, const std::string& sourcePath) {
     if(!Mutate())return false;
@@ -3732,7 +3884,7 @@ bool Runtime::LoadCanonical(std::unique_ptr<Document> candidate, const std::stri
 	std::string stateError;
 	impl->state = candidate->InitialState(); // Evaluated and validated by Document::Load, from the shared model.
 	for (const auto& [id,declaration]:impl->state.Declarations()) if (declaration.HostSourced())
-		impl->stateSources.push_back({id,declaration.cvar,declaration.view,declaration.initial.index()});
+		impl->stateSources.push_back({id,declaration.cvar,declaration.view,declaration.initial.index(),Impl::ClassifyViewSource(declaration.view)});
 	impl->canonical = std::move(candidate);
 	impl->sourcePath = sourcePath;
 	// The build mapped every node to its element, so the load resolves each
@@ -4321,6 +4473,9 @@ bool Runtime::Layout(const Viewport& viewport,double seconds) {
 	impl->valueView.SetSafeArea(viewport.safeLeft,viewport.safeTop,viewport.safeRight,viewport.safeBottom);
 	if (impl->pointerPresent) viewport.WindowToDocument(impl->windowPointerX,impl->windowPointerY,impl->pointerX,impl->pointerY);
 	if (std::isfinite(seconds)) impl->time = std::max(impl->time, seconds);
+	impl->valueView.SetClock(impl->time,impl->motion.ReducedMotion());
+	// A list fading in or out repaints its opacity each frame until it settles.
+	if (impl->valueView.Fading()) impl->presentationDirty=true;
 	ContextClock clock(*impl->services,impl->time,impl->strictPreparation?&impl->preparationFailed:nullptr);
 	impl->AdvanceTouch();
 	const auto presentationStart=impl->Stats().Now();
@@ -4557,6 +4712,25 @@ bool Runtime::QueryTextFit(const std::string& id, std::string_view text, TextFit
 		if (glyph.codepoint == ' ') candidate.lastWhitespace = static_cast<int>(glyph.byteStart);
 	}
 	result = candidate;
+	return true;
+}
+bool Runtime::QueryTextCarets(const std::string& id, std::string_view text, std::vector<float>& carets) const {
+	carets.clear();
+	if (!impl->document || !impl->services || !impl->canonical || text.size() > TextInputMaxBytes) return false;
+	const auto* node = impl->canonical->Model().FindNode(id);
+	if (!node || node->type != "text" || node->legacyText) return false;
+	auto* element = impl->CanonicalElement(id);
+	if (!element || !element->IsVisible(true)) return false;
+	const auto face = element->GetFontFaceHandle();
+	if (!face) return false;
+	if (text.empty()) { carets.push_back(0); return true; }
+	const auto run = impl->services->fonts.QueryRun(face,text,element->GetComputedValues().letter_spacing());
+	if (!run || !run->monotonicLtr || run->carets.size() != run->glyphs.size()+1) return false;
+	carets.reserve(run->carets.size());
+	for (const auto& caret : run->carets) {
+		if (!std::isfinite(caret.x)) { carets.clear(); return false; }
+		carets.push_back(caret.x);
+	}
 	return true;
 }
 bool Runtime::SetProperty(const std::string& id, const std::string& property, const std::string& value) {
@@ -4925,6 +5099,12 @@ bool Runtime::CanActivateControl(const std::string& id, double seconds) {
     if(!Mutate())return false;
 
 	if (!impl->canonical || !std::isfinite(seconds) || seconds < 0) return false;
+	if (impl->document && impl->viewport.width > 0 && impl->viewport.height > 0 &&
+		!impl->interactionLayoutDirty && !impl->presentationDirty && !impl->scrollLayoutDirty &&
+		impl->interaction.OpenPopup().empty() && !impl->motion.HasPlaying() &&
+		impl->appliedStateRevision == impl->state.Revision()) {
+		return impl->interaction.CanActivate(id);
+	}
 	if(!impl->UpdateInteraction(seconds,false,true))return false;
 	return impl->interaction.CanActivate(id);
 }

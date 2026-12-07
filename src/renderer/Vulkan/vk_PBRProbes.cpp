@@ -192,9 +192,17 @@ static void VK_PBRProbes_CancelAllPrefilters() {
 	}
 }
 
+static idImage *cachedAtlasImage = NULL;
+
 idImage *VK_PBRProbes_Atlas() {
-	return globalImages != NULL
-		? globalImages->ImageFromFunction( "_vkPBREnvironment", VK_PBR_GenerateEnvironment ) : NULL;
+	if ( globalImages == NULL ) {
+		cachedAtlasImage = NULL;
+		return NULL;
+	}
+	if ( cachedAtlasImage == NULL ) {
+		cachedAtlasImage = globalImages->ImageFromFunction( "_vkPBREnvironment", VK_PBR_GenerateEnvironment );
+	}
+	return cachedAtlasImage;
 }
 
 static bool VK_PBRProbes_AtlasReady( idImage *&atlas ) {
@@ -495,28 +503,34 @@ static VkDescriptorSet VK_PBRProbes_UploadView( const rendererSpecularProbeView_
 		// This unused buffer belongs to the slot whose fence BeginFrame waited.
 		if ( buffer.buffer != VK_NULL_HANDLE ) { vmaDestroyBuffer( vkCtx.allocator, buffer.buffer, buffer.allocation ); }
 		buffer = vkProbeBuffer_t{};
+		VkDeviceSize allocBytes = bytes;
+		const VkDeviceSize headroom = bytes + ( bytes >> 1 );
+		if ( headroom > allocBytes && headroom <= vkCtx.deviceProperties.limits.maxStorageBufferRange ) {
+			allocBytes = headroom;
+		}
 		VkBufferCreateInfo info = {};
 		info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-		info.size = bytes;
+		info.size = allocBytes;
 		info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
 		VmaAllocationCreateInfo create = {};
 		create.usage = VMA_MEMORY_USAGE_AUTO;
 		create.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
 		VmaAllocationInfo mapped = {};
 		if ( vmaCreateBuffer( vkCtx.allocator, &info, &create, &buffer.buffer, &buffer.allocation, &mapped ) != VK_SUCCESS ) { return VK_NULL_HANDLE; }
-		buffer.capacity = bytes;
+		buffer.capacity = allocBytes;
 		buffer.mapped = mapped.pMappedData;
 	}
 	if ( buffer.mapped == NULL ) { return VK_NULL_HANDLE; }
-	vkProbeGpuHeader_t header;
-	memcpy( header.grid, view.grid, sizeof( header.grid ) );
-	memcpy( header.depth, view.depth, sizeof( header.depth ) );
-	memcpy( header.viewOrigin, view.viewOrigin, sizeof( header.viewOrigin ) );
-	memcpy( header.worldToView, view.worldToView, sizeof( header.worldToView ) );
-	memcpy( header.projection, view.projection, sizeof( header.projection ) );
-	memcpy( header.records, view.records, sizeof( header.records ) );
-	memcpy( buffer.mapped, &header, sizeof( header ) );
-	memcpy( static_cast<byte *>( buffer.mapped ) + sizeof( header ), view.indices.data(), view.indices.size() * sizeof( std::uint32_t ) );
+	vkProbeGpuHeader_t *header = static_cast<vkProbeGpuHeader_t *>( buffer.mapped );
+	memcpy( header->grid, view.grid, sizeof( header->grid ) );
+	memcpy( header->depth, view.depth, sizeof( header->depth ) );
+	memcpy( header->viewOrigin, view.viewOrigin, sizeof( header->viewOrigin ) );
+	memcpy( header->worldToView, view.worldToView, sizeof( header->worldToView ) );
+	memcpy( header->projection, view.projection, sizeof( header->projection ) );
+	memcpy( header->records, view.records, sizeof( header->records ) );
+	if ( !view.indices.empty() ) {
+		memcpy( static_cast<byte *>( buffer.mapped ) + sizeof( *header ), view.indices.data(), view.indices.size() * sizeof( std::uint32_t ) );
+	}
 	if ( vmaFlushAllocation( vkCtx.allocator, buffer.allocation, 0, bytes ) != VK_SUCCESS ) { return VK_NULL_HANDLE; }
 	if ( r_vkPBRProbeFailure.GetInteger() == 3 ) { return VK_NULL_HANDLE; }
 	VkDescriptorSetAllocateInfo allocate = {};
@@ -607,6 +621,7 @@ void VK_PBRProbes_Shutdown() {
 	memset( residents, 0, sizeof( residents ) );
 	atlasGeneration = 0;
 	atlasHandle = atlasImageGeneration = 0;
+	cachedAtlasImage = NULL;
 	activeSlot = -1;
 	packetResourceFailure = false;
 }

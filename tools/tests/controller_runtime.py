@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import subprocess
@@ -275,7 +276,38 @@ SCENARIOS = {
         # above left it open, and an open PDA holds the view still. A fourth closes it.
         "virtualController button 0 back 1", WAIT, "virtualController button 0 back 0", "waitMsec 1000",
     ],
+    "walker": [
+        "god", "virtualController attach xbox", WAIT,
+        "testVehicle playerWalker enter", "waitMsec 3500", "getviewpos", *step("start"),
+        # slight right tilt while pushing forward (~2.9 deg): must not snap to full diagonal strafe
+        "virtualController axis 0 lefty -1", "virtualController axis 0 leftx 0.05", "waitMsec 1000",
+        "getviewpos", *step("slight_right"),
+        "virtualController axis 0 lefty 0", "virtualController axis 0 leftx 0", "waitMsec 700",
+        "getviewpos", *step("before_back"),
+        # backward with slight left tilt
+        "virtualController axis 0 lefty 1", "virtualController axis 0 leftx -0.05", "waitMsec 1000",
+        "getviewpos", *step("back_slight_left"),
+        "virtualController axis 0 lefty 0", "virtualController axis 0 leftx 0", "waitMsec 700",
+        "getviewpos", *step("before_slight_left"),
+        # slight left tilt while pushing forward (~-2.9 deg)
+        "virtualController axis 0 lefty -1", "virtualController axis 0 leftx -0.05", "waitMsec 1000",
+        "getviewpos", *step("slight_left"),
+        "virtualController axis 0 lefty 0", "virtualController axis 0 leftx 0", "waitMsec 700",
+        "getviewpos", *step("before_half_fwd"),
+        # half forward throttle (~50% past 0.18 inner dead zone): straight and slower than full forward
+        "virtualController axis 0 lefty -0.59", "virtualController axis 0 leftx 0", "waitMsec 1000",
+        "getviewpos", *step("half_fwd"),
+        "virtualController axis 0 lefty 0", "virtualController axis 0 leftx 0", "waitMsec 700",
+        "getviewpos", *step("before_strafe"),
+        # pure right strafe while vertical axis wobbles across zero: must stay a clean sideways strafe
+        "virtualController axis 0 leftx 1", "virtualController axis 0 lefty -0.08", "waitMsec 500",
+        "virtualController axis 0 lefty 0.08", "waitMsec 500",
+        "getviewpos", *step("strafe_wobble"),
+        "virtualController axis 0 lefty 0", "virtualController axis 0 leftx 0",
+    ],
 }
+
+SCENARIO_MAPS = {"walker": "walker"}
 
 
 ORDER = ("layout", "handover", "twins", "battery", "turnrate", "gyro", "pause")

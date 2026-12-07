@@ -208,9 +208,11 @@ BOEntity::SetMaterial
 ======================
 */
 void BOEntity::SetMaterial(const char* name) {
-	materialName = name;
-	material = declManager->FindMaterial( name );
-	material->SetSort( SS_GUI );
+	materialName = name != NULL ? name : "";
+	material = declManager->FindMaterial( materialName.c_str() );
+	if ( material != NULL ) {
+		material->SetSort( SS_GUI );
+	}
 }
 
 /*
@@ -275,7 +277,7 @@ BOEntity::Draw
 ======================
 */
 void BOEntity::Draw(idDeviceContext *dc) {
-	if ( visible ) {
+	if ( visible && dc != NULL && material != NULL ) {
 		dc->DrawMaterialRotated( position.x, position.y, width, height, material, color, 1.0f, 1.0f, DEG2RAD(0.f) );
 	}
 }
@@ -507,6 +509,11 @@ idGameBustOutWindow::idGameBustOutWindow(idUserInterfaceLocal *g) : idWindow(g) 
 }
 
 idGameBustOutWindow::~idGameBustOutWindow() {
+	delete paddle;
+	paddle = NULL;
+	for ( int i = 0; i < BOARD_ROWS; i++ ) {
+		board[i].DeleteContents( true );
+	}
 	entities.DeleteContents(true);
 
 	Mem_Free( levelBoardData );
@@ -740,6 +747,7 @@ void idGameBustOutWindow::CommonInit() {
 	ResetGameState();
 
 	numLevels = 0;
+	loadedBoardLevels = 0;
 	boardDataLoaded = false;
 	levelBoardData = NULL;
 
@@ -755,6 +763,9 @@ idGameBustOutWindow::HandleEvent
 =============================
 */
 const char *idGameBustOutWindow::HandleEvent(const sysEvent_t *event, bool *updateVisuals) {
+	if ( event == NULL ) {
+		return "";
+	}
 	int key = event->evValue;
 
 	// need to call this to allow proper focus and capturing on embedded children
@@ -767,7 +778,7 @@ const char *idGameBustOutWindow::HandleEvent(const sysEvent_t *event, bool *upda
 		}
 		if ( key == K_MOUSE1) {
 			// Mouse was clicked
-			if ( ballsInPlay == 0 ) {
+			if ( ballsInPlay == 0 && paddle != NULL && paddle->ent != NULL ) {
 				BOEntity *ball = CreateNewBall();
 
 				ball->SetVisible( true );
@@ -911,7 +922,9 @@ void idGameBustOutWindow::UpdateScore() {
 		gui->HandleNamedEvent( "extraBall" );
 
 		// Play sound
-		session->sw->PlayShaderDirectly( "arcade_extraball", S_UNIQUE_CHANNEL );
+		if ( session != NULL && session->sw != NULL ) {
+			session->sw->PlayShaderDirectly( "arcade_extraball", S_UNIQUE_CHANNEL );
+		}
 
 		nextBallScore = gameScore + 10000;
 	}
@@ -993,6 +1006,10 @@ void idGameBustOutWindow::LoadBoardFiles( void ) {
 		return;
 	}
 	levelBoardData = (byte*)Mem_Alloc( boardSize * numLevels );
+	if ( levelBoardData == NULL ) {
+		return;
+	}
+	loadedBoardLevels = numLevels;
 	memset( levelBoardData, 0, boardSize * numLevels );
 
 	currentBoard = levelBoardData;
@@ -1029,8 +1046,15 @@ idGameBustOutWindow::SetCurrentBoard
 =============================
 */
 void idGameBustOutWindow::SetCurrentBoard( void ) {
+	const int usableLevels = ( loadedBoardLevels > 0 ) ? Min( numLevels, loadedBoardLevels ) : 0;
+	if ( usableLevels <= 0 || levelBoardData == NULL ) {
+		return;
+	}
 	int i,j;
-	int realLevel = ((currentLevel-1) % numLevels);
+	int realLevel = ((currentLevel-1) % usableLevels);
+	if ( realLevel < 0 ) {
+		realLevel += usableLevels;
+	}
 	int boardSize;
 	byte *currentBoard;
 	float	bx = 11.f;
@@ -1154,6 +1178,7 @@ void idGameBustOutWindow::UpdatePowerups( void ) {
 		if ( pUp->position.y > 480 ) {
 
 			powerUps.RemoveIndex( i );
+			i--;
 			pUp->removed = true;
 			continue;
 		}
@@ -1172,21 +1197,23 @@ void idGameBustOutWindow::UpdatePowerups( void ) {
 					bigPaddleTime = gui->GetTime() + 15000;
 					break;
 				case POWERUP_MULTIBALL:
-					// Create 2 new balls in the spot of the existing ball
-					for ( int b=0; b<2; b++ ) {
-						ball = CreateNewBall();
-						ball->position = balls[0]->position;
-						ball->velocity = balls[0]->velocity;
+					if ( balls.Num() > 0 ) {
+						// Create 2 new balls in the spot of the existing ball
+						for ( int b=0; b<2; b++ ) {
+							ball = CreateNewBall();
+							ball->position = balls[0]->position;
+							ball->velocity = balls[0]->velocity;
 
-						if ( b == 0 ) {
-							ball->velocity.x -= 35.f;
-						} else {
-							ball->velocity.x += 35.f;
+							if ( b == 0 ) {
+								ball->velocity.x -= 35.f;
+							} else {
+								ball->velocity.x += 35.f;
+							}
+							ball->velocity.NormalizeFast();
+							ball->velocity *= ballSpeed;
+
+							ball->SetVisible( true );
 						}
-						ball->velocity.NormalizeFast();
-						ball->velocity *= ballSpeed;
-
-						ball->SetVisible( true );
 					}
 					break;
 				default:
@@ -1194,10 +1221,13 @@ void idGameBustOutWindow::UpdatePowerups( void ) {
 			}
 
 			// Play the sound
-			session->sw->PlayShaderDirectly( "arcade_powerup", S_UNIQUE_CHANNEL );
+			if ( session != NULL && session->sw != NULL ) {
+				session->sw->PlayShaderDirectly( "arcade_powerup", S_UNIQUE_CHANNEL );
+			}
 
 			// Remove it
 			powerUps.RemoveIndex( i );
+			i--;
 			pUp->removed = true;
 		}
 	}
@@ -1209,22 +1239,29 @@ idGameBustOutWindow::UpdatePaddle
 =============================
 */
 void idGameBustOutWindow::UpdatePaddle( void ) {
+	if ( paddle == NULL || paddle->ent == NULL || gui == NULL ) {
+		return;
+	}
 	idVec2 cursorPos;
 	float  oldPos = paddle->x;
 
 	cursorPos.x = gui->CursorX();
 	cursorPos.y = gui->CursorY();
 
+	const char *desiredMat = NULL;
 	if ( bigPaddleTime > gui->GetTime() ) {
 		paddle->x = cursorPos.x - 80.f;
 		paddle->width = 160;
 		paddle->ent->width = 160;
-		paddle->ent->SetMaterial( "game/bustout/doublepaddle" );
+		desiredMat = "game/bustout/doublepaddle";
 	} else {
 		paddle->x = cursorPos.x - 48.f;
 		paddle->width = 96;
 		paddle->ent->width = 96;
-		paddle->ent->SetMaterial( "game/bustout/paddle" );
+		desiredMat = "game/bustout/paddle";
+	}
+	if ( paddle->ent->material == NULL || paddle->ent->materialName.Icmp( desiredMat ) != 0 ) {
+		paddle->ent->SetMaterial( desiredMat );
 	}
 	paddle->ent->position.x = paddle->x;
 
@@ -1335,6 +1372,7 @@ void idGameBustOutWindow::UpdateBall( void ) {
 						brick->ent->removed = true;
 					}
 					board[i].Remove( brick );
+					delete brick;
 					break;
 				}
 			}
@@ -1351,10 +1389,12 @@ void idGameBustOutWindow::UpdateBall( void ) {
 			ball->velocity.x *= -1;
 		}
 
-		if ( playSoundBounce ) {
-			session->sw->PlayShaderDirectly( "arcade_ballbounce", bounceChannel );
-		} else if ( playSoundBrick ) {
-			session->sw->PlayShaderDirectly( "arcade_brickhit", bounceChannel );
+		if ( session != NULL && session->sw != NULL ) {
+			if ( playSoundBounce ) {
+				session->sw->PlayShaderDirectly( "arcade_ballbounce", bounceChannel );
+			} else if ( playSoundBrick ) {
+				session->sw->PlayShaderDirectly( "arcade_brickhit", bounceChannel );
+			}
 		}
 
 		if ( playSoundBounce || playSoundBrick ) {
@@ -1370,6 +1410,7 @@ void idGameBustOutWindow::UpdateBall( void ) {
 		if ( balls[ballnum]->removed ) {
 			ballsInPlay--;
 			balls.RemoveIndex( ballnum );
+			ballnum--;
 		}
 	}
 
@@ -1379,12 +1420,16 @@ void idGameBustOutWindow::UpdateBall( void ) {
 			gameOver = true;
 
 			// Game Over sound
-			session->sw->PlayShaderDirectly( "arcade_sadsound", S_UNIQUE_CHANNEL );
+			if ( session != NULL && session->sw != NULL ) {
+				session->sw->PlayShaderDirectly( "arcade_sadsound", S_UNIQUE_CHANNEL );
+			}
 		} else {
 			ballsRemaining--;
 
 			// Ball was lost, but game is not over
-			session->sw->PlayShaderDirectly( "arcade_missedball", S_UNIQUE_CHANNEL );
+			if ( session != NULL && session->sw != NULL ) {
+				session->sw->PlayShaderDirectly( "arcade_missedball", S_UNIQUE_CHANNEL );
+			}
 		}
 
 		ClearPowerups();

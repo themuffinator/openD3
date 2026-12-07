@@ -170,10 +170,23 @@ def validate_common_is_the_only_game_module_loader() -> None:
             raise AssertionError(f"{relative} resolves the game module entry point outside {COMMON}")
 
 
+def validate_render_window_builds_without_game() -> None:
+    """The start-up screen's planet is a render window drawn before the game
+    module is up. Under OPEND3 PreRender builds its static models as bare
+    entities without gameEdit; returning there when gameEdit is NULL, as
+    upstream's hardening does, left the model unset."""
+    pre_render = braced_block(read("src/ui/RenderWindow.cpp"), "void idRenderWindow::PreRender() {")
+    require_ordered(pre_render, ("#if defined( OPEND3 )", "const bool needsGameEdit = false;", "#else",
+                                 "if ( !needsRender || world == NULL || needsGameEdit ) {"),
+                    "idRenderWindow::PreRender without the game")
+    require(pre_render, "RenderWindowBareEntity( worldEntity[0]", "idRenderWindow::PreRender bare root model")
+
+
 def main() -> None:
     validate_every_unload_restores()
     validate_restore_follows_game_finalization()
     validate_common_is_the_only_game_module_loader()
+    validate_render_window_builds_without_game()
     print("game_module_completion_safety: ok")
 
 

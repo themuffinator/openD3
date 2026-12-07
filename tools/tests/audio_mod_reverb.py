@@ -187,14 +187,19 @@ def main():
     source = (ROOT / 'src/sound/OpenAL/AL_SoundVoice.h').read_text()
     from sound_settings import body
     setter = body(source, 'void\t\tSetInnerRadius(')
-    checks['production_reference'] = 'AL_REFERENCE_DISTANCE, Max( innerRadius, 0.001f )' in setter
+    # Upstream's 75863781b caches the value it last sent, so the setter names it once.
+    checks['production_reference'] = all(token in setter for token in (
+        'const float refDistance = Max( innerRadius, 0.001f );', 'AL_REFERENCE_DISTANCE, refDistance'))
     # Only a centre-routed voice applies the rolloff itself, to both sends, from the
-    # reverb in the slot each send feeds and the same reference distance.
+    # reverb in the slot each send feeds and the same reference distance. The
+    # distance is the spatialized position's length, measured once for air
+    # absorption and centre routing alike.
     routing = body((ROOT / 'src/sound/OpenAL/AL_SoundVoice.cpp').read_text(), 'void idSoundVoice_OpenAL::ApplyWetDryRouting(')
     checks['production_centre_rolloff'] = all(token in routing for token in (
+        'const float distance = ( ( applyAirAbsorption || centerRouting ) && position.LengthSqr() > 0.0f ) ? position.LengthFast() : 0.0f;',
         'if( centerRouting )', 'const float reference = Max( innerRadius, 0.001f );',
-        'SoundReverb_RoomRolloffGain( position.Length(), reference, hardware.GetReverbSlotRoomRolloff( hardware.GetPrimaryReverbSlot() ) )',
-        'SoundReverb_RoomRolloffGain( position.Length(), reference, hardware.GetReverbSlotRoomRolloff( reverbAreaSlot ) )',
+        'SoundReverb_RoomRolloffGain( distance, reference, hardware.GetReverbSlotRoomRolloff( hardware.GetPrimaryReverbSlot() ) )',
+        'SoundReverb_RoomRolloffGain( distance, reference, hardware.GetReverbSlotRoomRolloff( reverbAreaSlot ) )',
         '* eaxPrimaryGain * primaryRolloffGain', '* eaxAreaGain * areaRolloffGain'))
     result = {'rms': values, 'checks': checks, 'passed': all(checks.values()),
               'provider_sha256': hashlib.sha256(library.read_bytes()).hexdigest(),

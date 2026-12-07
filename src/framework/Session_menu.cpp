@@ -41,6 +41,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "../ui/Rectangle.h"
 #include "../sys/ControllerRoster.h"
 #include "OnScreenKeyboard.h"
+#include "Console.h"
 #include "ArenaCampaign.h"
 #include "../ui/ListGUILocal.h"
 #include "../ui/RetainedUI.h"
@@ -88,7 +89,7 @@ extern glconfig_t glConfig;
 #endif
 
 idCVar	idSessionLocal::gui_configServerRate( "gui_configServerRate", "0", CVAR_GUI | CVAR_ARCHIVE | CVAR_ROM | CVAR_INTEGER, "" );
-idCVar gui_set_sys_scroll( "gui_set_sys_scroll", "0", CVAR_GUI | CVAR_INTEGER, "display menu scroll step", 0, 28 );
+idCVar gui_set_sys_scroll( "gui_set_sys_scroll", "0", CVAR_GUI | CVAR_INTEGER, "display menu scroll step", 0, 29 );
 // The stock Display page's Ambient Occlusion choice: 0 off, else r_ssaoMethod + 1
 // (SSAO, HBAO, GTAO). SyncMainMenuAmbientOcclusionChoice keeps it in step with
 // r_ssao and r_ssaoMethod, which the presets and the console also change.
@@ -2002,6 +2003,34 @@ static void MainMenuBuildModelList( const bool isTeamGame, const int menuModelTe
 	for ( int i = 0; i < values.Num(); ++i ) MainMenuAppendModelChoice( buildValues, buildNames, values[i].c_str(), names[i].c_str() );
 }
 
+/*
+==============
+MainMenuReadEntityDefWithoutMedia
+
+Copies an entityDef's key/values without precaching the media they name. If
+this lookup is what parsed the decl, it goes back to unparsed: the game
+resolves the same def with caching during a level load, and a decl parsed
+outside one stays parsed (without its media) for the session. Only for defs
+without an "inherit" key, since an inherited def would be left parsed too;
+player_marine_mp_ui inherits nothing in any retail pak that defines it.
+From openD3-ios.
+==============
+*/
+static bool MainMenuReadEntityDefWithoutMedia( const char *name, idDict &out ) {
+	out.Clear();
+	const idDecl *before = declManager->FindDeclWithoutParsing( DECL_ENTITYDEF, name, false );
+	const bool wasParsed = before != NULL && before->GetState() != DS_UNPARSED;
+	const idDecl *decl = declManager->FindType( DECL_ENTITYDEF, name, false, true );
+	if ( decl == NULL ) {
+		return false;
+	}
+	out = static_cast<const idDeclEntityDef *>( decl )->dict;
+	if ( !wasParsed && decl->GetState() != DS_UNPARSED ) {
+		const_cast<idDecl *>( decl )->Invalidate();
+	}
+	return true;
+}
+
 static void SetMainMenuMPModelVars( idUserInterface *gui ) {
 	if ( !gui ) {
 		return;
@@ -2011,15 +2040,25 @@ static void SetMainMenuMPModelVars( idUserInterface *gui ) {
 	const int menuModelTeam = MainMenuResolveModelTeam();
 	MainMenuSyncMPSettingsGuiState( gui, menuModelTeam );
 
-	// Look the fallback up only when it is needed. FindType parses the decl, and
-	// parsing a player entityDef precaches everything it references -- models,
-	// animations, weapons and sounds. Resolving both unconditionally paid that
-	// cost for "player_marine_mp" on every main menu build and then threw the
-	// result away whenever the _ui variant existed, which it normally does.
-	const idDeclEntityDef *def = static_cast<const idDeclEntityDef *>( declManager->FindType( DECL_ENTITYDEF, "player_marine_mp_ui", false ) );
-	if ( def == NULL ) {
-		def = static_cast<const idDeclEntityDef *>( declManager->FindType( DECL_ENTITYDEF, "player_marine_mp", false ) );
+	// Only a few strings are read from the player def below, but parsing an
+	// entityDef with caching precaches everything it references: the whole
+	// multiplayer player's meshes, animations, materials and effects, loaded
+	// synchronously before the menu could draw (117 animations and about
+	// 0.3 s on a desktop; 3.4-3.7 s on an iOS simulator, measured by
+	// openD3-ios). Copy the dict with caching suppressed, as retail resolved
+	// it; MainMenuReadEntityDefWithoutMedia explains the rest. The fallback,
+	// which retail data never needs, is looked up only when the _ui def is
+	// missing and keeps the caching lookup (it inherits player_marine).
+	idDict defDict;
+	bool haveDef = MainMenuReadEntityDefWithoutMedia( "player_marine_mp_ui", defDict );
+	if ( !haveDef ) {
+		const idDeclEntityDef *fallbackDef = static_cast<const idDeclEntityDef *>( declManager->FindType( DECL_ENTITYDEF, "player_marine_mp", false ) );
+		if ( fallbackDef != NULL ) {
+			defDict = fallbackDef->dict;
+			haveDef = true;
+		}
 	}
+	const idDict *def = haveDef ? &defDict : NULL;
 
 	idStr buildValues;
 	idStr buildNames;
@@ -2033,9 +2072,9 @@ static void SetMainMenuMPModelVars( idUserInterface *gui ) {
 	const char *selectedModelDecl = cvarSystem->GetCVarString( modelCVar.c_str() );
 	if ( ( !selectedModelDecl || !selectedModelDecl[0] ) && def ) {
 		if ( menuModelTeam >= 0 && menuModelTeam < 2 ) {
-			selectedModelDecl = def->dict.GetString( va( "def_default_model_%s", mainMenuMPTeamNames[ menuModelTeam ] ) );
+			selectedModelDecl = def->GetString( va( "def_default_model_%s", mainMenuMPTeamNames[ menuModelTeam ] ) );
 		} else {
-			selectedModelDecl = def->dict.GetString( "def_default_model" );
+			selectedModelDecl = def->GetString( "def_default_model" );
 		}
 	}
 
@@ -2055,8 +2094,8 @@ static void SetMainMenuMPModelVars( idUserInterface *gui ) {
 		// The first model in the list is Quake 4's Failed Transfer monster, which
 		// every fresh profile became the first time this menu was built.
 		const char *defaultDecl = ( menuModelTeam >= 0 && menuModelTeam < 2 ) ?
-			def->dict.GetString( va( "def_default_model_%s", mainMenuMPTeamNames[ menuModelTeam ] ) ) :
-			def->dict.GetString( "def_default_model" );
+			def->GetString( va( "def_default_model_%s", mainMenuMPTeamNames[ menuModelTeam ] ) ) :
+			def->GetString( "def_default_model" );
 		idStr defaultTeam;
 		if ( defaultDecl[0] &&
 			MainMenuExtractPlayerModelInfo( defaultDecl, selectedModelName, selectedHeadName, selectedSkinName, selectedDescription, defaultTeam ) &&
@@ -2085,12 +2124,12 @@ static void SetMainMenuMPModelVars( idUserInterface *gui ) {
 	declManager->FindType( DECL_ENTITYDEF, "weapon_blaster_gui", false );
 
 	if ( !selectedModelName.Length() && def ) {
-		selectedModelName = def->dict.GetString( "model" );
-		selectedHeadName = def->dict.GetString( "def_head_ui" );
+		selectedModelName = def->GetString( "model" );
+		selectedHeadName = def->GetString( "def_head_ui" );
 		if ( !selectedHeadName.Length() ) {
-			selectedHeadName = def->dict.GetString( "def_head" );
+			selectedHeadName = def->GetString( "def_head" );
 		}
-		selectedSkinName = def->dict.GetString( "skin" );
+		selectedSkinName = def->GetString( "skin" );
 	}
 
 	if ( selectedModelName.Length() || selectedHeadName.Length() || selectedSkinName.Length() ) {
@@ -2412,6 +2451,13 @@ void idSessionLocal::StartMenu( bool playIntro ) {
 		return;
 	}
 	const bool shouldPlayIntro = playIntro && !com_skipLogoVideos.GetBool();
+	if ( menuStartWipeHeld ) {
+		// The server Create Server faded out for never started: the menu
+		// comes back in view rather than under that black.
+		ClearWipe();
+	}
+	// Likewise a game start's start-up view (FadeToStartView).
+	EndStartView();
 	if ( guiSystem != NULL && ( guiActive == guiSystem || guiMsgRestore == guiSystem ) ) {
 		ReturnSystemSettings();
 		return;
@@ -2422,8 +2468,8 @@ void idSessionLocal::StartMenu( bool playIntro ) {
 	}
 
 	if ( readDemo ) {
-		// if we're playing a demo, esc kills it
-		UnloadMap();
+		// if we're playing a demo, esc kills it and releases its level resources
+		Stop();
 	}
 
 	// pause the game sound world
@@ -2504,6 +2550,10 @@ idSessionLocal::SetGUI
 */
 void idSessionLocal::SetGUI( idUserInterface *gui, HandleGuiCommand_t handle ) {
 	if ( RetainedUI_IsOpen() ) RetainedUI_Close();
+	if ( gui != NULL ) {
+		// A GUI opened over a game start ends its start-up view: it shows.
+		EndStartView();
+	}
 	const char	*cmd;
 	const bool arenaSoundRoute =
 		( guiActive != NULL && idStr::Icmp( guiActive->Name(), "guis/arena_pause.gui" ) == 0 ) ||
@@ -5753,6 +5803,23 @@ bool idSessionLocal::StartMenuServer() {
 		cvarSystem->SetCVarInteger( "net_serverDedicated", 0 );
 	}
 
+	// Close the menu to black as a single-player start does, and go to the
+	// start-up view at once. That start fades the live menu in
+	// ExecuteMapChange; here the menu exits before the server spawns, so the
+	// fade runs now, while the menu still presents, and the view fades in
+	// before the game module reloads, which presents nothing while it tears
+	// the interface down. The view presents on into the map change. A
+	// dedicated server closes the window instead, and ui_retained 0 has no
+	// view: both hold black until the map change's loading screen
+	// (idAsyncServer::Spawn keeps it, and ExecuteMapChange does not fade a
+	// black screen again).
+	const bool startView = !dedicated && FadeToStartView( true );
+	if ( !startView && !IsDedicatedServer() && renderSystem != NULL && renderSystem->IsOpenGLRunning() ) {
+		StartWipe( "gfx/wipes/fade", true );
+		CompleteWipe();
+		menuStartWipeHeld = true;
+	}
+
 	ExitMenu();
 	// may trigger a reloadEngine - APPEND
 	cmdSystem->BufferCommandText( CMD_EXEC_APPEND, "SpawnServer\n" );
@@ -5982,7 +6049,7 @@ void idSessionLocal::DispatchCommand( idUserInterface *gui, const char *menuComm
 		HandleMsgCommands( menuCommand );
 	} else if ( gui == guiTakeNotes ) {
 		HandleNoteCommands( menuCommand );
-	} else if ( gui == guiRestartMenu ) {
+	} else if ( gui == guiRestartMenu || gui == guiGameOver ) {
 		HandleRestartMenuCommands( menuCommand );
 	} else if ( game && guiActive && guiActive->State().GetBool( "gameDraw" ) ) {
 		HandleGameMenuReturn( game->HandleGuiCommands( menuCommand ) );
@@ -6066,10 +6133,10 @@ static const mainMenuSettingsScrollPage_t MAINMENU_SETTINGS_SCROLL_PAGES[] = {
 		"sys_section_choice",
 		22,
 		0,
-		28,
+		29,
 		-24,
 		-88,
-		958,
+		980,
 		22.0f
 	},
 	{
@@ -6186,7 +6253,7 @@ static void MainMenuSettingsScrollGeometry( idUserInterface *gui, const mainMenu
 	contentHeight = page.contentHeight;
 	stepY = page.stepY;
 	if ( idStr::Icmp( page.name, "system" ) == 0 && gui->GetStateInt( "display_count", "0" ) <= 1 ) {
-		contentHeight = 902;
+		contentHeight = 924;
 		stepY = 19.5f;
 	}
 }
@@ -6459,6 +6526,18 @@ void idSessionLocal::MenuEvent( const sysEvent_t *event ) {
 		return;
 	}
 
+	// A screen that took input since the last event starts at the pointer, and
+	// wherever this event leaves the pointer is where the next screen starts.
+	CarryMenuPointer();
+	struct menuPointerRecord_t {
+		idSessionLocal &session;
+		~menuPointerRecord_t() {
+			if ( NativeInput_SessionCurrent() ) {
+				session.CarryMenuPointer();
+			}
+		}
+	} menuPointerRecord = { *this };
+
 	// The on-screen keyboard takes the controller and the pointer over it
 	// while it types into a field; a real keyboard still reaches the field.
 	if ( OnScreenKeyboardEvent( event ) ) {
@@ -6476,6 +6555,7 @@ void idSessionLocal::MenuEvent( const sysEvent_t *event ) {
 		// During a hand-off the legacy page is not presented yet; like the stock
 		// choreography's input lock, nothing reaches either GUI until it is.
 		if ( RetainedHomeInputBlocked() ) {
+			MoveBlockedMenuPointer( guiRetainedHome, event );
 			return;
 		}
 		// A function key the screen leaves alone runs its binding, as over the
@@ -6893,6 +6973,12 @@ void idSessionLocal::DownloadProgressBox( backgroundDownload_t *bgl, const char 
 	idStr sNow, sTotal, sBW, sETA, sMsg;
 
 	if ( !BoxDialogSanityCheck() ) {
+		if ( bgl != NULL && !bgl->completed.load() ) {
+			bgl->url.status.store( DL_ABORTING );
+			while ( !bgl->completed.load() ) {
+				Sys_Sleep( 10 );
+			}
+		}
 		return;
 	}
 	SelectMessageBox( false );	// the progress bar is the stock box's
@@ -7984,6 +8070,58 @@ idUserInterface *Session_MenuInputGUI( void ) {
 	return sessLocal.MenuInputGUI();
 }
 
+/*
+===============
+idSessionLocal::CarryMenuPointer
+
+Every menu screen keeps its own cursor, but the player sees one pointer. When
+another screen takes menu input (the title hands over to a page, a page to its
+sub-page, Back returns home), it starts where the last one's cursor stood
+rather than where it last left its own; otherwise the cursor jumps, and the
+platform layer warps the system pointer after it. A stock message box keeps its
+own placement over its buttons. Runs before menu input and before the menu
+draws, so the arriving screen never presents a frame with a stale cursor.
+===============
+*/
+void idSessionLocal::CarryMenuPointer() {
+	if ( RetainedUI_IsOpen() ) {
+		return;
+	}
+	idUserInterface *gui = MenuInputGUI();
+	if ( gui == NULL ) {
+		// The menu closed: opening it again restores its own cursor.
+		menuPointerGui = NULL;
+		return;
+	}
+	if ( gui != menuPointerGui && menuPointerGui != NULL && gui != guiMsg ) {
+		gui->SetCursor( menuPointerX, menuPointerY );
+	}
+	menuPointerGui = gui;
+	menuPointerX = gui->CursorX();
+	menuPointerY = gui->CursorY();
+}
+
+/*
+===============
+idSessionLocal::MoveBlockedMenuPointer
+
+While one screen hands over to the next, no input reaches either, as the stock
+choreography's input lock kept it; the pointer still follows the mouse. It
+moves the cursor of the screen that draws it and nothing else: no hover, no
+press, nothing that screen's controls would answer.
+===============
+*/
+void idSessionLocal::MoveBlockedMenuPointer( idUserInterface *gui, const sysEvent_t *event ) {
+	if ( gui == NULL || event == NULL || event->evType != SE_MOUSE ) {
+		return;
+	}
+	gui->SetCursor( gui->CursorX() + event->evValue, gui->CursorY() + event->evValue2 );
+	if ( gui == menuPointerGui ) {
+		menuPointerX = gui->CursorX();
+		menuPointerY = gui->CursorY();
+	}
+}
+
 bool idSessionLocal::RetainedHomeInputBlocked() const {
 	return guiRetainedHome != NULL && common->GetPresentationTime() < retainedHandoffUntil;
 }
@@ -8427,6 +8565,8 @@ bool idSessionLocal::RetainedSubpageEvent( const sysEvent_t *event ) {
 		retainedSubpageFrom->HandleEvent( event, common->GetPresentationTime() );
 		return true;
 	}
+	// The pointer follows the mouse through the change.
+	MoveBlockedMenuPointer( retainedSubpageFrom, event );
 	const bool back = event->evType == SE_KEY && ( event->evValue == K_ESCAPE || idKeyInput::MenuControllerKey( event->evValue ) == K_JOY4 ||
 		event->evValue == K_JOY7 || event->evValue == K_JOY8 );
 	if ( back && retainedSubpageDeeper ) {
@@ -11170,8 +11310,10 @@ void idSessionLocal::PublishOnScreenKeyboard() {
 		gui->SetStateString( va( "osk.key%d", i ), opend3::OskUtf8( opend3::OskKey( oskLayer, i, oskShift ) ).c_str() );
 	}
 	gui->SetStateBool( "osk.shift", oskShift );
+	gui->SetStateBool( "osk.console", oskConsole );
 	// the layer key names the layer it leads to
-	gui->SetStateString( "osk.layerName", opend3::OskLayerName( opend3::OskNextLayer( oskLayer ) ) );
+	gui->SetStateString( "osk.layerName", opend3::OskLayerName( oskConsole ? opend3::OskNextConsoleLayer( oskLayer ) :
+		opend3::OskNextLayer( oskLayer ) ) );
 	gui->StateChanged( common->GetPresentationTime() );
 #endif
 }
@@ -11180,6 +11322,10 @@ void idSessionLocal::UpdateOnScreenKeyboard() {
 #ifndef ID_DEDICATED
 	const int time = common->GetPresentationTime();
 	const int mode = ui_onScreenKeyboard.GetInteger();
+	// The console, while it is down, stands over every screen and takes the keyboard.
+	if ( UpdateConsoleKeyboard( mode, time ) ) {
+		return;
+	}
 	idUserInterface *owner = mode != 0 ? OnScreenKeyboardOwner() : NULL;
 	float fieldCentre = 0.0f;
 	const int edit = owner != NULL && owner != guiOnScreenKeyboard ? UI_RetainedFieldEdit( owner, &fieldCentre ) : 0;
@@ -11228,6 +11374,7 @@ void idSessionLocal::UpdateOnScreenKeyboard() {
 	if ( oskOwner != owner ) {
 		// a new edit: its first layer, no shift, the middle key focused
 		oskOwner = owner;
+		oskConsole = false;
 		oskShift = false;
 		oskLayer = opend3::OskFirstLayer( cvarSystem->GetCVarString( "sys_lang" ), edit == 3 );
 		PublishOnScreenKeyboard();
@@ -11248,6 +11395,40 @@ bool idSessionLocal::OnScreenKeyboardEvent( const sysEvent_t *event ) {
 	return false;
 #else
 	idUserInterface *gui = guiOnScreenKeyboard;
+	// Over the console: the console moves its own pointer and the keyboard
+	// hears where it went; the controller is the keyboard's, and a click or a
+	// tap is the keyboard's over its panel and the console's elsewhere.
+	if ( oskConsole ) {
+		if ( event == NULL || gui == NULL || !console->Active() ) {
+			return false;
+		}
+		const int time = common->GetPresentationTime();
+		if ( event->evType == SE_MOUSE ) {
+			console->ProcessEvent( event, false );
+			float x, y;
+			opend3::Console_PointerPosition( x, y );
+			gui->SetCursor( x, y );
+			sysEvent_t still = *event;
+			still.evValue = 0;
+			still.evValue2 = 0;
+			gui->HandleEvent( &still, time );
+			return true;
+		}
+		if ( event->evType != SE_KEY ) {
+			return false;
+		}
+		const int key = event->evValue;
+		const bool mine = ( key >= K_JOY1 && key <= K_JOY32 ) ||
+			( key >= K_MOUSE1 && key <= K_MWHEELUP && UI_RetainedPointerOver( gui, "osk-panel" ) );
+		if ( !mine ) {
+			return false;
+		}
+		const char *command = gui->HandleEvent( event, time );
+		if ( command != NULL && command[0] ) {
+			DispatchCommand( gui, command );
+		}
+		return true;
+	}
 	if ( event == NULL || gui == NULL || oskOwner == NULL || oskEnding || oskOwner != OnScreenKeyboardOwner() ) {
 		return false;
 	}
@@ -11291,6 +11472,10 @@ bool idSessionLocal::OnScreenKeyboardEvent( const sysEvent_t *event ) {
 
 void idSessionLocal::HandleOnScreenKeyboardRequest( const char *request, int key ) {
 #ifndef ID_DEDICATED
+	if ( oskConsole ) {
+		HandleConsoleKeyboardRequest( request, key );
+		return;
+	}
 	idUserInterface *owner = oskOwner;
 	if ( request == NULL || owner == NULL || oskEnding || owner != OnScreenKeyboardOwner() ) {
 		return;
@@ -11349,14 +11534,16 @@ has no focused window for a controller's buttons to reach a screen through.
 void Session_OnScreenKeyboard_f( const idCmdArgs &args ) {
 #ifndef ID_DEDICATED
 	static const char *const verbs[][2] = { { "shift", "oskShift" }, { "layer", "oskLayer" }, { "space", "oskSpace" },
-		{ "left", "oskLeft" }, { "right", "oskRight" }, { "delete", "oskBackspace" }, { "done", "oskDone" }, { "cancel", "oskCancel" } };
+		{ "left", "oskLeft" }, { "right", "oskRight" }, { "delete", "oskBackspace" }, { "done", "oskDone" }, { "cancel", "oskCancel" },
+		{ "complete", "oskComplete" }, { "older", "oskOlder" }, { "newer", "oskNewer" }, { "pageup", "oskPageUp" }, { "pagedown", "oskPageDown" } };
 	const char *verb = args.Argv( 1 );
-	const bool shown = sessLocal.oskOwner != NULL && !sessLocal.oskEnding && sessLocal.oskOwner == sessLocal.OnScreenKeyboardOwner();
+	const bool overConsole = sessLocal.oskConsole && console->Active() && sessLocal.guiOnScreenKeyboard != NULL;
+	const bool shown = overConsole || ( sessLocal.oskOwner != NULL && !sessLocal.oskEnding && sessLocal.oskOwner == sessLocal.OnScreenKeyboardOwner() );
 	if ( !idStr::Icmp( verb, "report" ) && args.Argc() == 2 ) {
 		idUserInterface *owner = sessLocal.OnScreenKeyboardOwner();
-		common->Printf( "ON_SCREEN_KEYBOARD shown=%d layer=%d shift=%d edit=%d top=%d focus=%s\n", shown ? 1 : 0, sessLocal.oskLayer,
-			sessLocal.oskShift ? 1 : 0, owner != NULL ? UI_RetainedFieldEdit( owner ) : 0,
-			shown && sessLocal.guiOnScreenKeyboard->State().GetBool( "osk.top" ) ? 1 : 0,
+		common->Printf( "ON_SCREEN_KEYBOARD shown=%d layer=%d shift=%d edit=%d top=%d console=%d focus=%s\n", shown ? 1 : 0, sessLocal.oskLayer,
+			sessLocal.oskShift ? 1 : 0, owner != NULL && !overConsole ? UI_RetainedFieldEdit( owner ) : 0,
+			shown && sessLocal.guiOnScreenKeyboard->State().GetBool( "osk.top" ) ? 1 : 0, overConsole ? 1 : 0,
 			shown ? UI_RetainedFocusedControl( sessLocal.guiOnScreenKeyboard ).c_str() : "" );
 		return;
 	}
@@ -11370,14 +11557,153 @@ void Session_OnScreenKeyboard_f( const idCmdArgs &args ) {
 			return;
 		}
 	}
-	common->Printf( "opend3_onScreenKeyboard: report | key <0-43> | shift | layer | space | left | right | delete | done | cancel (the keys need the keyboard shown)\n" );
+	common->Printf( "opend3_onScreenKeyboard: report | key <0-43> | shift | layer | space | left | right | delete | done | cancel | complete | older | newer | pageup | pagedown (the keys need the keyboard shown; the last five type into the console)\n" );
 #endif
 }
 
 void idSessionLocal::DrawOnScreenKeyboard( int presentationTime ) {
 #ifndef ID_DEDICATED
-	if ( guiOnScreenKeyboard != NULL && oskOwner != NULL && !oskEnding && oskOwner == OnScreenKeyboardOwner() ) {
+	if ( guiOnScreenKeyboard != NULL && ( ( oskConsole && console->Active() ) ||
+		( oskOwner != NULL && !oskEnding && oskOwner == OnScreenKeyboardOwner() ) ) ) {
 		guiOnScreenKeyboard->Redraw( presentationTime );
+	}
+#endif
+}
+
+/*
+===============
+idSessionLocal::UpdateConsoleKeyboard
+
+The on-screen keyboard over the pull-down console (PAD-05): while the console
+is down it takes the keyboard from any field. It shows as for a field, when
+ui_onScreenKeyboard allows: always at 2; at 1 in a headset, or when the last
+input was a controller or a touch and the system has no keyboard of its own.
+The console's keyboard key overrides that either way until it closes. Docked
+at the view's foot with its row of console keys, it types into the edit line
+(opend3::Console_KeyboardKey); the console's panel stops short of it. True
+while the console is down: no field's keyboard is decided this frame.
+===============
+*/
+bool idSessionLocal::UpdateConsoleKeyboard( int mode, int time ) {
+#ifdef ID_DEDICATED
+	return false;
+#else
+	if ( !console->Active() ) {
+		if ( oskConsole ) {
+			ReleaseConsoleKeyboard( time );
+		}
+		opend3::Console_SetKeyboard( false, 0.0f );
+		return false;
+	}
+	const int preference = opend3::Console_KeyboardPreference();
+	const bool automatic = mode != 0 && ( mode == 2 || VR_HasInputFocus() ||
+		( ( idKeyInput::LastInputWasController() || idKeyInput::LastPointerWasTouch() ) && !Sys_HasScreenKeyboardSupport() ) );
+	const bool wanted = preference > 0 || ( preference == 0 && automatic );
+	if ( wanted && guiOnScreenKeyboard != NULL && UI_RetainedViewFailed( guiOnScreenKeyboard ) ) {
+		guiOnScreenKeyboard = NULL;
+		oskConsole = false;
+	}
+	if ( wanted && guiOnScreenKeyboard == NULL && Session_RetainedScreensEnabled() ) {
+		guiOnScreenKeyboard = FindRetainedGui( RETAINED_KEYBOARD_GUI, true, false );
+	}
+	if ( !wanted || guiOnScreenKeyboard == NULL ) {
+		if ( oskConsole ) {
+			ReleaseConsoleKeyboard( time );
+		} else if ( oskOwner != NULL && guiOnScreenKeyboard != NULL ) {
+			// a field's keyboard steps away under the console; its edit stays
+			// open, and the keyboard comes back for it once the console closes
+			oskOwner = NULL;
+			oskEnding = false;
+			guiOnScreenKeyboard->Activate( false, time );
+		}
+		opend3::Console_SetKeyboard( false, 0.0f );
+		return true;
+	}
+	idUserInterface *gui = guiOnScreenKeyboard;
+	if ( !oskConsole ) {
+		// a field's edit the keyboard served stays open under the console
+		oskOwner = NULL;
+		oskEnding = false;
+		oskConsole = true;
+		oskShift = false;
+		oskLayer = opend3::OSK_LAYER_LATIN;
+		PublishOnScreenKeyboard();
+		gui->SetStateBool( "osk.top", false );
+		UI_RetainedServeConsole( gui, true );
+		gui->Activate( true, time );
+		common->DPrintf( "on-screen keyboard: shown for the console\n" );
+	}
+	float x, y;
+	opend3::Console_PointerPosition( x, y );
+	gui->SetCursor( x, y );
+	gui->StateChanged( time );
+	opend3::Console_SetKeyboard( true, opend3::OSK_CONSOLE_PANEL_TOP );
+	return true;
+#endif
+}
+
+void idSessionLocal::ReleaseConsoleKeyboard( int time ) {
+#ifndef ID_DEDICATED
+	oskConsole = false;
+	if ( guiOnScreenKeyboard != NULL ) {
+		UI_RetainedServeConsole( guiOnScreenKeyboard, false );
+		guiOnScreenKeyboard->SetStateBool( "osk.console", false );
+		guiOnScreenKeyboard->StateChanged( time );
+		guiOnScreenKeyboard->Activate( false, time );
+	}
+#endif
+}
+
+/*
+===============
+idSessionLocal::HandleConsoleKeyboardRequest
+
+A key of the keyboard over the console: a character, or what the console's
+own keys do. DONE is Enter, which runs the line and leaves the console and
+the keyboard up for the next; Back is Escape.
+===============
+*/
+void idSessionLocal::HandleConsoleKeyboardRequest( const char *request, int key ) {
+#ifndef ID_DEDICATED
+	if ( request == NULL || !console->Active() ) {
+		return;
+	}
+	static const struct { const char *request; int key; } keys[] = {
+		{ "oskBackspace", opend3::CON_OSK_BACKSPACE }, { "oskLeft", opend3::CON_OSK_LEFT }, { "oskRight", opend3::CON_OSK_RIGHT },
+		{ "oskDone", opend3::CON_OSK_ENTER }, { "oskCancel", opend3::CON_OSK_ESCAPE }, { "oskComplete", opend3::CON_OSK_COMPLETE },
+		{ "oskOlder", opend3::CON_OSK_OLDER }, { "oskNewer", opend3::CON_OSK_NEWER }, { "oskPageUp", opend3::CON_OSK_PAGE_UP },
+		{ "oskPageDown", opend3::CON_OSK_PAGE_DOWN } };
+	if ( !idStr::Icmp( request, "oskKey" ) ) {
+		const char32_t character = opend3::OskKey( oskLayer, key, oskShift );
+		if ( character != 0 ) {
+			opend3::Console_KeyboardKey( opend3::CON_OSK_TYPE, static_cast<int>( character ) );
+			if ( oskShift ) {
+				oskShift = false;
+				PublishOnScreenKeyboard();
+			}
+		}
+		return;
+	}
+	if ( !idStr::Icmp( request, "oskSpace" ) ) {
+		opend3::Console_KeyboardKey( opend3::CON_OSK_TYPE, ' ' );
+		return;
+	}
+	if ( !idStr::Icmp( request, "oskShift" ) ) {
+		oskShift = !oskShift;
+		PublishOnScreenKeyboard();
+		return;
+	}
+	if ( !idStr::Icmp( request, "oskLayer" ) ) {
+		oskLayer = opend3::OskNextConsoleLayer( oskLayer );
+		oskShift = false;
+		PublishOnScreenKeyboard();
+		return;
+	}
+	for ( const auto &entry : keys ) {
+		if ( !idStr::Icmp( request, entry.request ) ) {
+			opend3::Console_KeyboardKey( entry.key, 0 );
+			return;
+		}
 	}
 #endif
 }
@@ -12618,6 +12944,101 @@ void idSessionLocal::PrepareRetainedLevel( const char *mapPath, bool multiplayer
 	GetSaveGameList( saves, times );
 	retainedNewestSave = times.Num() > 0 ? times[0].timeStamp : 0;
 	UI_RetainedPrecacheImage( RetainedPauseShot( mapPath ).c_str() );
+#endif
+}
+
+/*
+===============
+idSessionLocal::ReleaseRetainedLevelGuis
+
+Drops retained screens that exist only while a level is loaded (pause menus,
+save/restart dialogs, multiplayer/Arena cards, loading screen, and Awakening
+settings variants), leaving title-screen pages intact.
+===============
+*/
+void idSessionLocal::ReleaseRetainedLevelGuis() {
+	ClearRetainedLoadingHold();
+#ifndef ID_DEDICATED
+	const int now = common->GetPresentationTime();
+
+	if ( guiRetainedHome != NULL ) {
+		idUserInterface *home = guiRetainedHome;
+		guiRetainedHome = NULL;
+		home->Activate( false, now );
+		PumpApplicationActions( home );
+	}
+	retainedHandoffUntil = 0;
+	retainedHomeReturning = false;
+	retainedHomeUnderMessage = false;
+	guiRetainedReleasing = NULL;
+	retainedReleaseUntil = 0;
+	retainedPauseStrogg = -1;
+
+	EndRetainedSummaryChat( true );
+	RetireRetainedMultiplayer( false );
+	retainedMultiplayerTarget = NULL;
+	retainedMultiplayerUncovered = false;
+	retainedMultiplayerRevision = -1;
+	retainedMultiplayerHandoff = -1;
+	retainedMultiplayerHandoffUntil = 0;
+
+	retainedSubpageFrom = NULL;
+	retainedDetailTarget = 0;
+	retainedDetailCampaign.Clear();
+	retainedPageHome = NULL;
+	retainedPagePending = NULL;
+	retainedPageAt = 0;
+	retainedPageReturn = false;
+
+	retainedAudioParent = NULL;
+	retainedAudioParentHandle = NULL;
+	retainedGameParent = NULL;
+	retainedGameParentHandle = NULL;
+	retainedControlsParent = NULL;
+	retainedControlsParentHandle = NULL;
+	retainedControlsCapture = -1;
+	retainedControlsCaptured = -1;
+
+	retainedWarmShown = NULL;
+	retainedWarmFocus.Clear();
+	retainedWarmFrom = 0;
+	retainedWarmDone = false;
+	menuPointerGui = NULL;
+
+	if ( oskOwner != NULL ) {
+		if ( guiOnScreenKeyboard != NULL ) {
+			guiOnScreenKeyboard->Activate( false, now );
+		}
+		oskOwner = NULL;
+		oskEnding = false;
+	}
+	if ( retainedNoticesGui != NULL && retainedNoticesGui != guiRetainedTitle ) {
+		retainedNoticesGui = NULL;
+		retainedNoticesDirty = true;
+	}
+
+	auto releaseGui = []( idUserInterface *&gui ) {
+		if ( gui != NULL && uiManager != NULL ) {
+			uiManager->DeAlloc( gui );
+		}
+		gui = NULL;
+	};
+
+	releaseGui( guiLoading );
+	releaseGui( guiRetainedEscape );
+	releaseGui( guiRetainedWelcome );
+	releaseGui( guiRetainedSummary );
+	releaseGui( guiRetainedArenaPause );
+	releaseGui( guiRetainedPause );
+	releaseGui( guiRetainedPauseStrogg );
+	releaseGui( guiRetainedSave );
+	releaseGui( guiRetainedRestart );
+	releaseGui( guiRetainedLoadStrogg );
+	releaseGui( guiRetainedSaveStrogg );
+	releaseGui( guiRetainedRestartStrogg );
+	releaseGui( guiRetainedRestartMenu );
+#else
+	guiLoading = NULL;
 #endif
 }
 

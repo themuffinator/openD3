@@ -358,6 +358,14 @@ void idMaterial::CommonInit() {
 	pbrInfo.heightScaleRegister = -1;
 	pbrInfo.heightReferenceRegister = -1;
 	pbrInfo.autoLegacyFallback = true;
+	pbrInfo.blendLayer.normalFormat = PBR_NORMAL_UNSPECIFIED;
+	pbrInfo.blendLayer.metallicRegister = -1;
+	pbrInfo.blendLayer.roughnessRegister = -1;
+	pbrInfo.blendLayer.aoRegister = -1;
+	pbrInfo.blendLayer.normalScaleRegister = -1;
+	pbrInfo.blendLayer.heightScaleRegister = -1;
+	pbrInfo.blendLayer.heightReferenceRegister = -1;
+	pbrInfo.blendLayer.heightBlendRegister = -1;
 	R_ResetSpecularProbeMaterialInfo( specularProbeInfo );
 
 	decalInfo.stayTime = 10000;
@@ -431,6 +439,9 @@ const rvDeclMatType* idMaterial::GetMaterialType( idVec2& tc ) const {
 	if ( materialTypeArray == NULL || MTAWidth <= 0 || MTAHeight <= 0 ) {
 		return materialType;
 	}
+	if ( !std::isfinite( tc.x ) || !std::isfinite( tc.y ) ) {
+		return materialType;
+	}
 
 	idVec2 wrapped = tc;
 	wrapped.x = fmodf( wrapped.x, 1.0f );
@@ -496,6 +507,14 @@ void idMaterial::FreeData() {
 	materialTypeArrayName.Clear();
 	MTAWidth = 0;
 	MTAHeight = 0;
+	numStages = 0;
+	numAmbientStages = 0;
+	numOps = 0;
+	numRegisters = 0;
+	gui = NULL;
+	editorImage = NULL;
+	lightFalloffImage = NULL;
+	portalImage = nullptr;
 	// Purged declarations remain queryable before their next parse. Do not
 	// leave stale PBR image pointers or register indices visible in that state.
 	memset( &pbrInfo, 0, sizeof( pbrInfo ) );
@@ -511,6 +530,14 @@ void idMaterial::FreeData() {
 	pbrInfo.heightScaleRegister = -1;
 	pbrInfo.heightReferenceRegister = -1;
 	pbrInfo.autoLegacyFallback = true;
+	pbrInfo.blendLayer.normalFormat = PBR_NORMAL_UNSPECIFIED;
+	pbrInfo.blendLayer.metallicRegister = -1;
+	pbrInfo.blendLayer.roughnessRegister = -1;
+	pbrInfo.blendLayer.aoRegister = -1;
+	pbrInfo.blendLayer.normalScaleRegister = -1;
+	pbrInfo.blendLayer.heightScaleRegister = -1;
+	pbrInfo.blendLayer.heightReferenceRegister = -1;
+	pbrInfo.blendLayer.heightBlendRegister = -1;
 	R_ResetSpecularProbeMaterialInfo( specularProbeInfo );
 }
 
@@ -1063,9 +1090,34 @@ Returns a register index
 =================
 */
 #define	TOP_PRIORITY 4
+
+// openD3: parentheses, table lookups and right-recursive operator chains all
+// re-enter here, and a material file can nest them without limit; constant
+// folding keeps such text under the op and register limits, so nothing else
+// stops the recursion before the stack runs out. Stock expressions stay far
+// under this depth. Decls may parse on loader threads, hence per thread.
+static const int MATERIAL_MAX_EXPRESSION_DEPTH = 512;
+static thread_local int materialExpressionDepth = 0;
+
+namespace {
+struct MaterialExpressionDepthScope {
+	MaterialExpressionDepthScope() { ++materialExpressionDepth; }
+	~MaterialExpressionDepthScope() { --materialExpressionDepth; }
+};
+}
+
 int idMaterial::ParseExpressionPriority( idLexer &src, int priority ) {
 	idToken token;
 	int		a;
+	MaterialExpressionDepthScope depthScope;
+
+	if ( materialExpressionDepth > MATERIAL_MAX_EXPRESSION_DEPTH ) {
+		if ( !TestMaterialFlag( MF_DEFAULTED ) ) {
+			common->Warning( "material '%s': expression nested more than %d deep", GetName(), MATERIAL_MAX_EXPRESSION_DEPTH );
+			SetMaterialFlag( MF_DEFAULTED );
+		}
+		return 0;
+	}
 
 	if ( priority == 0 ) {
 		return ParseTerm( src );
@@ -1303,7 +1355,11 @@ if there are three values, 4 = 1.0
 void idMaterial::ParseVertexParm( idLexer &src, newShaderStage_t *newStage ) {
 	idToken				token;
 
-	src.ReadTokenOnLine( &token );
+	if ( !src.ReadTokenOnLine( &token ) ) {
+		common->Warning( "missing vertexParm number in material '%s'\n", GetName() );
+		SetMaterialFlag( MF_DEFAULTED );
+		return;
+	}
 	int	parm = token.GetIntValue();
 	if ( !token.IsNumeric() || parm < 0 || parm >= MAX_VERTEX_PARMS ) {
 		common->Warning( "bad vertexParm number\n" );
@@ -1316,8 +1372,10 @@ void idMaterial::ParseVertexParm( idLexer &src, newShaderStage_t *newStage ) {
 
 	newStage->vertexParms[parm][0] = ParseExpression( src );
 
-	src.ReadTokenOnLine( &token );
-	if ( !token[0] || token.Icmp( "," ) ) {
+	if ( !src.ReadTokenOnLine( &token ) || token.Icmp( "," ) ) {
+		if ( token.Length() > 0 && token.Icmp( "," ) ) {
+			src.UnreadToken( &token );
+		}
 		newStage->vertexParms[parm][1] =
 		newStage->vertexParms[parm][2] =
 		newStage->vertexParms[parm][3] = newStage->vertexParms[parm][0];
@@ -1326,8 +1384,10 @@ void idMaterial::ParseVertexParm( idLexer &src, newShaderStage_t *newStage ) {
 
 	newStage->vertexParms[parm][1] = ParseExpression( src );
 
-	src.ReadTokenOnLine( &token );
-	if ( !token[0] || token.Icmp( "," ) ) {
+	if ( !src.ReadTokenOnLine( &token ) || token.Icmp( "," ) ) {
+		if ( token.Length() > 0 && token.Icmp( "," ) ) {
+			src.UnreadToken( &token );
+		}
 		newStage->vertexParms[parm][2] = GetExpressionConstant( 0 );
 		newStage->vertexParms[parm][3] = GetExpressionConstant( 1 );
 		return;
@@ -1335,8 +1395,10 @@ void idMaterial::ParseVertexParm( idLexer &src, newShaderStage_t *newStage ) {
 
 	newStage->vertexParms[parm][2] = ParseExpression( src );
 
-	src.ReadTokenOnLine( &token );
-	if ( !token[0] || token.Icmp( "," ) ) {
+	if ( !src.ReadTokenOnLine( &token ) || token.Icmp( "," ) ) {
+		if ( token.Length() > 0 && token.Icmp( "," ) ) {
+			src.UnreadToken( &token );
+		}
 		newStage->vertexParms[parm][3] = GetExpressionConstant( 1 );
 		return;
 	}
@@ -1356,7 +1418,11 @@ if there are three values, 4 = 1.0
 void idMaterial::ParseFragmentParm( idLexer &src, newShaderStage_t *newStage ) {
 	idToken				token;
 
-	src.ReadTokenOnLine( &token );
+	if ( !src.ReadTokenOnLine( &token ) ) {
+		common->Warning( "missing fragmentParm number in material '%s'\n", GetName() );
+		SetMaterialFlag( MF_DEFAULTED );
+		return;
+	}
 	int	parm = token.GetIntValue();
 	if ( !token.IsNumeric() || parm < 0 || parm >= MAX_FRAGMENT_PARMS ) {
 		common->Warning( "bad fragmentParm number\n" );
@@ -1369,8 +1435,10 @@ void idMaterial::ParseFragmentParm( idLexer &src, newShaderStage_t *newStage ) {
 
 	newStage->fragmentParms[parm][0] = ParseExpression( src );
 
-	src.ReadTokenOnLine( &token );
-	if ( !token[0] || token.Icmp( "," ) ) {
+	if ( !src.ReadTokenOnLine( &token ) || token.Icmp( "," ) ) {
+		if ( token.Length() > 0 && token.Icmp( "," ) ) {
+			src.UnreadToken( &token );
+		}
 		newStage->fragmentParms[parm][1] =
 		newStage->fragmentParms[parm][2] =
 		newStage->fragmentParms[parm][3] = newStage->fragmentParms[parm][0];
@@ -1379,8 +1447,10 @@ void idMaterial::ParseFragmentParm( idLexer &src, newShaderStage_t *newStage ) {
 
 	newStage->fragmentParms[parm][1] = ParseExpression( src );
 
-	src.ReadTokenOnLine( &token );
-	if ( !token[0] || token.Icmp( "," ) ) {
+	if ( !src.ReadTokenOnLine( &token ) || token.Icmp( "," ) ) {
+		if ( token.Length() > 0 && token.Icmp( "," ) ) {
+			src.UnreadToken( &token );
+		}
 		newStage->fragmentParms[parm][2] = GetExpressionConstant( 0 );
 		newStage->fragmentParms[parm][3] = GetExpressionConstant( 1 );
 		return;
@@ -1388,8 +1458,10 @@ void idMaterial::ParseFragmentParm( idLexer &src, newShaderStage_t *newStage ) {
 
 	newStage->fragmentParms[parm][2] = ParseExpression( src );
 
-	src.ReadTokenOnLine( &token );
-	if ( !token[0] || token.Icmp( "," ) ) {
+	if ( !src.ReadTokenOnLine( &token ) || token.Icmp( "," ) ) {
+		if ( token.Length() > 0 && token.Icmp( "," ) ) {
+			src.UnreadToken( &token );
+		}
 		newStage->fragmentParms[parm][3] = GetExpressionConstant( 1 );
 		return;
 	}
@@ -1420,7 +1492,11 @@ void idMaterial::ParseFragmentMap( idLexer &src, newShaderStage_t *newStage ) {
 	imageFlags = 0;
 	cubeMap = CF_2D;
 
-	src.ReadTokenOnLine( &token );
+	if ( !src.ReadTokenOnLine( &token ) ) {
+		common->Warning( "missing fragmentMap number in material '%s'\n", GetName() );
+		SetMaterialFlag( MF_DEFAULTED );
+		return;
+	}
 	int	unit = token.GetIntValue();
 	if ( !token.IsNumeric() || unit < 0 || unit >= MAX_FRAGMENT_IMAGES ) {
 		common->Warning( "bad fragmentMap number\n" );
@@ -1438,7 +1514,11 @@ void idMaterial::ParseFragmentMap( idLexer &src, newShaderStage_t *newStage ) {
 	}
 
 	while( 1 ) {
-		src.ReadTokenOnLine( &token );
+		if ( !src.ReadTokenOnLine( &token ) ) {
+			common->Warning( "missing fragmentMap image in material '%s'\n", GetName() );
+			SetMaterialFlag( MF_DEFAULTED );
+			return;
+		}
 
 		if ( !token.Icmp( "cubeMap" ) ) {
 			cubeMap = CF_NATIVE;
@@ -2032,6 +2112,19 @@ void idMaterial::ParseStage( idLexer &src, const textureRepeat_t trpDefault ) {
 
 	ClearStage( ss );
 
+	// Ensure any cinematic allocated for this stage is cleaned up if parsing
+	// aborts early before numStages is incremented.
+	struct ScopedParseStageCinematic {
+		textureStage_t *ts;
+		bool committed;
+		~ScopedParseStageCinematic() {
+			if ( !committed && ts != NULL && ts->cinematic != NULL ) {
+				delete ts->cinematic;
+				ts->cinematic = NULL;
+			}
+		}
+	} cinematicGuard = { ts, false };
+
 	while ( 1 ) {
 		if ( TestMaterialFlag( MF_DEFAULTED ) ) {	// we have a parse error
 			return;
@@ -2079,38 +2172,38 @@ void idMaterial::ParseStage( idLexer &src, const textureRepeat_t trpDefault ) {
 
 		if (  !token.Icmp( "remoteRenderMap" ) ) {
 			ts->dynamic = DI_REMOTE_RENDER;
-			ts->width = src.ParseInt();
-			ts->height = src.ParseInt();
+			ts->width = idMath::ClampInt( 1, 4096, src.ParseInt() );
+			ts->height = idMath::ClampInt( 1, 4096, src.ParseInt() );
 			continue;
 		}
 
 		if (  !token.Icmp( "mirrorRenderMap" ) ) {
 			ts->dynamic = DI_MIRROR_RENDER;
-			ts->width = src.ParseInt();
-			ts->height = src.ParseInt();
+			ts->width = idMath::ClampInt( 1, 4096, src.ParseInt() );
+			ts->height = idMath::ClampInt( 1, 4096, src.ParseInt() );
 			ts->texgen = TG_SCREEN;
 			continue;
 		}
 
 		if ( !token.Icmp( "reflectionRenderMap" ) ) {
 			ts->dynamic = DI_REFLECTION_RENDER;
-			ts->width = src.ParseInt();
-			ts->height = src.ParseInt();
+			ts->width = idMath::ClampInt( 1, 4096, src.ParseInt() );
+			ts->height = idMath::ClampInt( 1, 4096, src.ParseInt() );
 			continue;
 		}
 
 		if ( !token.Icmp( "refractionRenderMap" ) ) {
 			ts->dynamic = DI_REFRACTION_RENDER;
-			ts->width = src.ParseInt();
-			ts->height = src.ParseInt();
+			ts->width = idMath::ClampInt( 1, 4096, src.ParseInt() );
+			ts->height = idMath::ClampInt( 1, 4096, src.ParseInt() );
 			ts->texgen = TG_SCREEN;
 			continue;
 		}
 
 		if (  !token.Icmp( "xrayRenderMap" ) ) {
 			ts->dynamic = DI_XRAY_RENDER;
-			ts->width = src.ParseInt();
-			ts->height = src.ParseInt();
+			ts->width = idMath::ClampInt( 1, 4096, src.ParseInt() );
+			ts->height = idMath::ClampInt( 1, 4096, src.ParseInt() );
 			ts->texgen = TG_SCREEN;
 			continue;
 		}
@@ -2142,6 +2235,10 @@ void idMaterial::ParseStage( idLexer &src, const textureRepeat_t trpDefault ) {
 					continue;
 				}
 			}
+			if ( ts->cinematic != NULL ) {
+				delete ts->cinematic;
+				ts->cinematic = NULL;
+			}
 			ts->cinematic = idCinematic::Alloc();
 			ts->cinematic->InitFromFile( token.c_str(), loop );
 			continue;
@@ -2151,6 +2248,10 @@ void idMaterial::ParseStage( idLexer &src, const textureRepeat_t trpDefault ) {
 			if ( !src.ReadToken( &token ) ) {
 				common->Warning( "missing parameter for 'soundmap' keyword in material '%s'", GetName() );
 				continue;
+			}
+			if ( ts->cinematic != NULL ) {
+				delete ts->cinematic;
+				ts->cinematic = NULL;
 			}
 			ts->cinematic = new idSndWindow();
 			ts->cinematic->InitFromFile( token.c_str(), true );
@@ -2497,10 +2598,6 @@ void idMaterial::ParseStage( idLexer &src, const textureRepeat_t trpDefault ) {
 			continue;
 		}
 
-		if ( !token.Icmp( "if" ) ) {
-			ss->conditionRegister = ParseExpression( src );
-			continue;
-		}
 		if ( !token.Icmp( "program" ) ) {
 			if ( src.ReadTokenOnLine( &token ) ) {
 				newStage.vertexProgram = R_FindARBProgram( GL_VERTEX_PROGRAM_ARB, token.c_str() );
@@ -2688,6 +2785,7 @@ void idMaterial::ParseStage( idLexer &src, const textureRepeat_t trpDefault ) {
 		ss->drawStateBits |= GLS_ALPHA_COVERAGE;
 	}
 	numStages++;
+	cinematicGuard.committed = true;
 
 	// select a compressed depth based on what the stage is
 	if ( td == TD_DEFAULT ) {
@@ -2901,6 +2999,226 @@ bool idMaterial::ParsePBRImage( idLexer &src, pbrMaterialTexture_t &target, cons
 
 /*
 ================
+idMaterial::ParsePBRBlendLayerBlock
+
+Parses an optional secondary PBR layer inside `pbr { ... }` for single-pass
+vertex-color terrain blending (matching Quake 4's vertexColor /
+inverseVertexColor two-layer materials).
+================
+*/
+bool idMaterial::ParsePBRBlendLayerBlock( idLexer &src, const textureRepeat_t trpDefault ) {
+	pbrBlendLayerInfo_t &blend = pbrInfo.blendLayer;
+	if ( blend.enabled ) {
+		src.Warning( "multiple PBR blendLayer blocks in material '%s'", GetName() );
+		SetMaterialFlag( MF_DEFAULTED );
+		return false;
+	}
+	if ( !src.ExpectTokenString( "{" ) ) {
+		SetMaterialFlag( MF_DEFAULTED );
+		return false;
+	}
+
+	blend.enabled = true;
+	blend.metallicRegister = GetExpressionConstant( 0.0f );
+	blend.roughnessRegister = GetExpressionConstant( 0.5f );
+	blend.aoRegister = GetExpressionConstant( 1.0f );
+	blend.normalScaleRegister = GetExpressionConstant( 1.0f );
+	blend.heightBlendRegister = GetExpressionConstant( 0.0f );
+
+	idToken token;
+	while ( src.ReadToken( &token ) ) {
+		if ( token == "}" ) {
+			break;
+		}
+		if ( !token.Icmp( "normalFormat" ) ) {
+			idToken value;
+			if ( !src.ReadTokenOnLine( &value ) ) {
+				src.Warning( "PBR blendLayer normalFormat expects a value in material '%s'", GetName() );
+				SetMaterialFlag( MF_DEFAULTED );
+				return false;
+			}
+			if ( !value.Icmp( "quake4AGB" ) ) {
+				blend.normalFormat = PBR_NORMAL_QUAKE4_AGB;
+			} else if ( !value.Icmp( "tangentRG" ) ) {
+				blend.normalFormat = PBR_NORMAL_TANGENT_RG;
+			} else if ( !value.Icmp( "tangentXYZ" ) ) {
+				blend.normalFormat = PBR_NORMAL_TANGENT_XYZ;
+			} else {
+				src.Warning( "unknown PBR blendLayer normalFormat '%s' in material '%s'", value.c_str(), GetName() );
+				SetMaterialFlag( MF_DEFAULTED );
+				return false;
+			}
+			continue;
+		}
+		if ( !token.Icmp( "albedoMap" ) ) {
+			if ( !ParsePBRImage( src, blend.albedo, TD_PBR_COLOR, trpDefault ) ) return false;
+			continue;
+		}
+		if ( !token.Icmp( "normalMap" ) ) {
+			if ( !ParsePBRImage( src, blend.normal, TD_BUMP, trpDefault ) ) return false;
+			continue;
+		}
+		if ( !token.Icmp( "ormMap" ) ) {
+			if ( !ParsePBRImage( src, blend.orm, TD_MATERIAL_DATA, trpDefault ) ) return false;
+			continue;
+		}
+		if ( !token.Icmp( "metallicMap" ) ) {
+			if ( !ParsePBRImage( src, blend.metallic, TD_MATERIAL_DATA, trpDefault ) ) return false;
+			continue;
+		}
+		if ( !token.Icmp( "roughnessMap" ) ) {
+			if ( !ParsePBRImage( src, blend.roughness, TD_MATERIAL_DATA, trpDefault ) ) return false;
+			continue;
+		}
+		if ( !token.Icmp( "aoMap" ) ) {
+			if ( !ParsePBRImage( src, blend.ao, TD_MATERIAL_DATA, trpDefault ) ) return false;
+			continue;
+		}
+		if ( !token.Icmp( "heightMap" ) ) {
+			if ( blend.height.present ) {
+				src.Warning( "PBR blendLayer heightMap is duplicated in material '%s'", GetName() );
+				SetMaterialFlag( MF_DEFAULTED );
+				return false;
+			}
+			if ( !ParsePBRImage( src, blend.height, TD_MATERIAL_DATA, trpDefault ) ) return false;
+			continue;
+		}
+		if ( !token.Icmp( "heightScale" ) ) {
+			blend.heightScaleRegister = ParseExpression( src );
+			continue;
+		}
+		if ( !token.Icmp( "heightReference" ) ) {
+			blend.heightReferenceRegister = ParseExpression( src );
+			continue;
+		}
+		if ( !token.Icmp( "heightBlend" ) ) {
+			blend.heightBlendRegister = ParseExpression( src );
+			continue;
+		}
+		if ( !token.Icmp( "metallic" ) ) {
+			blend.metallicRegister = ParseExpression( src );
+			continue;
+		}
+		if ( !token.Icmp( "roughness" ) ) {
+			blend.roughnessRegister = ParseExpression( src );
+			continue;
+		}
+		if ( !token.Icmp( "ao" ) ) {
+			blend.aoRegister = ParseExpression( src );
+			continue;
+		}
+		if ( !token.Icmp( "normalScale" ) ) {
+			blend.normalScaleRegister = ParseExpression( src );
+			continue;
+		}
+		src.Warning( "unknown PBR blendLayer parameter '%s' in material '%s'", token.c_str(), GetName() );
+		SetMaterialFlag( MF_DEFAULTED );
+		return false;
+	}
+
+	if ( token != "}" ) {
+		src.Warning( "unterminated PBR blendLayer block in material '%s'", GetName() );
+		SetMaterialFlag( MF_DEFAULTED );
+		return false;
+	}
+	if ( !blend.albedo.present ) {
+		src.Warning( "PBR blendLayer in '%s' has no albedoMap", GetName() );
+		SetMaterialFlag( MF_DEFAULTED );
+		return false;
+	}
+	if ( blend.normal.present && blend.normalFormat == PBR_NORMAL_UNSPECIFIED ) {
+		src.Warning( "PBR blendLayer normalMap in '%s' requires normalFormat", GetName() );
+		SetMaterialFlag( MF_DEFAULTED );
+		return false;
+	}
+	if ( blend.orm.present && ( blend.metallic.present || blend.roughness.present || blend.ao.present ) ) {
+		src.Warning( "PBR blendLayer in '%s' cannot combine ormMap with separate metallic/roughness/AO maps", GetName() );
+		SetMaterialFlag( MF_DEFAULTED );
+		return false;
+	}
+
+	if ( blend.normal.present && blend.normal.image != NULL
+			&& blend.normalFormat != PBR_NORMAL_QUAKE4_AGB ) {
+		const pbrMaterialTexture_t &normal = blend.normal;
+		const unsigned int normalFlags = normal.noMips ? R_ResolveMaterialNoMipFlags( pd->qualityInputs, 0 ) : 0;
+		blend.normal.image = R_LoadMaterialImage( normal.image->GetName(),
+			static_cast<textureFilter_t>( normal.filter ), static_cast<textureRepeat_t>( normal.repeat ),
+			TD_MATERIAL_DATA, CF_2D, normal.allowPicmip, normalFlags );
+	}
+
+	if ( !blend.orm.present && ( blend.metallic.present || blend.roughness.present || blend.ao.present ) ) {
+		pbrMaterialTexture_t *channels[3] = { &blend.ao, &blend.roughness, &blend.metallic };
+		const pbrMaterialTexture_t *reference = NULL;
+		idStr program = "packORM( ";
+		for ( int i = 0; i < 3; ++i ) {
+			const pbrMaterialTexture_t &channel = *channels[i];
+			program += i > 0 ? ", " : "";
+			if ( !channel.present || channel.image == NULL ) {
+				program += "_white";
+				continue;
+			}
+			if ( reference == NULL ) {
+				reference = &channel;
+			}
+			program += channel.image->GetName();
+		}
+		program += " )";
+		if ( reference != NULL && program.Length() < MAX_IMAGE_NAME ) {
+			const unsigned int flags = reference->noMips ? R_ResolveMaterialNoMipFlags( pd->qualityInputs, 0 ) : 0;
+			idImage *packed = R_LoadMaterialImage( program.c_str(), static_cast<textureFilter_t>( reference->filter ),
+				static_cast<textureRepeat_t>( reference->repeat ), TD_MATERIAL_DATA, CF_2D, reference->allowPicmip, flags );
+			if ( packed != NULL && packed != globalImages->defaultImage ) {
+				blend.orm = *reference;
+				blend.orm.image = packed;
+				blend.orm.present = true;
+				for ( int i = 0; i < 3; ++i ) {
+					channels[i]->present = false;
+					channels[i]->image = NULL;
+				}
+				blend.packedSeparateData = true;
+			}
+		}
+	}
+
+	if ( !blend.height.present
+			&& ( blend.heightScaleRegister >= 0 || blend.heightReferenceRegister >= 0 ) ) {
+		src.Warning( "PBR blendLayer in '%s' sets heightScale or heightReference without a heightMap", GetName() );
+	}
+	if ( blend.height.present && blend.height.image != NULL ) {
+		if ( blend.heightScaleRegister < 0 ) {
+			blend.heightScaleRegister = GetExpressionConstant( 0.04f );
+		}
+		if ( blend.heightReferenceRegister < 0 ) {
+			blend.heightReferenceRegister = GetExpressionConstant( 1.0f );
+		}
+		const bool separateData = blend.metallic.present || blend.roughness.present || blend.ao.present;
+		const bool hadORM = blend.orm.present && blend.orm.image != NULL;
+		idStr program = "packORMH( ";
+		program += hadORM ? blend.orm.image->GetName() : "_white";
+		program += ", ";
+		program += blend.height.image->GetName();
+		program += " )";
+		if ( !separateData && program.Length() < MAX_IMAGE_NAME ) {
+			const pbrMaterialTexture_t &reference = hadORM ? blend.orm : blend.height;
+			const unsigned int flags = reference.noMips ? R_ResolveMaterialNoMipFlags( pd->qualityInputs, 0 ) : 0;
+			idImage *packed = R_LoadMaterialImage( program.c_str(), static_cast<textureFilter_t>( reference.filter ),
+				static_cast<textureRepeat_t>( reference.repeat ), TD_MATERIAL_DATA, CF_2D, reference.allowPicmip, flags );
+			if ( packed != NULL && packed != globalImages->defaultImage ) {
+				const pbrMaterialTexture_t sampling = reference;
+				blend.orm = sampling;
+				blend.orm.image = packed;
+				blend.orm.present = true;
+				blend.parallax = true;
+				blend.parallaxAddedORM = !hadORM;
+			}
+		}
+	}
+
+	return true;
+}
+
+/*
+================
 idMaterial::ParsePBRBlock
 ================
 */
@@ -3072,6 +3390,10 @@ bool idMaterial::ParsePBRBlock( idLexer &src, const textureRepeat_t trpDefault )
 			pbrInfo.autoLegacyFallback = value == "1";
 			continue;
 		}
+		if ( !token.Icmp( "blendLayer" ) ) {
+			if ( !ParsePBRBlendLayerBlock( src, trpDefault ) ) return false;
+			continue;
+		}
 
 		src.Warning( "unknown PBR parameter '%s' in material '%s'", token.c_str(), GetName() );
 		SetMaterialFlag( MF_DEFAULTED );
@@ -3100,6 +3422,11 @@ bool idMaterial::ParsePBRBlock( idLexer &src, const textureRepeat_t trpDefault )
 	}
 	if ( pbrInfo.orm.present && ( pbrInfo.metallic.present || pbrInfo.roughness.present || pbrInfo.ao.present ) ) {
 		src.Warning( "PBR material '%s' cannot combine ormMap with separate metallic/roughness/AO maps", GetName() );
+		SetMaterialFlag( MF_DEFAULTED );
+		return false;
+	}
+	if ( pbrInfo.blendLayer.enabled && pbrInfo.emissive.present ) {
+		src.Warning( "PBR material '%s' cannot combine blendLayer with emissiveMap", GetName() );
 		SetMaterialFlag( MF_DEFAULTED );
 		return false;
 	}
@@ -4009,9 +4336,9 @@ void idMaterial::ParseMaterial( idLexer &src ) {
 			trpDefault = TR_CLAMP;
 			continue;
 		}
-		// global clamp
+		// global alpha zero clamp
 		else if ( !token.Icmp( "alphazeroclamp" ) ) {
-			trpDefault = TR_CLAMP_TO_ZERO;
+			trpDefault = TR_CLAMP_TO_ZERO_ALPHA;
 			continue;
 		}
 		// global mirrored repeat
@@ -4695,16 +5022,23 @@ void idMaterial::Print() const {
 	int			i;
 
 	const int registerCount = GetNumRegisters();
-	for ( i = EXP_REG_NUM_PREDEFINED ; i < registerCount ; i++ ) {
-		common->Printf( "register %i: %f\n", i, expressionRegisters[i] );
+	if ( expressionRegisters != NULL ) {
+		for ( i = EXP_REG_NUM_PREDEFINED ; i < registerCount ; i++ ) {
+			common->Printf( "register %i: %f\n", i, expressionRegisters[i] );
+		}
 	}
 	common->Printf( "\n" );
-	for ( i = 0 ; i < numOps ; i++ ) {
-		const expOp_t *op = &ops[i];
-		if ( op->opType == OP_TYPE_TABLE ) {
-			common->Printf( "%i = %s[ %i ]\n", op->c, declManager->DeclByIndex( DECL_TABLE, op->a )->GetName(), op->b );
-		} else {
-			common->Printf( "%i = %i %s %i\n", op->c, op->a, opNames[ op->opType ], op->b );
+	if ( ops != NULL ) {
+		for ( i = 0 ; i < numOps ; i++ ) {
+			const expOp_t *op = &ops[i];
+			if ( op->opType == OP_TYPE_TABLE ) {
+				const idDecl *tableDecl = declManager->DeclByIndex( DECL_TABLE, op->a );
+				common->Printf( "%i = %s[ %i ]\n", op->c, tableDecl != NULL ? tableDecl->GetName() : "<null>", op->b );
+			} else if ( op->opType >= 0 && op->opType <= OP_TYPE_GLSL_ENABLED ) {
+				common->Printf( "%i = %i %s %i\n", op->c, op->a, opNames[ op->opType ], op->b );
+			} else {
+				common->Printf( "%i = %i <op:%d> %i\n", op->c, op->a, (int)op->opType, op->b );
+			}
 		}
 	}
 	if ( pbrInfo.enabled ) {
@@ -4757,7 +5091,9 @@ void idMaterial::AddReference() {
 		&pbrInfo.albedo, &pbrInfo.normal, &pbrInfo.orm, &pbrInfo.metallic,
 		&pbrInfo.roughness, &pbrInfo.ao, &pbrInfo.emissive,
 		&pbrInfo.legacyBump, &pbrInfo.legacyDiffuse,
-		&pbrInfo.legacySpecular, &pbrInfo.legacyEmissive
+		&pbrInfo.legacySpecular, &pbrInfo.legacyEmissive,
+		&pbrInfo.blendLayer.albedo, &pbrInfo.blendLayer.normal, &pbrInfo.blendLayer.orm,
+		&pbrInfo.blendLayer.metallic, &pbrInfo.blendLayer.roughness, &pbrInfo.blendLayer.ao
 	};
 	for ( unsigned int i = 0; i < sizeof( pbrTextures ) / sizeof( pbrTextures[0] ); ++i ) {
 		if ( pbrTextures[i]->present && pbrTextures[i]->image != NULL ) {
@@ -4807,7 +5143,9 @@ void idMaterial::ResolveUse() {
 		&pbrInfo.albedo, &pbrInfo.normal, &pbrInfo.orm, &pbrInfo.metallic,
 		&pbrInfo.roughness, &pbrInfo.ao, &pbrInfo.emissive,
 		&pbrInfo.legacyBump, &pbrInfo.legacyDiffuse,
-		&pbrInfo.legacySpecular, &pbrInfo.legacyEmissive
+		&pbrInfo.legacySpecular, &pbrInfo.legacyEmissive,
+		&pbrInfo.blendLayer.albedo, &pbrInfo.blendLayer.normal, &pbrInfo.blendLayer.orm,
+		&pbrInfo.blendLayer.metallic, &pbrInfo.blendLayer.roughness, &pbrInfo.blendLayer.ao
 	};
 	for ( unsigned int i = 0; i < sizeof( pbrTextures ) / sizeof( pbrTextures[0] ); ++i ) {
 		if ( pbrTextures[i]->present && pbrTextures[i]->image != NULL ) {
@@ -4880,17 +5218,33 @@ void idMaterial::EvaluateRegisters( float *registers, const float shaderParms[MA
 			registers[op->c] = registers[op->a] * registers[op->b];
 			break;
 		case OP_TYPE_DIVIDE:
-			registers[op->c] = registers[op->a] / registers[op->b];
+			{
+				const float divisor = registers[op->b];
+				registers[op->c] = ( divisor != 0.0f ) ? ( registers[op->a] / divisor ) : 0.0f;
+			}
 			break;
 		case OP_TYPE_MOD:
-			b = (int)registers[op->b];
-			b = b != 0 ? b : 1;
-			registers[op->c] = (int)registers[op->a] % b;
+			{
+				const float fa = registers[op->a];
+				const float fb = registers[op->b];
+				if ( !std::isfinite( fa ) || !std::isfinite( fb ) ||
+					 fa < -2147483520.0f || fa > 2147483520.0f ||
+					 fb < -2147483520.0f || fb > 2147483520.0f ) {
+					registers[op->c] = 0.0f;
+				} else {
+					b = (int)fb;
+					if ( b == 0 || b == -1 ) {
+						registers[op->c] = 0.0f;
+					} else {
+						registers[op->c] = (float)( (int)fa % b );
+					}
+				}
+			}
 			break;
 		case OP_TYPE_TABLE:
 			{
 				const idDeclTable *table = static_cast<const idDeclTable *>( declManager->DeclByIndex( DECL_TABLE, op->a ) );
-				registers[op->c] = table->TableLookup( registers[op->b] );
+				registers[op->c] = ( table != NULL ) ? table->TableLookup( registers[op->b] ) : 0.0f;
 			}
 			break;
 		case OP_TYPE_SOUND:
@@ -5002,17 +5356,33 @@ void idMaterial::EvaluateStageRegisters( int stageIndex, float *registers,
 			registers[op->c] = registers[op->a] * registers[op->b];
 			break;
 		case OP_TYPE_DIVIDE:
-			registers[op->c] = registers[op->a] / registers[op->b];
+			{
+				const float divisor = registers[op->b];
+				registers[op->c] = ( divisor != 0.0f ) ? ( registers[op->a] / divisor ) : 0.0f;
+			}
 			break;
 		case OP_TYPE_MOD:
-			b = (int)registers[op->b];
-			b = b != 0 ? b : 1;
-			registers[op->c] = (int)registers[op->a] % b;
+			{
+				const float fa = registers[op->a];
+				const float fb = registers[op->b];
+				if ( !std::isfinite( fa ) || !std::isfinite( fb ) ||
+					 fa < -2147483520.0f || fa > 2147483520.0f ||
+					 fb < -2147483520.0f || fb > 2147483520.0f ) {
+					registers[op->c] = 0.0f;
+				} else {
+					b = (int)fb;
+					if ( b == 0 || b == -1 ) {
+						registers[op->c] = 0.0f;
+					} else {
+						registers[op->c] = (float)( (int)fa % b );
+					}
+				}
+			}
 			break;
 		case OP_TYPE_TABLE:
 			{
 				const idDeclTable *table = static_cast<const idDeclTable *>( declManager->DeclByIndex( DECL_TABLE, op->a ) );
-				registers[op->c] = table->TableLookup( registers[op->b] );
+				registers[op->c] = ( table != NULL ) ? table->TableLookup( registers[op->b] ) : 0.0f;
 			}
 			break;
 		case OP_TYPE_SOUND:
@@ -5326,6 +5696,13 @@ bool idMaterial::SetDefaultText( void ) {
 		SetText(va("material %s { sort gui twoSided { blend gl_one, gl_one_minus_src_alpha vertexColor "
 			"glslProgram glsl/retained_linear_mask.glsl shaderParm maskConfig parm0, parm1, parm2, parm3 "
 			"shaderTexture Source nearest clamp nopicmip %s } }",GetName(),idStr::Cmp(slot,"0")==0 ? "_white" : va("_retainedLayerImage%s",slot)));
+		return true;
+	}
+	// openD3: the light shader of the Ambient Light setting (r_forceAmbient), an
+	// ambient light with a flat projection and falloff; see
+	// R_ForcedAmbientLightMaterial in RenderWorld.cpp
+	if ( idStr::Icmp( GetName(), "_forcedAmbientLight" ) == 0 ) {
+		SetText( "material _forcedAmbientLight { ambientLight lightFalloffImage _noFalloff { map _white colored zeroClamp } }" );
 		return true;
 	}
 	// openD3: a skipped cinematic's captured picture and its blurred copy, added
@@ -6386,7 +6763,9 @@ void idMaterial::ReloadImages( bool force ) const
 		&pbrInfo.albedo, &pbrInfo.normal, &pbrInfo.orm, &pbrInfo.metallic,
 		&pbrInfo.roughness, &pbrInfo.ao, &pbrInfo.emissive,
 		&pbrInfo.legacyBump, &pbrInfo.legacyDiffuse,
-		&pbrInfo.legacySpecular, &pbrInfo.legacyEmissive
+		&pbrInfo.legacySpecular, &pbrInfo.legacyEmissive,
+		&pbrInfo.blendLayer.albedo, &pbrInfo.blendLayer.normal, &pbrInfo.blendLayer.orm,
+		&pbrInfo.blendLayer.metallic, &pbrInfo.blendLayer.roughness, &pbrInfo.blendLayer.ao
 	};
 	for ( unsigned int i = 0; i < sizeof( pbrTextures ) / sizeof( pbrTextures[0] ); ++i ) {
 		if ( pbrTextures[i]->present && pbrTextures[i]->image != NULL ) {
@@ -6427,7 +6806,9 @@ void idMaterial::CollectImages( idList<idImage *> &images ) const {
 		&pbrInfo.albedo, &pbrInfo.normal, &pbrInfo.orm, &pbrInfo.metallic,
 		&pbrInfo.roughness, &pbrInfo.ao, &pbrInfo.emissive,
 		&pbrInfo.legacyBump, &pbrInfo.legacyDiffuse,
-		&pbrInfo.legacySpecular, &pbrInfo.legacyEmissive
+		&pbrInfo.legacySpecular, &pbrInfo.legacyEmissive,
+		&pbrInfo.blendLayer.albedo, &pbrInfo.blendLayer.normal, &pbrInfo.blendLayer.orm,
+		&pbrInfo.blendLayer.metallic, &pbrInfo.blendLayer.roughness, &pbrInfo.blendLayer.ao
 	};
 	for ( unsigned int i = 0; i < sizeof( pbrTextures ) / sizeof( pbrTextures[0] ); ++i ) {
 		images.Append( pbrTextures[i]->present ? pbrTextures[i]->image : NULL );

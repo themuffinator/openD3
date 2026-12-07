@@ -111,9 +111,17 @@ R_WriteTGA
 ================
 */
 bool R_WriteTGA( const char *filename, const byte *data, int width, int height, bool flipVertical, const char * basePath ) {
+	if ( data == NULL || width <= 0 || height <= 0 || width > 65535 || height > 65535 ) {
+		return false;
+	}
+	const int64 pixelBytes64 = static_cast<int64>( width ) * static_cast<int64>( height ) * 4;
+	const int64 bufferSize64 = pixelBytes64 + 18;
+	if ( bufferSize64 <= 18 || bufferSize64 > idMath::INT_MAX ) {
+		return false;
+	}
 	byte	*buffer;
 	int		i;
-	int		bufferSize = width*height*4 + 18;
+	const int bufferSize = static_cast<int>( bufferSize64 );
 	int     imgStart = 18;
 
 	idTempArray<byte> buf( bufferSize );
@@ -406,27 +414,36 @@ static void LoadTGA( const char *name, byte **pic, int *width, int *height, ID_T
 	}
 
 	if ( targa_header.image_type != 2 && targa_header.image_type != 10 && targa_header.image_type != 3 ) {
+		R_FreeImageSourceFile( buffer );
 		common->Error( "LoadTGA( %s ): Only type 2 (RGB), 3 (gray), and 10 (RGB) TGA images supported\n", name );
 	}
 
 	if ( targa_header.colormap_type != 0 ) {
+		R_FreeImageSourceFile( buffer );
 		common->Error( "LoadTGA( %s ): colormaps not supported\n", name );
 	}
 
 	if ( ( targa_header.pixel_size != 32 && targa_header.pixel_size != 24 ) && targa_header.image_type != 3 ) {
+		R_FreeImageSourceFile( buffer );
 		common->Error( "LoadTGA( %s ): Only 32 or 24 bit images supported (no colormaps)\n", name );
+	}
+
+	if ( targa_header.image_type == 3 && targa_header.pixel_size != 8 ) {
+		R_FreeImageSourceFile( buffer );
+		common->Error( "LoadTGA( %s ): Only 8 bit grayscale TGA images supported\n", name );
 	}
 
 	// width * height * 4 can overflow a 32-bit int on crafted headers, wrapping the
 	// allocation below while the decode loops still write the full extent
-	if ( (int64)targa_header.width * targa_header.height * 4 > 0x7FFFFFFF ) {
+	if ( targa_header.width == 0 || targa_header.height == 0 || (int64)targa_header.width * targa_header.height * 4 > 0x7FFFFFFF ) {
 		R_FreeImageSourceFile( buffer );
-		common->Error( "LoadTGA( %s ): dimensions too large (%i x %i)\n", name, targa_header.width, targa_header.height );
+		common->Error( "LoadTGA( %s ): invalid dimensions (%i x %i)\n", name, targa_header.width, targa_header.height );
 	}
 
 	if ( targa_header.image_type == 2 || targa_header.image_type == 3 ) {
 		numBytes = targa_header.width * targa_header.height * ( targa_header.pixel_size >> 3 );
 		if ( numBytes > fileSize - 18 - targa_header.id_length ) {
+			R_FreeImageSourceFile( buffer );
 			common->Error( "LoadTGA( %s ): incomplete file\n", name );
 		}
 	}
@@ -611,9 +628,7 @@ static void LoadTGA( const char *name, byte **pic, int *width, int *height, ID_T
 	}
 
 	if ( (targa_header.attributes & (1<<5)) ) {			// image flp bit
-		if ( width != NULL && height != NULL ) {
-			R_VerticalFlip( *pic, *width, *height );
-		}
+		R_VerticalFlip( *pic, columns, rows );
 	}
 
 	R_FreeImageSourceFile( buffer );
@@ -677,7 +692,7 @@ static void LoadJPG( const char *filename, unsigned char **pic, int *width, int 
 		if ( imageFileTape != NULL ) {
 			void *raw = NULL;
 			len = R_ReadImageSourceFile( filename, pic ? &raw : NULL, timestamp );
-			if ( len < 0 || !pic ) {
+			if ( len <= 0 || !pic || len > 0x7FFFFFFF - 4096 ) {
 				R_FreeImageSourceFile( raw );
 				return;
 			}
@@ -699,6 +714,11 @@ static void LoadJPG( const char *filename, unsigned char **pic, int *width, int 
 		if ( !pic ) {
 			fileSystem->CloseFile( f );
 			return;	// just getting timestamp
+		}
+		if ( len <= 0 || len > 0x7FFFFFFF - 4096 ) {
+			fileSystem->CloseFile( f );
+			common->Warning( "LoadJPG( %s ): invalid file length (%i)\n", filename, len );
+			return;
 		}
 		// Only the 4096-byte tail needs zeroing (fill_input_buffer over-reads
 		// past the payload); the body is fully overwritten by the read. Zeroing
@@ -732,6 +752,27 @@ static void LoadJPG( const char *filename, unsigned char **pic, int *width, int 
   /* Now we can initialize the JPEG decompression object. */
   jpeg_create_decompress(&cinfo);
 
+  // Release libjpeg state, input buffer, and any partial output buffer even if
+  // libjpeg's error_exit unwinds via common->Error (idException).
+  struct ScopedJpegDecompress {
+	struct jpeg_decompress_struct *cinfo;
+	byte *fbuffer;
+	byte **picOut;
+	bool committed;
+	~ScopedJpegDecompress() {
+		if ( cinfo != NULL ) {
+			jpeg_destroy_decompress( cinfo );
+		}
+		if ( fbuffer != NULL ) {
+			Mem_Free( fbuffer );
+		}
+		if ( !committed && picOut != NULL && *picOut != NULL ) {
+			R_StaticFree( *picOut );
+			*picOut = NULL;
+		}
+	}
+  } jpgCleanup{ &cinfo, fbuffer, pic, false };
+
   /* Step 2: specify data source (eg, a file) */
 
   jpeg_stdio_src(&cinfo, fbuffer, fbufferLength);
@@ -746,10 +787,10 @@ static void LoadJPG( const char *filename, unsigned char **pic, int *width, int 
    */
 
   /* Step 4: set parameters for decompression */
-
-  /* In this example, we don't need to change any of the defaults set by
-   * jpeg_read_header(), so we do nothing here.
-   */
+  // Expand grayscale/YCbCr inputs into 4-component RGBA (vendored jpeg-6 uses RGB_PIXELSIZE=4).
+  if ( cinfo.jpeg_color_space == JCS_GRAYSCALE || cinfo.jpeg_color_space == JCS_YCbCr ) {
+    cinfo.out_color_space = JCS_RGB;
+  }
 
   /* Step 5: Start decompressor */
 
@@ -765,27 +806,29 @@ static void LoadJPG( const char *filename, unsigned char **pic, int *width, int 
    * In this example, we need to make an output work buffer of the right size.
    */ 
   /* JSAMPLEs per row in output buffer */
-  row_stride = cinfo.output_width * cinfo.output_components;
-
-  if (cinfo.output_components!=4) {
-		common->DWarning( "JPG %s is unsupported color depth (%d)",
-			filename, cinfo.output_components);
+  if ( cinfo.output_components != 4 ) {
+		common->Warning( "LoadJPG( %s ): unsupported color depth (%d)\n",
+			filename, cinfo.output_components );
+		return;
   }
   // output_width/height are JDIMENSION (unsigned); the product * 4 wraps a
   // 32-bit computation before widening to the allocation size, so the scanline
   // loop below would then write far past a tiny buffer. Reject oversize
   // dimensions up front, mirroring the TGA loader (libjpeg permits dimensions
   // well beyond 2^31/4 pixels, so this is reachable on crafted files).
-  if ( (int64)cinfo.output_width * cinfo.output_height * 4 > 0x7FFFFFFF ) {
-		jpeg_destroy_decompress( &cinfo );
-		Mem_Free( fbuffer );
-		common->Error( "LoadJPG( %s ): dimensions too large (%i x %i)\n", filename, cinfo.output_width, cinfo.output_height );
+  if ( cinfo.output_width == 0 || cinfo.output_height == 0 || (int64)cinfo.output_width * cinfo.output_height * 4 > 0x7FFFFFFF ) {
+		common->Error( "LoadJPG( %s ): invalid dimensions (%i x %i)\n", filename, cinfo.output_width, cinfo.output_height );
   }
+  row_stride = cinfo.output_width * cinfo.output_components;
   out = (byte *)R_StaticAlloc(cinfo.output_width*cinfo.output_height*4);
 
   *pic = out;
-  *width = cinfo.output_width;
-  *height = cinfo.output_height;
+  if ( width ) {
+    *width = cinfo.output_width;
+  }
+  if ( height ) {
+    *height = cinfo.output_height;
+  }
 
   /* Step 6: while (scan lines remain to be read) */
   /*           jpeg_read_scanlines(...); */
@@ -823,17 +866,8 @@ static void LoadJPG( const char *filename, unsigned char **pic, int *width, int 
    * with the stdio data source.
    */
 
-  /* Step 8: Release JPEG decompression object */
-
-  /* This is an important step since it will release a good deal of memory. */
-  jpeg_destroy_decompress(&cinfo);
-
-  /* After finish_decompress, we can close the input file.
-   * Here we postpone it until after no more JPEG errors are possible,
-   * so as to simplify the setjmp error logic above.  (Actually, I don't
-   * think that jpeg_destroy can do an error exit, but why assume anything...)
-   */
-  Mem_Free( fbuffer );
+  /* Step 8: Release JPEG decompression object (handled by jpgCleanup) */
+  jpgCleanup.committed = true;
 
   /* At this point you may want to check to see whether any corrupt-data
    * warnings occurred (test whether jerr.pub.num_warnings is nonzero).
@@ -1493,6 +1527,9 @@ programs. idStr keeps the conversion bounds-safe for long material programs.
 =============
 */
 static void R_ImageProgramToCompressedFileName( const char *imageProgram, idStr &fileName ) {
+	if ( imageProgram == NULL ) {
+		imageProgram = "";
+	}
 	fileName = "dds/";
 	int depth = 0;
 	for ( const char *s = imageProgram; *s != '\0'; s++ ) {
@@ -2374,20 +2411,27 @@ at the first selected level's offset into fileBuffer.
 =============
 */
 static bool R_LoadBC6HAsHalfFloat( idBinaryImage &image, const byte *fileBuffer, const int *levelOffsets, int width, int height, int numLevels, bool isSigned ) {
+	if ( fileBuffer == NULL || levelOffsets == NULL || width <= 0 || height <= 0 || numLevels <= 0 ) {
+		return false;
+	}
 	idList<int> halfOffsets;
 	idList<int> halfSizes;
 	halfOffsets.SetNum( numLevels );
 	halfSizes.SetNum( numLevels );
 	int64 totalBytes = 0;
 	for ( int level = 0; level < numLevels; level++ ) {
-		const int64 w = Max( 1, width >> level );
-		const int64 h = Max( 1, height >> level );
-		halfOffsets[ level ] = (int)totalBytes;
-		halfSizes[ level ] = (int)( w * h * 8 );
-		totalBytes += w * h * 8;
-		if ( totalBytes > 0x7fffffff ) {
+		if ( levelOffsets[ level ] < 0 ) {
 			return false;
 		}
+		const int64 w = Max( 1, width >> level );
+		const int64 h = Max( 1, height >> level );
+		const int64 levelBytes = w * h * 8;
+		if ( levelBytes <= 0 || totalBytes + levelBytes > 0x7fffffff ) {
+			return false;
+		}
+		halfOffsets[ level ] = (int)totalBytes;
+		halfSizes[ level ] = (int)levelBytes;
+		totalBytes += levelBytes;
 	}
 	byte *halves = (byte *)Mem_Alloc( (int)totalBytes );
 	if ( halves == NULL ) {
@@ -2396,18 +2440,8 @@ static bool R_LoadBC6HAsHalfFloat( idBinaryImage &image, const byte *fileBuffer,
 	for ( int level = 0; level < numLevels; level++ ) {
 		const int w = Max( 1, width >> level );
 		const int h = Max( 1, height >> level );
-		const int paddedW = ( w + 3 ) & ~3;
-		const int paddedH = ( h + 3 ) & ~3;
 		unsigned short *out = (unsigned short *)( halves + halfOffsets[ level ] );
-		if ( paddedW == w && paddedH == h ) {
-			BC6H_DecodeImage( fileBuffer + levelOffsets[ level ], isSigned, out, w, h );
-			continue;
-		}
-		idTempArray<unsigned short> padded( paddedW * paddedH * 4 );
-		BC6H_DecodeImage( fileBuffer + levelOffsets[ level ], isSigned, padded.Ptr(), paddedW, paddedH );
-		for ( int y = 0; y < h; y++ ) {
-			memcpy( out + y * w * 4, padded.Ptr() + y * paddedW * 4, w * 4 * sizeof( unsigned short ) );
-		}
+		BC6H_DecodeImage( fileBuffer + levelOffsets[ level ], isSigned, out, w, h );
 	}
 	// Load2DFromOwnedCompressedData takes any level layout; the name is history
 	image.Load2DFromOwnedCompressedData( width, height, numLevels, FMT_RGBA16F, CFM_DEFAULT, halves, halfOffsets.Ptr(), halfSizes.Ptr() );
@@ -2885,7 +2919,8 @@ static void LoadDDS( const char *name, byte **pic, int *width, int *height, ID_T
 	const uint32 pixelFormatFlags = R_ReadLittleUInt32( buffer + 80 );
 	const uint32 fourCC = R_ReadLittleUInt32( buffer + 84 );
 
-	if ( ddsWidth == 0 || ddsHeight == 0 || ( pixelFormatFlags & ( DDS_PIXELFORMAT_FOURCC | DDS_PIXELFORMAT_RGB ) ) == 0 ) {
+	if ( ddsWidth == 0 || ddsHeight == 0 || ddsWidth > 65536u || ddsHeight > 65536u ||
+		 ( pixelFormatFlags & ( DDS_PIXELFORMAT_FOURCC | DDS_PIXELFORMAT_RGB ) ) == 0 ) {
 		R_FreeImageSourceFile( buffer );
 		return;
 	}
@@ -2940,13 +2975,13 @@ static void LoadDDS( const char *name, byte **pic, int *width, int *height, ID_T
 		blockSize = 16;
 		compression = DDS_COMPRESSION_DXT3;
 		dataOffset = dxt3Offset;
-	} else if ( fourCC == R_MakeFourCC( 'D', 'X', 'T', '1' ) ) {
+	} else if ( ( pixelFormatFlags & DDS_PIXELFORMAT_FOURCC ) != 0 && fourCC == R_MakeFourCC( 'D', 'X', 'T', '1' ) ) {
 		blockSize = 8;
 		compression = DDS_COMPRESSION_DXT1;
-	} else if ( fourCC == R_MakeFourCC( 'D', 'X', 'T', '5' ) ) {
+	} else if ( ( pixelFormatFlags & DDS_PIXELFORMAT_FOURCC ) != 0 && fourCC == R_MakeFourCC( 'D', 'X', 'T', '5' ) ) {
 		blockSize = 16;
 		compression = DDS_COMPRESSION_DXT5;
-	} else if ( fourCC == R_MakeFourCC( 'R', 'X', 'G', 'B' ) ) {
+	} else if ( ( pixelFormatFlags & DDS_PIXELFORMAT_FOURCC ) != 0 && fourCC == R_MakeFourCC( 'R', 'X', 'G', 'B' ) ) {
 		blockSize = 16;
 		compression = DDS_COMPRESSION_DXT5;
 		storedRXGBNormalMap = true;
@@ -2995,7 +3030,24 @@ static void LoadDDS( const char *name, byte **pic, int *width, int *height, ID_T
 		decoder.DecompressImageDXT5( buffer + dataOffset, decodedRgba, paddedWidth, paddedHeight );
 		R_WriteDXT3Alpha( buffer + dataOffset, decodedRgba, paddedWidth, paddedHeight );
 	} else if ( storedRXGBNormalMap || decodeRXGBNormalMap ) {
-		decoder.DecompressNormalMapDXT5( buffer + dataOffset, decodedRgba, paddedWidth, paddedHeight );
+		// Quake 4 RXGB DXT5 normal maps store standard DXT5 color/alpha blocks with
+		// X in alpha, Y in green, and Z (or 0) in blue — not Doom 3 BFG's rotated-normal encoding.
+		decoder.DecompressImageDXT5( buffer + dataOffset, decodedRgba, paddedWidth, paddedHeight );
+		for ( int64 i = 0; i < (int64)paddedWidth * paddedHeight; i++ ) {
+			const byte nxByte = decodedRgba[i * 4 + 3];
+			const byte nyByte = decodedRgba[i * 4 + 1];
+			byte nzByte = decodedRgba[i * 4 + 2];
+			if ( nzByte == 0 ) {
+				const float nx = ( nxByte * ( 2.0f / 255.0f ) ) - 1.0f;
+				const float ny = ( nyByte * ( 2.0f / 255.0f ) ) - 1.0f;
+				const float nz2 = 1.0f - nx * nx - ny * ny;
+				const float nz = ( nz2 > 0.0f ) ? idMath::Sqrt( nz2 ) : 0.0f;
+				nzByte = idMath::Ftob( ( nz * 0.5f + 0.5f ) * 255.0f );
+			}
+			decodedRgba[i * 4 + 0] = nxByte;
+			decodedRgba[i * 4 + 2] = nzByte;
+			decodedRgba[i * 4 + 3] = 255;
+		}
 	} else {
 		decoder.DecompressImageDXT5( buffer + dataOffset, decodedRgba, paddedWidth, paddedHeight );
 	}
@@ -3276,14 +3328,16 @@ bool R_LoadCubeImages( const char *imgName, cubeFiles_t extensions, byte *pics[6
 	for ( i = 0 ; i < 6 ; i++ ) {
 		idStr::snPrintf( fullName, sizeof( fullName ), "%s%s", imgName, sides[i] );
 
-		ID_TIME_T thisTime;
+		ID_TIME_T thisTime = FILE_NOT_FOUND_TIMESTAMP;
+		width = 0;
+		height = 0;
 		if ( !pics ) {
 			// just checking timestamps
 			R_LoadImageProgram( fullName, NULL, &width, &height, &thisTime );
 		} else {
 			R_LoadImageProgram( fullName, &pics[i], &width, &height, &thisTime );
 		}
-		if ( thisTime == FILE_NOT_FOUND_TIMESTAMP || (pics && !pics[i]) ) {
+		if ( thisTime == FILE_NOT_FOUND_TIMESTAMP || ( pics && !pics[i] ) ) {
 			break;
 		}
 		if ( i == 0 ) {

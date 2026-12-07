@@ -113,15 +113,28 @@ sysHttpsResult_t Sys_UpdateHttpsGet( const std::string &url, std::uint64_t maxBy
 
 	URL_COMPONENTS parts = {};
 	parts.dwStructSize = sizeof( parts );
-	wchar_t host[ 256 ] = {};
-	wchar_t path[ 2048 ] = {};
-	parts.lpszHostName = host;
-	parts.dwHostNameLength = ARRAYSIZE( host );
-	parts.lpszUrlPath = path;
-	parts.dwUrlPathLength = ARRAYSIZE( path );
-	if ( wideUrl.empty() || !WinHttpCrackUrl( wideUrl.c_str(), 0, 0, &parts ) || parts.nScheme != INTERNET_SCHEME_HTTPS ) {
+	// Zero-copy crack into wideUrl so arbitrarily long pre-signed CDN URLs are supported.
+	parts.lpszHostName = nullptr;
+	parts.dwHostNameLength = 1;
+	parts.lpszUrlPath = nullptr;
+	parts.dwUrlPathLength = 1;
+	parts.lpszExtraInfo = nullptr;
+	parts.dwExtraInfoLength = 1;
+	if ( wideUrl.empty() || !WinHttpCrackUrl( wideUrl.c_str(), static_cast<DWORD>( wideUrl.size() ), 0, &parts ) ||
+			parts.nScheme != INTERNET_SCHEME_HTTPS || parts.lpszHostName == nullptr || parts.dwHostNameLength == 0 ) {
 		result.error = "not an https URL";
 		return result;
+	}
+	const std::wstring host( parts.lpszHostName, parts.dwHostNameLength );
+	std::wstring path;
+	if ( parts.lpszUrlPath != nullptr && parts.dwUrlPathLength > 0 ) {
+		path.assign( parts.lpszUrlPath, parts.dwUrlPathLength );
+	}
+	if ( parts.lpszExtraInfo != nullptr && parts.dwExtraInfoLength > 0 ) {
+		path.append( parts.lpszExtraInfo, parts.dwExtraInfoLength );
+	}
+	if ( path.empty() ) {
+		path = L"/";
 	}
 
 	InternetHandle session( WinHttpOpen( L"openD3-updater/1", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
@@ -138,25 +151,31 @@ sysHttpsResult_t Sys_UpdateHttpsGet( const std::string &url, std::uint64_t maxBy
 	DWORD protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
 	if ( !WinHttpSetOption( session, WINHTTP_OPTION_SECURE_PROTOCOLS, &protocols, sizeof( protocols ) ) ) {
 		protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
-		WinHttpSetOption( session, WINHTTP_OPTION_SECURE_PROTOCOLS, &protocols, sizeof( protocols ) );
+		if ( !WinHttpSetOption( session, WINHTTP_OPTION_SECURE_PROTOCOLS, &protocols, sizeof( protocols ) ) ) {
+			result.error = LastError( "enforcing TLS 1.2+" );
+			return result;
+		}
 	}
 	WinHttpSetTimeouts( session, 15000, 15000, 30000, 30000 );
 
-	InternetHandle connection( WinHttpConnect( session, host, parts.nPort, 0 ) );
+	InternetHandle connection( WinHttpConnect( session, host.c_str(), parts.nPort, 0 ) );
 	if ( connection.handle == nullptr ) {
 		result.error = LastError( "WinHttpConnect" );
 		return result;
 	}
-	InternetHandle request( WinHttpOpenRequest( connection, L"GET", path, nullptr, WINHTTP_NO_REFERER,
+	InternetHandle request( WinHttpOpenRequest( connection, L"GET", path.c_str(), nullptr, WINHTTP_NO_REFERER,
 		WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE ) );
 	if ( request.handle == nullptr ) {
 		result.error = LastError( "WinHttpOpenRequest" );
 		return result;
 	}
 	// Redirects stay on HTTPS (WinHTTP's default policy never follows one to
-	// HTTP); state it rather than rely on the default.
+	// HTTP); state it rather than rely on the default, and fail closed if rejected.
 	DWORD redirectPolicy = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
-	WinHttpSetOption( request, WINHTTP_OPTION_REDIRECT_POLICY, &redirectPolicy, sizeof( redirectPolicy ) );
+	if ( !WinHttpSetOption( request, WINHTTP_OPTION_REDIRECT_POLICY, &redirectPolicy, sizeof( redirectPolicy ) ) ) {
+		result.error = LastError( "setting HTTPS redirect policy" );
+		return result;
+	}
 
 	if ( !WinHttpSendRequest( request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0 ) ) {
 		result.error = LastError( "sending the request" );
@@ -203,11 +222,11 @@ sysHttpsResult_t Sys_UpdateHttpsGet( const std::string &url, std::uint64_t maxBy
 		if ( read == 0 ) {
 			break;
 		}
-		received += read;
-		if ( received > maxBytes ) {
+		if ( received > maxBytes || read > maxBytes - received ) {
 			result.error = "the response is larger than expected";
 			return result;
 		}
+		received += read;
 		if ( ( onData && !onData( buffer.data(), read ) ) || ( onProgress && !onProgress( received, total ) ) ) {
 			result.cancelled = true;
 			result.error = "cancelled";
@@ -223,6 +242,7 @@ sysHttpsResult_t Sys_UpdateHttpsGet( const std::string &url, std::uint64_t maxBy
 }
 
 std::filesystem::path Sys_UpdateExecutablePath( void ) {
+	static constexpr std::size_t MAX_WIN_PATH_WCHARS = 32768;
 	std::wstring path( MAX_PATH, L'\0' );
 	for ( ;; ) {
 		const DWORD length = GetModuleFileNameW( nullptr, path.data(), static_cast<DWORD>( path.size() ) );
@@ -233,7 +253,11 @@ std::filesystem::path Sys_UpdateExecutablePath( void ) {
 			path.resize( length );
 			return std::filesystem::path( path );
 		}
-		path.resize( path.size() * 2 );
+		if ( path.size() >= MAX_WIN_PATH_WCHARS ) {
+			return std::filesystem::path();
+		}
+		const std::size_t nextSize = path.size() * 2;
+		path.resize( nextSize > MAX_WIN_PATH_WCHARS ? MAX_WIN_PATH_WCHARS : nextSize );
 	}
 }
 
@@ -281,7 +305,7 @@ bool Sys_UpdateStartDetached( const std::filesystem::path &executable,
 	PROCESS_INFORMATION process = {};
 	const std::wstring workingDir = executable.parent_path().wstring();
 	if ( !CreateProcessW( executable.c_str(), commandLine.data(), nullptr, nullptr, FALSE,
-			CREATE_NEW_PROCESS_GROUP, nullptr, workingDir.c_str(), &startup, &process ) ) {
+			CREATE_NEW_PROCESS_GROUP, nullptr, workingDir.empty() ? nullptr : workingDir.c_str(), &startup, &process ) ) {
 		error = LastError( "starting the updater" );
 		return false;
 	}

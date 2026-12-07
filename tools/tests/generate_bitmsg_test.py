@@ -22,7 +22,11 @@ def generate(header: Path, implementation: Path, output: Path) -> None:
         "int idBitMsg::ReadBits(",
         "int idBitMsg::ReadString(",
         "int idBitMsg::ReadData(",
+        "void idBitMsgDelta::WriteBits(",
+        "void idBitMsgDelta::WriteDelta(",
         "void idBitMsgDelta::WriteData(",
+        "int idBitMsgDelta::ReadBits(",
+        "int idBitMsgDelta::ReadDelta(",
         "void idBitMsgDelta::ReadData(",
     ):
         line = source.count("\n", 0, source.index(signature)) + 1

@@ -44,6 +44,9 @@ constexpr int MAX_QUEUED_BUFFERS = 3;
 struct Debug { bool GetBool() const { return false; } } s_debugHardware;
 struct idLib { static void Printf(const char*,...) {} static void Warning(const char*,...) {} };
 int alIsSource(ALuint source) { return source != 0; }
+// A current context: buffers are deleted only while one exists.
+static int currentContext = 1;
+void* alcGetCurrentContext() { return &currentContext; }
 // As OpenAL Soft: a source that has left AL_INITIAL and is not playing reports
 // every queued buffer as processed. Stopping keeps an idle source initial.
 void alGetSourcei(ALuint,int property,int* value) {
@@ -197,6 +200,8 @@ public:
 	bool Update();
 	// Output changes are qualified by SoundOutputRecoveryTest; here they only gate Update.
 	bool outputUnchanged = true, outputRecovery = false;
+	// A bounded queue that ran dry resyncs at the channel clock (upstream 75863781b).
+	bool streamUnderrun = false;
 	bool CheckOutput() { return outputUnchanged; }
 	// Reverb slots are qualified by SoundReverbCoreTest; waking them before play is a no-op here.
 	void NoteReverbSends() {}

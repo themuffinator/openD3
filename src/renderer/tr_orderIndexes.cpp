@@ -100,34 +100,45 @@ void R_OrderIndexes( int numIndexes, glIndex_t *indexes ) {
 	int			c_starts;
 	int			c_cost;
 
-	if ( !r_orderIndexes.GetBool() ) {
+	if ( !r_orderIndexes.GetBool() || indexes == NULL || numIndexes <= 0 || ( numIndexes % 3 ) != 0 ) {
 		return;
 	}
 
 	// save off the original indexes
-	oldIndexes = (glIndex_t *)_alloca( numIndexes * sizeof( *oldIndexes ) );
+	OPEND3_ALLOC16_SCRATCH( glIndex_t, oldIndexesScratch, numIndexes );
+	oldIndexes = oldIndexesScratch;
 	memcpy( oldIndexes, indexes, numIndexes * sizeof( *oldIndexes ) );
 	numOldIndexes = numIndexes;
 
 	// make a table to mark the triangles when they are emited
 	numTris = numIndexes / 3;
-	triangleUsed = (bool *)_alloca( numTris * sizeof( *triangleUsed ) );
+	OPEND3_ALLOC16_SCRATCH( bool, triangleUsedScratch, numTris );
+	triangleUsed = triangleUsedScratch;
 	memset( triangleUsed, 0, numTris * sizeof( *triangleUsed ) );
 
 	// find the highest vertex number
 	numVerts = 0;
 	for ( i = 0 ; i < numIndexes ; i++ ) {
+		if ( indexes[i] < 0 ) {
+			common->Error( "R_OrderIndexes: negative vertex index %d", indexes[i] );
+		}
 		if ( indexes[i] > numVerts ) {
 			numVerts = indexes[i];
 		}
 	}
+	if ( numVerts >= ( 1 << 24 ) ) {
+		common->Warning( "R_OrderIndexes: vertex index %d out of range; skipping index reorder", numVerts );
+		return;
+	}
 	numVerts++;
 
 	// create a table of triangles used by each vertex
-	vrefs = (vertRef_t **)_alloca( numVerts * sizeof( *vrefs ) );
+	OPEND3_ALLOC16_SCRATCH( vertRef_t *, vrefsScratch, numVerts );
+	vrefs = vrefsScratch;
 	memset( vrefs, 0, numVerts * sizeof( *vrefs ) );
 
-	vrefTable = (vertRef_t *)_alloca( numIndexes * sizeof( *vrefTable ) );
+	OPEND3_ALLOC16_SCRATCH( vertRef_t, vrefTableScratch, numIndexes );
+	vrefTable = vrefTableScratch;
 	for ( i = 0 ; i < numIndexes ; i++ ) {
 		tri = i / 3;
 
@@ -136,12 +147,13 @@ void R_OrderIndexes( int numIndexes, glIndex_t *indexes ) {
 		vrefs[oldIndexes[i]] = &vrefTable[i];
 	}
 
-	// generate new indexes
+	// generate new indexes (advance a monotonic cursor so restart scans stay O(numTris) total)
 	numIndexes = 0;
 	c_starts = 0;
+	int nextUnusedTri = 0;
 	while ( numIndexes != numOldIndexes ) {
 		// find a triangle that hasn't been used
-		for ( tri = 0 ; tri < numTris ; tri++ ) {
+		for ( tri = nextUnusedTri ; tri < numTris ; tri++ ) {
 			if ( !triangleUsed[tri] ) {
 				break;
 			}
@@ -149,6 +161,7 @@ void R_OrderIndexes( int numIndexes, glIndex_t *indexes ) {
 		if ( tri == numTris ) {
 			common->Error( "R_OrderIndexes: ran out of unused tris" );
 		}
+		nextUnusedTri = tri + 1;
 
 		c_starts++;
 
@@ -191,9 +204,7 @@ void R_OrderIndexes( int numIndexes, glIndex_t *indexes ) {
 			}
 		} while ( 1 );
 	}
-
-	c_cost = R_MeshCost( numIndexes, indexes );
-
+	(void)c_cost;
 }
 
 

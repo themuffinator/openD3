@@ -130,10 +130,11 @@ idChoiceWindow::InitVars
 ============
 */
 void idChoiceWindow::InitVars( ) {
+	updateStr.Clear();
 	if ( cvarStr.Length() ) {
 		cvar = cvarSystem->Find( cvarStr );
 		if ( !cvar ) {
-			common->Warning( "idChoiceWindow::InitVars: gui '%s' window '%s' references undefined cvar '%s'", gui->GetSourceFile(), name.c_str(), cvarStr.c_str() );
+			common->Warning( "idChoiceWindow::InitVars: gui '%s' window '%s' references undefined cvar '%s'", gui ? gui->GetSourceFile() : "<null>", name.c_str(), cvarStr.c_str() );
 			return;
 		}
 		updateStr.Append( &cvarStr );
@@ -141,8 +142,10 @@ void idChoiceWindow::InitVars( ) {
 	if ( guiStr.Length() ) {
 		updateStr.Append( &guiStr );
 	}
-	updateStr.SetGuiInfo( gui->GetStateDict() );
-	updateStr.Update();
+	if ( gui != NULL ) {
+		updateStr.SetGuiInfo( gui->GetStateDict() );
+		updateStr.Update();
+	}
 }
 
 /*
@@ -174,6 +177,9 @@ idChoiceWindow::~idChoiceWindow() {
 }
 
 void idChoiceWindow::RunNamedEvent( const char* eventName ) {
+	if ( eventName == NULL ) {
+		return;
+	}
 	idStr event, group;
 	
 	if ( !idStr::Cmpn( eventName, "cvar read ", 10 ) ) {
@@ -205,7 +211,8 @@ void idChoiceWindow::UpdateVars( bool read, bool force ) {
 			// CVar-backed choice. Stock dual bindings still expose the numeric
 			// selection index to their GUI scripts.
 			if ( choiceType != 0 && cvar == NULL ) {
-				guiStr.Set( values.Num() ? values[ currentChoice ] : choices[ currentChoice ] );
+				ValidateChoice();
+				guiStr.Set( ( values.Num() > currentChoice ) ? values[ currentChoice ] : choices[ currentChoice ] );
 			} else {
 				guiStr.Set( va( "%i", currentChoice ) );
 			}
@@ -214,6 +221,9 @@ void idChoiceWindow::UpdateVars( bool read, bool force ) {
 }
 
 const char *idChoiceWindow::HandleEvent(const sysEvent_t *event, bool *updateVisuals) {
+	if ( event == NULL ) {
+		return "";
+	}
 	int key;
 	bool runAction = false;
 	bool runAction2 = false;
@@ -257,14 +267,17 @@ const char *idChoiceWindow::HandleEvent(const sysEvent_t *event, bool *updateVis
 		key = event->evValue;
 
 		int potentialChoice = -1;
-		for ( int i = 0; i < choices.Num(); i++ ) {
-			if ( toupper(key) == toupper( (unsigned char)choices[i][0] ) ) {
-				if ( i < currentChoice && potentialChoice < 0 ) {
-					potentialChoice = i;
-				} else if ( i > currentChoice ) {
-					potentialChoice = -1;
-					currentChoice = i;
-					break;
+		if ( key >= 0 && key <= 0xFF ) {
+			const int upperKey = toupper( key );
+			for ( int i = 0; i < choices.Num(); i++ ) {
+				if ( choices[i].Length() > 0 && upperKey == toupper( (unsigned char)choices[i][0] ) ) {
+					if ( i < currentChoice && potentialChoice < 0 ) {
+						potentialChoice = i;
+					} else if ( i > currentChoice ) {
+						potentialChoice = -1;
+						currentChoice = i;
+						break;
+					}
 				}
 			}
 		}
@@ -283,9 +296,10 @@ const char *idChoiceWindow::HandleEvent(const sysEvent_t *event, bool *updateVis
 		RunScript( ON_ACTION );
 	}
 
+	ValidateChoice();
 	if ( choiceType == 0 ) {
 		cvarStr.Set( va( "%i", currentChoice ) );
-	} else if ( values.Num() ) {
+	} else if ( values.Num() > currentChoice ) {
 		cvarStr.Set( values[ currentChoice ] );
 	} else {
 		cvarStr.Set( choices[ currentChoice ] );
@@ -378,16 +392,23 @@ idWinVar *idChoiceWindow::GetWinVarByName(const char *_name, bool fixup, drawWin
 
 // update the lists whenever the WinVar have changed
 void idChoiceWindow::UpdateChoicesAndVals( void ) {
-	idToken token;
-	idStr str2, str3;
-	idLexer src;
+	bool choicesChanged = false;
 
 	if ( latchedChoices.Icmp( choicesStr ) ) {
 		choices.Clear();
 		SplitChoiceList( choicesStr, choices );
 		latchedChoices = choicesStr.c_str();
+		choicesChanged = true;
 	}
-	if ( choiceVals.Length() && latchedVals.Icmp( choiceVals ) ) {
+	if ( !choiceVals.Length() ) {
+		if ( values.Num() > 0 || latchedVals.Length() > 0 ) {
+			values.Clear();
+			latchedVals = "";
+		}
+	} else if ( latchedVals.Icmp( choiceVals ) || choicesChanged ) {
+		idToken token;
+		idStr str2;
+		idLexer src;
 		values.Clear();
 		src.FreeSource();
 		src.SetFlags( LEXFL_ALLOWPATHNAMES | LEXFL_ALLOWMULTICHARLITERALS | LEXFL_ALLOWBACKSLASHSTRINGCONCAT );
@@ -445,6 +466,9 @@ void idChoiceWindow::PostParse() {
 }
 
 void idChoiceWindow::Draw(int time, float x, float y) {
+	if ( dc == NULL || gui == NULL ) {
+		return;
+	}
 	idVec4 color = foreColor;
 	const int style = static_cast<int>( textstyle );
 

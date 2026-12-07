@@ -543,6 +543,7 @@ int main() {
 
 DEVICE_INIT = r'''
 #include "src/renderer/DisplayPresentation.h"
+#include "src/renderer/Vulkan/VulkanWindowReconcile.h"
 #include <cassert>
 #include <cstring>
 #include <cstdint>
@@ -553,6 +554,7 @@ static std::vector<std::string> events;
 static bool servicesAvailable=true,prepareOkay=true,createOkay=true,deviceOkay=true;
 static bool applyOkay=true,recreateOkay=true,preserved=false,deviceAlive=false,windowAlive=false;
 static int pixelWidth=1280,pixelHeight=720;
+static vkWindowReconcile_t vkWindowReconcile; // file-static beside VK_ShutdownRenderDevice in production
 struct glimpParms_t {
     int width,height,displayHz,multiSamples;
     bool fullScreen,borderless,hiddenWindow,stereo;
@@ -599,6 +601,15 @@ struct vkDeviceAttempt_t { bool admitted; bool automatic; uint32_t index; char d
 static bool VK_GuiExecutor_PrepareStartup(){
     events.emplace_back("resources");
     return currentAdapter<0||adapters[currentAdapter].resourcesOkay;
+}
+// Optional hardware ray tracing (RT-01) resets its state and publishes what
+// the device offers once the renderer's own resources are up on the adapter
+// the start keeps. It allocates nothing and cannot fail a start.
+static int rayTracingInits=0;
+static void VK_RayTracing_Init(){
+    assert(deviceAlive && windowAlive && !glConfig.isInitialized && events.back()=="resources");
+    assert(currentAdapter<0||adapters[currentAdapter].resourcesOkay);
+    ++rayTracingInits;
 }
 static void R_RendererMetrics_ShutdownGpuTimers(){}
 struct CVar { bool GetBool() const { return false; } int GetInteger() const { return 0; } };
@@ -694,7 +705,7 @@ static void Reset() {
     events.clear(); servicesAvailable=prepareOkay=createOkay=deviceOkay=applyOkay=recreateOkay=true;
     preserved=deviceAlive=windowAlive=false;glConfig={};vkCtx={};pixelWidth=1280;pixelHeight=720;
     strict=false;haveRequest=initialSizeOkay=true;strictRequest={};services.ApplyScreenParmsStrict=ApplyStrict;
-    adapters.assign(1,AdapterDouble());forcedDevice=-1;currentAdapter=-1;
+    adapters.assign(1,AdapterDouble());forcedDevice=-1;currentAdapter=-1;rayTracingInits=0;
 }
 static void Expect(std::initializer_list<const char*> expected) {
     std::vector<std::string> names;for(const char* value:expected)names.emplace_back(value);
@@ -716,22 +727,26 @@ int main() {
         for(bool failWindow:{false,true}) {
             Reset();preserved=keepWindow;
             applyOkay=!failWindow;recreateOkay=failWindow;
+            vkWindowReconcile.attemptedWidth=1920;vkWindowReconcile.attemptedHeight=1080;
             assert(!VK_InitRenderDevice());
             if(failWindow)Expect({"prepare","window-create","device-init","window-apply","device-shutdown","window-destroy","warning"});
             else Expect({"prepare","window-create","device-init","window-apply","refresh","recreate","device-shutdown","window-destroy","warning"});
             assert(!deviceAlive && !glConfig.isInitialized && windowAlive==keepWindow);
             assert(!glConfig.uiViewportWidth && !glConfig.uiViewportHeight);
+            // Shutdown forgets the size the last swapchain rebuild tried, so the
+            // next device reconciles its window from scratch.
+            assert(!vkWindowReconcile.attemptedWidth && !vkWindowReconcile.attemptedHeight);
             // A clean attempt can follow either refusal without a stale live
             // device, even when the engine preserved its native window.
             events.clear();applyOkay=recreateOkay=true;
             assert(VK_InitRenderDevice());
             Expect({"prepare","window-create","device-init","window-apply","refresh","recreate","resources","refresh","config","ready","input"});
-            assert(deviceAlive && windowAlive && glConfig.isInitialized);
+            assert(deviceAlive && windowAlive && glConfig.isInitialized && rayTracingInits==1);
             assert(glConfig.uiViewportX==11 && glConfig.uiViewportY==17 && glConfig.uiViewportWidth==1000 && glConfig.uiViewportHeight==600);
         }
     }
     Reset();pixelWidth=640;pixelHeight=480;
-    assert(VK_InitRenderDevice());
+    assert(VK_InitRenderDevice() && rayTracingInits==1);
     Expect({"prepare","window-create","device-init","window-apply","refresh","resources","refresh","config","ready","input"});
     Reset();initialSizeOkay=false;assert(!VK_InitRenderDevice());Expect({"prepare","warning"});
     Reset();strict=true;haveRequest=false;assert(!VK_InitRenderDevice());Expect({"prepare","warning","warning"});
@@ -750,7 +765,7 @@ int main() {
     // Adapter retry: an automatic start resumes on the next compatible adapter
     // after one fails its resources, and applies the screen parameters once.
     Reset();pixelWidth=640;pixelHeight=480;adapters.assign(2,AdapterDouble());adapters[0].resourcesOkay=false;
-    assert(VK_InitRenderDevice() && currentAdapter==1 && deviceAlive && glConfig.isInitialized);
+    assert(VK_InitRenderDevice() && currentAdapter==1 && deviceAlive && glConfig.isInitialized && rayTracingInits==1);
     Expect({"prepare","window-create","device-init","window-apply","refresh","resources","warning","abandon",
         "device-init","refresh","resources","refresh","config","ready","input"});
     // A logical-device failure after admission is retried the same way.
@@ -763,7 +778,7 @@ int main() {
     assert(VK_InitRenderDevice() && currentAdapter==2);
     // An explicit r_vkDevice choice never substitutes another adapter.
     Reset();pixelWidth=640;pixelHeight=480;adapters.assign(2,AdapterDouble());adapters[0].resourcesOkay=false;forcedDevice=0;
-    assert(!VK_InitRenderDevice() && !deviceAlive && !windowAlive && !glConfig.isInitialized);
+    assert(!VK_InitRenderDevice() && !deviceAlive && !windowAlive && !glConfig.isInitialized && rayTracingInits==0);
     Expect({"prepare","window-create","device-init","window-apply","refresh","resources","device-shutdown","window-destroy","warning"});
     // No further compatible adapter: the start fails over as before.
     Reset();pixelWidth=640;pixelHeight=480;adapters.assign(2,AdapterDouble());adapters[0].resourcesOkay=false;adapters[1].compatible=false;

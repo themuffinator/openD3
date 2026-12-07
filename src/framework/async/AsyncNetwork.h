@@ -41,6 +41,8 @@ DOOM III gold:	33
 // one fragment size for both address families, reports how early commands arrive, and in
 // the game's snapshots replaces the hit-confirm bit with a counter, sends other players'
 // velocity in 16 bits, a projectile's launch direction in 48 and an entity's check tag in 8.
+// Upstream's 43 is for Quake 4's game-side messages (Horde, Score Plums and others); openD3's
+// game sends none of them and stays on 42.
 // The game reads multiview demos recorded with 41 (idGameLocal::IsDemoProtocolCompatible).
 const int ASYNC_PROTOCOL_MINOR		= 42;
 const int ASYNC_PROTOCOL_VERSION	= ( ASYNC_PROTOCOL_MAJOR << 16 ) + ASYNC_PROTOCOL_MINOR;
@@ -174,6 +176,9 @@ public:
 	static netadr_t			GetMasterAddress( void );
 							// look up again, at the next request, the masters that failed to resolve
 	static void				RetryMasterAddresses( void );
+							// a server-list source: slot 0, or another slot an earlier lookup
+							// resolved; never looks a name up itself
+	static bool				IsServerListMaster( const netadr_t from );
 	
 	static void				GetNETServers( );
 	

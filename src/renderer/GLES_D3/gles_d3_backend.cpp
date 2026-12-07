@@ -166,13 +166,21 @@ static void RB_GLESD3_PresentSceneTarget( void ) {
 	if ( !r_glesD3PresentSceneTarget.GetBool() || backEnd.renderTexture == NULL ) {
 		return;
 	}
+	if ( backEnd.viewDef != NULL && backEnd.viewDef->isSubview ) {
+		return;
+	}
 	const GLuint sourceFbo = (GLuint)backEnd.renderTexture->GetDeviceHandle();
 	if ( sourceFbo == 0 ) {
 		return;
 	}
 
-	const int width = glConfig.vidWidth;
-	const int height = glConfig.vidHeight;
+	const int srcWidth = backEnd.renderTexture->GetWidth();
+	const int srcHeight = backEnd.renderTexture->GetHeight();
+	const int dstWidth = glConfig.vidWidth;
+	const int dstHeight = glConfig.vidHeight;
+	if ( srcWidth <= 0 || srcHeight <= 0 || dstWidth <= 0 || dstHeight <= 0 ) {
+		return;
+	}
 
 	// the default target: the window, or a VR eye or virtual screen (OpenXR on Android)
 	glBindFramebuffer( GL_READ_FRAMEBUFFER, sourceFbo );
@@ -183,7 +191,7 @@ static void RB_GLESD3_PresentSceneTarget( void ) {
 	if ( scissorWasEnabled ) {
 		glDisable( GL_SCISSOR_TEST );
 	}
-	glBlitFramebuffer( 0, 0, width, height, 0, 0, width, height,
+	glBlitFramebuffer( 0, 0, srcWidth, srcHeight, 0, 0, dstWidth, dstHeight,
 			GL_COLOR_BUFFER_BIT, GL_NEAREST );
 	if ( scissorWasEnabled ) {
 		glEnable( GL_SCISSOR_TEST );
@@ -193,19 +201,6 @@ static void RB_GLESD3_PresentSceneTarget( void ) {
 	// re-bind the render texture so later commands still address it
 	glBindFramebuffer( GL_READ_FRAMEBUFFER, (GLuint)R_DefaultFramebufferHandle() );
 	glBindFramebuffer( GL_FRAMEBUFFER, sourceFbo );
-}
-
-/*
-====================
-RB_GLESD3_SafeStencilClearValue
-
-Mirrors the static helper in tr_render.cpp: some hardware carries fewer than
-8 stencil bits, so the "shadowed" midpoint cannot be assumed to be 128.
-====================
-*/
-static ID_INLINE GLint RB_GLESD3_SafeStencilClearValue( void ) {
-	const int stencilBits = idMath::ClampInt( 1, 30, ( glConfig.stencilBits > 0 ) ? glConfig.stencilBits : 8 );
-	return 1 << ( stencilBits - 1 );
 }
 
 /*
@@ -284,6 +279,24 @@ static GLuint	rb_glesD3TestVbo = 0;
 static GLuint	rb_glesD3TestIbo = 0;
 static bool		rb_glesD3ResourcesReady = false;
 static bool		rb_glesD3ResourcesFailed = false;
+static int		rb_glesD3ContextGeneration = -1;
+
+void RB_GLESD3_Shutdown( void ) {
+	const bool canDelete = glConfig.isInitialized && rb_glesD3ContextGeneration == tr.glContextGeneration;
+	if ( rb_glesD3TestVbo != 0 && canDelete && glDeleteBuffers != NULL ) {
+		glDeleteBuffers( 1, &rb_glesD3TestVbo );
+	}
+	if ( rb_glesD3TestIbo != 0 && canDelete && glDeleteBuffers != NULL ) {
+		glDeleteBuffers( 1, &rb_glesD3TestIbo );
+	}
+	rb_glesD3TestVbo = 0;
+	rb_glesD3TestIbo = 0;
+	rb_glesD3ResourcesReady = false;
+	rb_glesD3ResourcesFailed = false;
+	rb_glesD3ContextGeneration = -1;
+	R_GLESD3_Draw_Shutdown();
+	R_GLESD3_Programs_Shutdown();
+}
 
 /*
 ====================
@@ -291,6 +304,13 @@ RB_GLESD3_EnsureResources
 ====================
 */
 bool RB_GLESD3_EnsureResources( void ) {
+	if ( rb_glesD3ContextGeneration != tr.glContextGeneration ) {
+		rb_glesD3TestVbo = 0;
+		rb_glesD3TestIbo = 0;
+		rb_glesD3ResourcesReady = false;
+		rb_glesD3ResourcesFailed = false;
+		rb_glesD3ContextGeneration = tr.glContextGeneration;
+	}
 	if ( rb_glesD3ResourcesReady ) {
 		return true;
 	}

@@ -189,6 +189,9 @@ const char* l_gameTypes[] = {
 
 static idServerScan *l_serverScan = NULL;
 
+static const int SERVER_SCAN_FILTER_INTERVAL_MSEC = 100;
+static const int SERVER_SCAN_IMMEDIATE_FILTER_SERVERS = 64;
+
 /*
 ================
 idServerScan::idServerScan
@@ -207,6 +210,10 @@ idServerScan::idServerScan( ) {
 	hoverOverride = -1;
 	tooltipServer = -2;
 	tooltipRevision = -1;
+	m_visibleRevision = -1;
+	lastHoverRow = -2;
+	m_filterPending = false;
+	m_lastFilterTime = 0;
 	LocalClear();
 }
 
@@ -226,10 +233,15 @@ void idServerScan::LocalClear( ) {
 	if ( listGUI && listGUI->IsConfigured() ) {
 		listGUI->Clear();
 		listGUI->SetSelection( -1 );
-		m_pGUI->SetStateInt( "serverList_selid_0", -1 );
+		if ( m_pGUI ) {
+			m_pGUI->SetStateInt( "serverList_selid_0", -1 );
+		}
 	}
 	incoming_useTimeout = false;
 	m_sortedServers.Clear();
+	m_visibleServers.Clear();
+	m_visibleRevision = -1;
+	lastHoverRow = -2;
 	lastResponder.Clear();
 	scanned = -1;
 	SetLoadProgress( "", 0.0f );
@@ -290,29 +302,32 @@ int idServerScan::InfoResponse( networkServer_t &server ) {
 
 	if ( server.challenge != challenge ) {
 		common->DPrintf( "idServerScan::InfoResponse - ignoring response from %s, wrong challenge %d.", serv.c_str(), server.challenge );
-		return false;
+		return -1;
 	}
 
 	if ( scan_state == NET_SCAN ) {	
 		const idKeyValue *info = net_info.FindKey( serv.c_str() );
 		if ( !info ) {
 			common->DPrintf( "idServerScan::InfoResponse NET_SCAN: reply from unknown %s\n", serv.c_str() );
-			return false;
+			return -1;
 		}
 		int id = atoi( info->GetValue() );
 		net_info.Delete( serv.c_str() );
+		if ( id < 0 || id >= net_servers.Num() ) {
+			return -1;
+		}
 		inServer_t iserv = net_servers[ id ];
-		server.ping = Sys_Milliseconds() - iserv.time;
+		server.ping = Max( 0, Sys_Milliseconds() - iserv.time );
 		server.id = iserv.id;
 	} else {
-		server.ping = Sys_Milliseconds() - lan_pingtime;
+		server.ping = Max( 0, Sys_Milliseconds() - lan_pingtime );
 		server.id = 0;
 
 		// check for duplicate servers
 		for ( int i = 0; i < Num() ; i++ ) {
 			if ( Sys_CompareNetAdrBase( (*this)[ i ].adr, server.adr ) && (*this)[ i ].adr.port == server.adr.port ) {
 				common->DPrintf( "idServerScan::InfoResponse LAN_SCAN: duplicate server %s\n", serv.c_str() );
-				return true;
+				return i;
 			}
 		}
 	}
@@ -333,10 +348,19 @@ int idServerScan::InfoResponse( networkServer_t &server ) {
 	}
 
 	int index = Append( server );
-	m_sortedServers.Append( Num()-1 );
 	l_serverScan = this;
-	m_sortedServers.Sort( idServerScan::Cmp );
-	ApplyFilter();
+	int lo = 0;
+	int hi = m_sortedServers.Num();
+	while ( lo < hi ) {
+		const int mid = lo + ( hi - lo ) / 2;
+		if ( idServerScan::Cmp( &m_sortedServers[ mid ], &index ) <= 0 ) {
+			lo = mid + 1;
+		} else {
+			hi = mid;
+		}
+	}
+	m_sortedServers.Insert( index, lo );
+	RequestFilter();
 
 	return index;
 }
@@ -446,6 +470,9 @@ void idServerScan::NetScan( ) {
 
 	idList<networkServer_t>::Clear();
 	m_sortedServers.Clear();
+	m_visibleServers.Clear();
+	m_visibleRevision = -1;
+	lastHoverRow = -2;
 	cur_info = 0;
 	net_info.Clear();
 	if ( listGUI && listGUI->IsConfigured() ) {
@@ -473,6 +500,10 @@ idServerScan::ServerScanFrame
 ===============
 */
 void idServerScan::RunFrame( ) {
+	if ( m_filterPending && Sys_Milliseconds() - m_lastFilterTime >= SERVER_SCAN_FILTER_INTERVAL_MSEC ) {
+		ApplyFilter();
+	}
+
 	if ( scan_state == IDLE ) {
 		return;
 	} 
@@ -506,9 +537,11 @@ void idServerScan::RunFrame( ) {
 	// check for timeouts
 	int i = 0;
 	while ( i < net_info.GetNumKeyVals() ) {
-		if ( timeout_limit > net_servers[ atoi( net_info.GetKeyVal( i )->GetValue().c_str() ) ].time ) {
-			common->DPrintf( "timeout %s\n", net_info.GetKeyVal( i )->GetKey().c_str() );
-			net_info.Delete( net_info.GetKeyVal( i )->GetKey().c_str() );
+		const idKeyValue *kv = net_info.GetKeyVal( i );
+		const int serverIdx = atoi( kv->GetValue().c_str() );
+		if ( serverIdx < 0 || serverIdx >= net_servers.Num() || timeout_limit > net_servers[ serverIdx ].time ) {
+			common->DPrintf( "timeout %s\n", kv->GetKey().c_str() );
+			net_info.Delete( kv->GetKey().c_str() );
 		} else {
 			i++;
 		}
@@ -676,7 +709,11 @@ void idServerScan::LoadFavorites() {
 					if ( !endpoint.port ) {
 						endpoint.port = PORT_SERVER;
 					}
-					favorites.AddUnique( ServerBrowserEndpoint( endpoint ) );
+					const idStr endpointKey = ServerBrowserEndpoint( endpoint );
+					if ( favoriteSet.FindKey( endpointKey.c_str() ) == NULL ) {
+						favoriteSet.Set( endpointKey.c_str(), "1" );
+						favorites.Append( endpointKey );
+					}
 				}
 				line.Clear();
 			} else if ( bytes[i] != '\r' && line.Length() < 128 ) {
@@ -688,7 +725,10 @@ void idServerScan::LoadFavorites() {
 }
 
 bool idServerScan::IsFavorite( const netadr_t &address ) const {
-	return favorites.FindIndex( ServerBrowserEndpoint( address ) ) >= 0;
+	if ( favorites.Num() == 0 ) {
+		return false;
+	}
+	return favoriteSet.FindKey( ServerBrowserEndpoint( address ).c_str() ) != NULL;
 }
 
 void idServerScan::ToggleFavorite() {
@@ -729,6 +769,11 @@ bool idServerScan::ToggleFavoriteServer( int index ) {
 		return false;
 	}
 	favorites = updated;
+	if ( old >= 0 ) {
+		favoriteSet.Delete( address.c_str() );
+	} else {
+		favoriteSet.Set( address.c_str(), "1" );
+	}
 	l_serverScan = this;
 	m_sortedServers.Sort( idServerScan::Cmp );
 	ApplyFilter();
@@ -775,8 +820,12 @@ void idServerScan::UpdateBrowserStatus() {
 		return;
 	}
 	int visible = 0;
-	for ( int i = 0; i < Num(); ++i ) {
-		visible += !IsFiltered( (*this)[i] );
+	if ( m_visibleRevision == revision ) {
+		visible = m_visibleServers.Num();
+	} else {
+		for ( int i = 0; i < Num(); ++i ) {
+			visible += !IsFiltered( (*this)[i] );
+		}
 	}
 	idStr status;
 	if ( scan_state == LAN_SCAN ) {
@@ -911,9 +960,15 @@ void idServerScan::GUIUpdateHover() {
 		return;
 	}
 	const int row = hoverOverride >= 0 ? hoverOverride : m_pGUI->State().GetInt( va( "%s_hover", listName.c_str() ), "-1" );
-	idList<int> visible;
-	VisibleServers( visible );
-	const int index = row >= 0 && row < visible.Num() ? visible[ row ] : -1;
+	if ( row == lastHoverRow && tooltipServer != -2 && ( tooltipServer < 0 || tooltipRevision == revision ) ) {
+		return;
+	}
+	if ( m_visibleRevision != revision ) {
+		VisibleServers( m_visibleServers );
+		m_visibleRevision = revision;
+	}
+	lastHoverRow = row;
+	const int index = row >= 0 && row < m_visibleServers.Num() ? m_visibleServers[ row ] : -1;
 	if ( index == tooltipServer && ( index < 0 || tooltipRevision == revision ) ) {
 		return;
 	}
@@ -1014,9 +1069,36 @@ void idServerScan::GUIAdd( int id, const networkServer_t &server ) {
 idServerScan::ApplyFilter
 ================
 */
+/*
+================
+idServerScan::RequestFilter
+
+openD3: every reply used to filter the whole list again, clearing the list
+widget and adding back every visible server, so a scan of N servers cost
+O(N^2) row adds (stock Doom 3 appended the one new row). A master list of a few
+thousand servers stalled the browser for seconds. Once the list is long enough
+for that to cost anything, replies that arrive within the interval of the last
+filter share one pass, at most 100 ms late; a short list still shows each
+reply at once.
+================
+*/
+void idServerScan::RequestFilter( ) {
+	if ( m_sortedServers.Num() < SERVER_SCAN_IMMEDIATE_FILTER_SERVERS ||
+			Sys_Milliseconds() - m_lastFilterTime >= SERVER_SCAN_FILTER_INTERVAL_MSEC ) {
+		ApplyFilter();
+	} else {
+		m_filterPending = true;
+	}
+}
+
 void idServerScan::ApplyFilter( ) {
 	++revision;
+	m_filterPending = false;
+	m_lastFilterTime = Sys_Milliseconds();
+	lastHoverRow = -2;
+	m_visibleServers.SetNum( 0, false );
 	if ( !listGUI || !listGUI->IsConfigured() || !m_pGUI ) {
+		m_visibleRevision = -1;
 		return;
 	}
 	const int oldSelection = m_pGUI->State().GetInt( "serverList_sel_0", "-1" ) >= 0 ? listGUI->GetSelection( NULL, 0 ) : -1;
@@ -1027,15 +1109,18 @@ void idServerScan::ApplyFilter( ) {
 	for ( int i = m_sortAscending ? 0 : m_sortedServers.Num() - 1;
 			m_sortAscending ? i < m_sortedServers.Num() : i >= 0;
 			m_sortAscending ? i++ : i-- ) {
-		const networkServer_t &serv = (*this)[ m_sortedServers[ i ] ];
+		const int serverIdx = m_sortedServers[ i ];
+		const networkServer_t &serv = (*this)[ serverIdx ];
 		if ( !IsFiltered( serv ) ) {
-			GUIAdd( m_sortedServers[ i ], serv );
-			if ( m_sortedServers[i] == oldSelection ) {
+			m_visibleServers.Append( serverIdx );
+			GUIAdd( serverIdx, serv );
+			if ( serverIdx == oldSelection ) {
 				newSelection = row;
 			}
 			++row;
 		}
 	}
+	m_visibleRevision = revision;
 	listGUI->SetSelection( newSelection );
 	m_pGUI->SetStateInt( "serverList_selid_0", -1 );
 	listGUI->SetStateChanges( true );

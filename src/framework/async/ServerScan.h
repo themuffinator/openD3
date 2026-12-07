@@ -53,7 +53,7 @@ typedef struct {
 	int			ping;
 	int			id;			// idnet mode sends an id for each server in list
 	int			clients;
-	char		nickname[ MAX_NICKLEN ][ MAX_ASYNC_CLIENTS ];
+	char		nickname[ MAX_ASYNC_CLIENTS ][ MAX_NICKLEN ];
 	short		pings[ MAX_ASYNC_CLIENTS ];
 	int			rate[ MAX_ASYNC_CLIENTS ];
 	int			OSMask;
@@ -161,6 +161,9 @@ public:
 	void				Shutdown( );
 
 	void				ApplyFilter( );
+	// A reply's ApplyFilter, at most once per SERVER_SCAN_FILTER_INTERVAL_MSEC
+	// while replies stream in; RunFrame applies one still pending.
+	void				RequestFilter( );
 
 						// there is an internal toggle, call twice with same sort to switch
 	void				SetSorting( serverSort_t sort );
@@ -232,10 +235,16 @@ private:
 	serverSort_t		m_sort;
 	bool				m_sortAscending;
 	idList<int>			m_sortedServers;	// use ascending for the walking order
+	idList<int>			m_visibleServers;	// cached filtered view in display order
+	int					m_visibleRevision;	// revision when m_visibleServers was built
+	int					lastHoverRow;		// cached hover row to avoid per-frame scans
+	bool				m_filterPending;	// a reply arrived since the list was last filtered
+	int					m_lastFilterTime;	// Sys_Milliseconds() of the last ApplyFilter
 
 	idStr				screenshot;
 	idStr				playerSearch;		// see SetPlayerSearch
 	idStrList			favorites;
+	idDict				favoriteSet;		// O(1) lookup backing IsFavorite
 	bool				favoritesLoaded;
 	int					challenge;			// challenge for current scan
 	

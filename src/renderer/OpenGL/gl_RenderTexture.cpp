@@ -5,6 +5,7 @@
 
 #include "../tr_local.h"
 #include "../GLDebugScope.h"
+#include "../GLStateCache.h"
 
 static const GLuint INVALID_RENDER_TEXTURE_HANDLE = static_cast<GLuint>( -1 );
 
@@ -262,6 +263,7 @@ void idRenderTexture::ReleaseDeviceHandle( void ) {
 		deviceHandle != 0 && deviceHandle != INVALID_RENDER_TEXTURE_HANDLE &&
 		glDeleteFramebuffers != NULL ) {
 		glDeleteFramebuffers( 1, &deviceHandle );
+		R_GLStateCache().NotifyFramebufferDeleted( deviceHandle );
 	}
 	deviceHandle = INVALID_RENDER_TEXTURE_HANDLE;
 	deviceHandleGeneration = -1;
@@ -318,7 +320,8 @@ bool idRenderTexture::FailFramebuffer( GLenum status, const char* operation ) {
 		r_defaultFramebuffer = 0;
 	}
 	if ( glConfig.isInitialized && glBindFramebuffer != NULL ) {
-		glBindFramebuffer( GL_FRAMEBUFFER, r_defaultFramebuffer );
+		R_GLStateCache().BindFramebuffer( GL_FRAMEBUFFER, r_defaultFramebuffer );
+		R_TrackDefaultFramebufferBound( true );
 	}
 	ReleaseDeviceHandle();
 	knownIncomplete = true;
@@ -451,7 +454,17 @@ bool idRenderTexture::InitRenderTexture(void) {
 	}
 	deviceHandle = generatedHandle;
 	deviceHandleGeneration = tr.glContextGeneration;
-	glBindFramebuffer(GL_FRAMEBUFFER, deviceHandle);
+	GLint prevDrawFramebuffer = static_cast<GLint>( r_defaultFramebuffer );
+	GLint prevReadFramebuffer = static_cast<GLint>( r_defaultFramebuffer );
+	const bool separateReadDraw = ( glConfig.backendCaps.profile == RENDERER_CONTEXT_PROFILE_ES || glConfig.backendCaps.glVersion >= 3.0f );
+	if ( separateReadDraw ) {
+		glGetIntegerv( GL_DRAW_FRAMEBUFFER_BINDING, &prevDrawFramebuffer );
+		glGetIntegerv( GL_READ_FRAMEBUFFER_BINDING, &prevReadFramebuffer );
+	} else {
+		glGetIntegerv( GL_FRAMEBUFFER_BINDING, &prevDrawFramebuffer );
+		prevReadFramebuffer = prevDrawFramebuffer;
+	}
+	R_GLStateCache().BindFramebuffer( GL_FRAMEBUFFER, deviceHandle );
 
 	bool isTexture3D = false;
 	if ((colorImages.Num() > 0 && colorImages[0]->GetOpts().textureType == TT_CUBIC) || ((depthImage != nullptr) && depthImage->GetOpts().textureType == TT_CUBIC))
@@ -503,21 +516,24 @@ bool idRenderTexture::InitRenderTexture(void) {
 	}
 	else
 	{
-		if (colorImages.Num() > 0)
-		{
-			glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_CUBE_MAP_POSITIVE_X, colorImages[0]->GetDeviceHandle(), 0);
-			glDrawBuffer( GL_COLOR_ATTACHMENT0 );
-			glReadBuffer( GL_COLOR_ATTACHMENT0 );
-		}
-		else
-		{
-			glDrawBuffer( GL_NONE );
-			glReadBuffer( GL_NONE );
+		for ( int i = 0; i < colorImages.Num(); i++ ) {
+			glFramebufferTexture2D( GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0 + i, GL_TEXTURE_CUBE_MAP_POSITIVE_X, colorImages[i]->GetDeviceHandle(), 0 );
 		}
 
-		if (depthImage != nullptr) {
-			glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_CUBE_MAP_POSITIVE_X, depthImage->GetDeviceHandle(), 0);
+		if ( depthImage != nullptr ) {
+			if ( depthImage->GetOpts().format == FMT_DEPTH_STENCIL ) {
+				if ( glConfig.backendCaps.profile == RENDERER_CONTEXT_PROFILE_ES || glConfig.backendCaps.glVersion >= 3.0f ) {
+					glFramebufferTexture2D( GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_CUBE_MAP_POSITIVE_X, depthImage->GetDeviceHandle(), 0 );
+				} else {
+					glFramebufferTexture2D( GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_CUBE_MAP_POSITIVE_X, depthImage->GetDeviceHandle(), 0 );
+					glFramebufferTexture2D( GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, GL_TEXTURE_CUBE_MAP_POSITIVE_X, depthImage->GetDeviceHandle(), 0 );
+				}
+			} else {
+				glFramebufferTexture2D( GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_CUBE_MAP_POSITIVE_X, depthImage->GetDeviceHandle(), 0 );
+			}
 		}
+
+		R_SetRenderTextureDrawBuffers( colorImages.Num() );
 	}
 
 
@@ -536,8 +552,13 @@ bool idRenderTexture::InitRenderTexture(void) {
 	ApplyDebugLabel();
 	if ( r_defaultRenderTarget == this ) {
 		r_defaultFramebuffer = deviceHandle;
+		R_GLStateCache().BindFramebuffer( GL_FRAMEBUFFER, deviceHandle );
+	} else if ( separateReadDraw && prevDrawFramebuffer != prevReadFramebuffer ) {
+		R_GLStateCache().BindFramebuffer( GL_DRAW_FRAMEBUFFER, static_cast<GLuint>( prevDrawFramebuffer ) );
+		R_GLStateCache().BindFramebuffer( GL_READ_FRAMEBUFFER, static_cast<GLuint>( prevReadFramebuffer ) );
+	} else {
+		R_GLStateCache().BindFramebuffer( GL_FRAMEBUFFER, static_cast<GLuint>( prevDrawFramebuffer ) );
 	}
-	glBindFramebuffer( GL_FRAMEBUFFER, r_defaultFramebuffer );
 	return true;
 }
 
@@ -564,7 +585,7 @@ bool idRenderTexture::MakeCurrent(void) {
 		BindNull();
 		return false;
 	}
-	glBindFramebuffer(GL_FRAMEBUFFER, deviceHandle);
+	R_GLStateCache().BindFramebuffer( GL_FRAMEBUFFER, deviceHandle );
 	R_TrackDefaultFramebufferBound( false );
 	R_SetRenderTextureDrawBuffers( colorImages.Num() );
 	return true;
@@ -583,7 +604,7 @@ bool idRenderTexture::MakeCurrent( int cubeFace ) {
 		BindNull();
 		return false;
 	}
-	glBindFramebuffer( GL_FRAMEBUFFER, deviceHandle );
+	R_GLStateCache().BindFramebuffer( GL_FRAMEBUFFER, deviceHandle );
 	R_TrackDefaultFramebufferBound( false );
 
 	const int clampedCubeFace = idMath::ClampInt( 0, 5, cubeFace );
@@ -604,7 +625,12 @@ bool idRenderTexture::MakeCurrent( int cubeFace ) {
 		if ( depthImage->GetOpts().format == FMT_DEPTH ) {
 			glFramebufferTexture2D( GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, faceTarget, depthImage->GetDeviceHandle(), 0 );
 		} else if ( depthImage->GetOpts().format == FMT_DEPTH_STENCIL ) {
-			glFramebufferTexture2D( GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, faceTarget, depthImage->GetDeviceHandle(), 0 );
+			if ( glConfig.backendCaps.profile == RENDERER_CONTEXT_PROFILE_ES || glConfig.backendCaps.glVersion >= 3.0f ) {
+				glFramebufferTexture2D( GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, faceTarget, depthImage->GetDeviceHandle(), 0 );
+			} else {
+				glFramebufferTexture2D( GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, faceTarget, depthImage->GetDeviceHandle(), 0 );
+				glFramebufferTexture2D( GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, faceTarget, depthImage->GetDeviceHandle(), 0 );
+			}
 		} else {
 			common->FatalError( "idRenderTexture::MakeCurrent: Unknown depth buffer format for cubemap target!" );
 		}
@@ -655,7 +681,7 @@ bool idRenderTexture::MakeCurrentLayered( void ) {
 	if ( ( validatedCubeFaces & RENDER_TEXTURE_LAYERED_INVALID ) != 0 ) {
 		return false;
 	}
-	glBindFramebuffer( GL_FRAMEBUFFER, deviceHandle );
+	R_GLStateCache().BindFramebuffer( GL_FRAMEBUFFER, deviceHandle );
 	R_TrackDefaultFramebufferBound( false );
 
 	for ( int i = 0; i < colorImages.Num(); i++ ) {
@@ -669,7 +695,12 @@ bool idRenderTexture::MakeCurrentLayered( void ) {
 		if ( depthImage->GetOpts().format == FMT_DEPTH ) {
 			glFramebufferTexture( GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, depthImage->GetDeviceHandle(), 0 );
 		} else if ( depthImage->GetOpts().format == FMT_DEPTH_STENCIL ) {
-			glFramebufferTexture( GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, depthImage->GetDeviceHandle(), 0 );
+			if ( glConfig.backendCaps.profile == RENDERER_CONTEXT_PROFILE_ES || glConfig.backendCaps.glVersion >= 3.0f ) {
+				glFramebufferTexture( GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, depthImage->GetDeviceHandle(), 0 );
+			} else {
+				glFramebufferTexture( GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, depthImage->GetDeviceHandle(), 0 );
+				glFramebufferTexture( GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, depthImage->GetDeviceHandle(), 0 );
+			}
 		} else {
 			common->FatalError( "idRenderTexture::MakeCurrentLayered: Unknown depth buffer format for cubemap target!" );
 		}
@@ -699,7 +730,7 @@ idRenderTexture::BindNull
 */
 void idRenderTexture::BindNull(void) {
 	if ( glConfig.isInitialized && glBindFramebuffer != NULL ) {
-		glBindFramebuffer( GL_FRAMEBUFFER, r_defaultFramebuffer );
+		R_GLStateCache().BindFramebuffer( GL_FRAMEBUFFER, r_defaultFramebuffer );
 		R_TrackDefaultFramebufferBound( true );
 	}
 }
@@ -769,29 +800,33 @@ idRenderTexture::Resize
 ================
 */
 bool idRenderTexture::Resize(int width, int height) {
-	idImage *target = nullptr;
-
-	if (colorImages.Num() > 0) {
-		target = colorImages[0];
-	}
-	else {
-		target = depthImage;
-	}
-	if ( target == nullptr ) {
+	if ( colorImages.Num() == 0 && depthImage == nullptr ) {
 		common->Warning( "idRenderTexture::Resize: render texture has no attachments" );
 		return false;
 	}
 
-	if (target->GetOpts().width == width && target->GetOpts().height == height) {
+	bool allMatch = true;
+	for ( int i = 0; i < colorImages.Num(); i++ ) {
+		if ( colorImages[i] == nullptr || colorImages[i]->GetOpts().width != width || colorImages[i]->GetOpts().height != height ) {
+			allMatch = false;
+			break;
+		}
+	}
+	if ( allMatch && depthImage != nullptr && ( depthImage->GetOpts().width != width || depthImage->GetOpts().height != height ) ) {
+		allMatch = false;
+	}
+	if ( allMatch ) {
 		return EnsureDeviceHandle();
 	}
 
-	for(int i = 0; i < colorImages.Num(); i++) {
-		colorImages[i]->Resize(width, height);
+	for ( int i = 0; i < colorImages.Num(); i++ ) {
+		if ( colorImages[i] != nullptr ) {
+			colorImages[i]->Resize( width, height );
+		}
 	}
 
-	if (depthImage != nullptr) {
-		depthImage->Resize(width, height);
+	if ( depthImage != nullptr ) {
+		depthImage->Resize( width, height );
 	}
 
 	return InitRenderTexture();

@@ -635,6 +635,30 @@ idCVar r_shadowMapStaticCutouts( "r_shadowMapStaticCutouts", "1", CVAR_RENDERER 
 idCVar r_shadowMapPointCompose( "r_shadowMapPointCompose", "1", CVAR_RENDERER | CVAR_BOOL, "draw a point light's moving and cutout casters over a copy of its cached static cube instead of re-rendering all six faces every view; 0 restores the full re-render for comparison" );
 idCVar r_shadowMapPointLayered( "r_shadowMapPointLayered", "1", CVAR_RENDERER | CVAR_BOOL, "draw the six faces of a point-light shadow cube into one layered target, the vertex shader choosing each face (OpenGL: ARB_shader_viewport_layer_array or AMD_vertex_shader_layer; Vulkan: VK_EXT_shader_viewport_index_layer), so a cube costs one render-target switch or rendering scope instead of six; 0 attaches each face in turn for comparison" );
 idCVar r_shadowMapCacheCSM( "r_shadowMapCacheCSM", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL, "allow static-cache reuse for view-fitted CSM/global shadow-map passes" );
+
+// Vulkan ray tracing (RT-01..RT-07, docs/dev/vulkan-ray-tracing.md)
+idCVar r_rayTracing( "r_rayTracing", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGER, "Vulkan ray tracing mode: 0 = off (classic Vulkan), 1 = hybrid (RT shadows, AO, reflections), 2 = path traced", 0, 2, idCmdSystem::ArgCompletion_Integer<0,2> );
+idCVar r_rtShadows( "r_rtShadows", "1", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL, "enable ray-traced shadows in Hybrid RT mode (0 falls back to shadow maps/stencil)" );
+idCVar r_rtAO( "r_rtAO", "1", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL, "enable ray-traced ambient occlusion in Hybrid RT mode (0 falls back to SSAO)" );
+idCVar r_rtReflections( "r_rtReflections", "1", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL, "enable ray-traced reflections in Hybrid RT mode (0 falls back to classic env/probes)" );
+idCVar r_rtBounces( "r_rtBounces", "2", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGER, "maximum indirect light bounces in Path Traced mode (1..6)", 1, 6, idCmdSystem::ArgCompletion_Integer<1,6> );
+idCVar r_rtSamplesPerPixel( "r_rtSamplesPerPixel", "1", CVAR_RENDERER | CVAR_INTEGER, "path-traced samples per pixel per frame (1..16)", 1, 16, idCmdSystem::ArgCompletion_Integer<1,16> );
+idCVar r_rtReSTIR( "r_rtReSTIR", "1", CVAR_RENDERER | CVAR_BOOL, "enable ReSTIR-DI spatiotemporal light importance sampling in Path Traced mode" );
+idCVar r_rtDenoise( "r_rtDenoise", "1", CVAR_RENDERER | CVAR_BOOL, "enable SVGF spatiotemporal variance-guided denoising for RT lighting and reflections" );
+idCVar r_rtUpscale( "r_rtUpscale", "1", CVAR_RENDERER | CVAR_BOOL, "enable edge-directed spatial reconstruction and contrast-adaptive sharpening when scaling RT views" );
+idCVar r_rtPrimaryRays( "r_rtPrimaryRays", "0", CVAR_RENDERER | CVAR_BOOL, "Path Traced primary visibility: 0 = rasterized G-buffer (exact decals/deforms/weapon hack), 1 = traced primary rays" );
+idCVar r_rtReferenceAccumulate( "r_rtReferenceAccumulate", "0", CVAR_RENDERER | CVAR_BOOL, "converged multi-frame path-traced accumulation reference mode (disables spatial blur while camera is still)" );
+idCVar r_rtLightRadius( "r_rtLightRadius", "1.0", CVAR_RENDERER | CVAR_FLOAT, "virtual emitter radius multiplier for soft RT shadows (0 = crisp point shadows)", 0.0f, 4.0f );
+idCVar r_rtIndirectScale( "r_rtIndirectScale", "1.0", CVAR_RENDERER | CVAR_FLOAT, "multiplier on calibrated indirect bounce lighting in Path Traced mode", 0.0f, 3.0f );
+idCVar r_rtEmissiveScale( "r_rtEmissiveScale", "1.0", CVAR_RENDERER | CVAR_FLOAT, "multiplier on calibrated emissive surface lighting in Path Traced mode", 0.0f, 3.0f );
+idCVar r_rtSceneRadius( "r_rtSceneRadius", "2048.0", CVAR_RENDERER | CVAR_FLOAT, "beyond-view ray-tracing scene radius around the camera in world units", 256.0f, 8192.0f );
+idCVar r_rtMaxPortalDepth( "r_rtMaxPortalDepth", "3", CVAR_RENDERER | CVAR_INTEGER, "maximum portal hops walked beyond the camera area for off-screen RT geometry", 0, 8, idCmdSystem::ArgCompletion_Integer<0,8> );
+idCVar r_rtMemoryBudgetMB( "r_rtMemoryBudgetMB", "256", CVAR_RENDERER | CVAR_INTEGER, "device memory budget in MiB for RT acceleration structures and buffers", 32, 2048 );
+idCVar r_rtDeterministic( "r_rtDeterministic", "0", CVAR_RENDERER | CVAR_BOOL, "use deterministic per-frame RNG seeds for reproducible RT captures and render demos" );
+idCVar r_rtDebug( "r_rtDebug", "0", CVAR_RENDERER | CVAR_INTEGER, "RT debug visualization: 0=off, 1=RT shadows, 2=RTAO, 3=RTR, 4=albedo, 5=normal, 6=roughness/metallic, 7=emissive, 8=direct, 9=indirect, 10=variance/history", 0, 10, idCmdSystem::ArgCompletion_Integer<0,10> );
+idCVar r_rtForceFallback( "r_rtForceFallback", "0", CVAR_RENDERER | CVAR_BOOL, "fault-injection drill: force Vulkan ray tracing unavailable to verify clean raster fallback" );
+idCVar r_rayTracingAvailable( "r_rayTracingAvailable", "0", CVAR_RENDERER | CVAR_ROM | CVAR_BOOL, "1 when the active Vulkan renderer supports hardware ray tracing" );
+idCVar r_rayTracingStatus( "r_rayTracingStatus", "requires_vulkan", CVAR_RENDERER | CVAR_ROM, "ray-tracing availability status token (ready, requires_vulkan, no_rt_extensions, fallback_active)" );
 idCVar r_shadowMapTranslucentFilterRadius( "r_shadowMapTranslucentFilterRadius", "-1.0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT, "translucent shadow moment filter radius in texels, -1 = inherit opaque shadow radius", -1.0f, 8.0f );
 idCVar r_shadowMapTranslucentMinVariance( "r_shadowMapTranslucentMinVariance", "0.00001", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT, "minimum variance used when resolving translucent shadow moments", 0.000001f, 0.01f );
 idCVar r_shadowMapTranslucentBleedReduction( "r_shadowMapTranslucentBleedReduction", "0.0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT, "light-bleed reduction applied to translucent shadow moment resolve", 0.0f, 0.95f );
@@ -712,6 +736,10 @@ idCVar r_useCachedDynamicModels( "r_useCachedDynamicModels", "1", CVAR_RENDERER 
 idCVar r_useRepeatedStateReuse( "r_useRepeatedStateReuse", "1", CVAR_RENDERER | CVAR_BOOL, "keep model-space dynamic snapshots across transform-only entity updates so repeated-state presentation frames skip CPU re-skinning" );
 idCVar r_useNewSkinning( "r_useNewSkinning", "1", CVAR_RENDERER | CVAR_BOOL, "use retail-style SIMD MD5 skinning data" );
 idCVar r_gpuSkinning( "r_gpuSkinning", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL, "use exact four-weight GPU deformation for eligible animated surfaces" );
+idCVar r_md5Subdivision( "r_md5Subdivision", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGER, "shape-preserving Phong subdivision for animated MD5 characters: 0 = off, 1 = medium (4x tris), 2 = high (16x tris)", 0, 2, idCmdSystem::ArgCompletion_Integer<0,2> );
+idCVar r_md5SubdivisionCreaseAngle( "r_md5SubdivisionCreaseAngle", "45", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT, "face dihedral angle threshold in degrees above which edges refine linearly as creases during MD5 mesh refinement", 5.0f, 180.0f );
+idCVar r_md5SubdivisionStrength( "r_md5SubdivisionStrength", "0.55", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT, "Phong curvature strength for MD5 mesh refinement (values below 1 avoid bulging)", 0.0f, 1.0f );
+idCVar r_md5SubdivisionScope( "r_md5SubdivisionScope", "0", CVAR_RENDERER | CVAR_INTEGER, "MD5 mesh refinement scope: 0 = animated characters, 1 = all eligible MD5 models", 0, 1, idCmdSystem::ArgCompletion_Integer<0,1> );
 idCVar r_useFastSkinning( "r_useFastSkinning", "0", CVAR_RENDERER | CVAR_BOOL, "approximate MD5 tangent skinning with the dominant joint only" );
 idCVar r_deriveBiTangents( "r_deriveBiTangents", "0", CVAR_RENDERER | CVAR_BOOL, "derive bitangents from skinned normals and tangents" );
 idCVar r_forceConvertMD5R( "r_forceConvertMD5R", "0", CVAR_RENDERER | CVAR_BOOL, "prefer source md5/proc assets over any future prebuilt MD5R companions" );
@@ -908,7 +936,7 @@ idCVar r_skipTranslucent( "r_skipTranslucent", "0", CVAR_RENDERER | CVAR_BOOL, "
 idCVar r_skipAmbient( "r_skipAmbient", "0", CVAR_RENDERER | CVAR_BOOL, "bypasses all non-interaction drawing" );
 idCVar r_skipNewAmbient( "r_skipNewAmbient", "0", CVAR_RENDERER | CVAR_BOOL | CVAR_ARCHIVE, "bypasses all vertex/fragment program ambient drawing" );
 idCVar r_shaderLevel( "r_shaderLevel", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGER, "Prey material shader quality level; reload declarations after changing", 0, 3, idCmdSystem::ArgCompletion_Integer<0,3> );
-idCVar r_forceAmbient( "r_forceAmbient", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT, "force ambient lighting level", 0.0f, 1.0f );
+idCVar r_forceAmbient( "r_forceAmbient", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT, "force a single ambient light throughout the level if > 0 (intensity 0..1)", 0.0f, 1.0f );
 idCVar r_useLightGrid( "r_useLightGrid", "1", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL, "use precomputed irradiance-volume atlases when present" );
 idCVar r_lightGridIntensity( "r_lightGridIntensity", "1.0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT, "scales baked light-grid indirect diffuse contribution", 0.0f, 16.0f );
 idCVar r_lightGridVisibilityFloor( "r_lightGridVisibilityFloor", "0.10", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT, "minimum baked light-grid probe visibility after visibility falloff", 0.0f, 1.0f );
@@ -1021,6 +1049,7 @@ idCVar r_useOptimizedShadows( "r_useOptimizedShadows", "1", CVAR_RENDERER | CVAR
 idCVar r_useScissor( "r_useScissor", "1", CVAR_RENDERER | CVAR_BOOL, "scissor clip as portals and lights are processed" );
 idCVar r_useCombinerDisplayLists( "r_useCombinerDisplayLists", "1", CVAR_RENDERER | CVAR_BOOL | CVAR_NOCHEAT, "put all nvidia register combiner programming in display lists" );
 idCVar r_useDepthBoundsTest( "r_useDepthBoundsTest", "1", CVAR_RENDERER | CVAR_BOOL, "use depth bounds test to reduce shadow fill" );
+idCVar r_interactionDepthBounds( "r_interactionDepthBounds", "1", CVAR_RENDERER | CVAR_BOOL, "use hardware depth bounds test on opaque light interactions (0 = off, for comparison)" );
 
 idCVar r_screenFraction( "r_screenFraction", "100", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_INTEGER, "main-scene resolution scale percentage; values above 100 enable offscreen supersampling", 10, 200 );
 idCVar r_resolutionScaleMode( "r_resolutionScaleMode", "1", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGER, "screen-fraction mode below native resolution: 0 = legacy cropped world viewport with no upscale (fill-rate testing), 1 = bilinear upscale, 2 = high-quality upscale, 3 = nearest-neighbour upscale (sharp, no blur). On OpenGL ES 1 and 2 crop the world render and blit it back out bilinear and 3 does the same with a point filter. Every mode leaves the HUD and menus at native resolution; supersampling uses the scene-target resolve path", 0, 3, idCmdSystem::ArgCompletion_Integer<0,3> );
@@ -1617,9 +1646,10 @@ static bool R_CheckPortableExtensions( bool legacyPolicy, char *error, int error
 	// GL_ARB_texture_env_combine
 	glConfig.textureEnvCombineAvailable = R_CheckRequiredExtension( "GL_ARB_texture_env_combine" );
 
-	// GL_ARB_texture_cube_map
-	glConfig.cubeMapAvailable = R_CheckRequiredExtension( "GL_ARB_texture_cube_map" );
-	if ( glConfig.cubeMapAvailable && ( GLEW_ARB_seamless_cube_map || glConfig.glVersion >= 3.2f ) ) {
+	// GL_ARB_texture_cube_map (core in OpenGL 1.3+, Core profile, and OpenGL ES 2.0+)
+	glConfig.cubeMapAvailable = programmableOnlyProfile || glConfig.glVersion >= 1.3f || R_CheckRequiredExtension( "GL_ARB_texture_cube_map" );
+	if ( glConfig.cubeMapAvailable && glConfig.backendCaps.profile != RENDERER_CONTEXT_PROFILE_ES &&
+			( GLEW_ARB_seamless_cube_map || glConfig.glVersion >= 3.2f ) ) {
 		glEnable( GL_TEXTURE_CUBE_MAP_SEAMLESS );
 		common->Printf( "...enabled GL_TEXTURE_CUBE_MAP_SEAMLESS\n" );
 	}
@@ -1630,8 +1660,8 @@ static bool R_CheckPortableExtensions( bool legacyPolicy, char *error, int error
 	// GL_ARB_texture_env_add
 	glConfig.textureEnvAddAvailable = R_CheckExtension( "GL_ARB_texture_env_add" );
 
-	// GL_ARB_texture_non_power_of_two
-	glConfig.textureNonPowerOfTwoAvailable = R_CheckExtension( "GL_ARB_texture_non_power_of_two" );
+	// GL_ARB_texture_non_power_of_two (core in OpenGL 2.0+, Core profile, and OpenGL ES 2.0+)
+	glConfig.textureNonPowerOfTwoAvailable = programmableOnlyProfile || glConfig.glVersion >= 2.0f || R_CheckExtension( "GL_ARB_texture_non_power_of_two" );
 
 	// GL 1.3/GL_ARB_texture_compression + GL_S3_s3tc
 	// DRI drivers may have GL_ARB_texture_compression but no GL_EXT_texture_compression_s3tc
@@ -1721,8 +1751,12 @@ static bool R_CheckPortableExtensions( bool legacyPolicy, char *error, int error
 	//	glColorTableEXT = ( void ( APIENTRY * ) ( int, int, int, int, int, const void * ) ) GLimp_ExtensionPointer( "glColorTableEXT" );
 	}
 
-	// GL_EXT_texture3D (not currently used for anything)
-	glConfig.texture3DAvailable = R_CheckExtension( "GL_EXT_texture3D" );
+	// GL_EXT_texture3D (core in OpenGL 1.2+, Core profile, and OpenGL ES 3.0+)
+	glConfig.texture3DAvailable =
+		( glConfig.backendCaps.profile == RENDERER_CONTEXT_PROFILE_ES && glConfig.glVersion >= 3.0f ) ||
+		glConfig.backendCaps.profile == RENDERER_CONTEXT_PROFILE_CORE ||
+		glConfig.glVersion >= 1.2f ||
+		R_CheckExtension( "GL_EXT_texture3D" );
 	if ( glConfig.texture3DAvailable ) {
 	//	glTexImage3D = 
 	//		(void (APIENTRY *)(GLenum, GLint, GLint, GLsizei, GLsizei, GLsizei, GLint, GLenum, GLenum, const GLvoid *) )
@@ -2568,6 +2602,8 @@ static bool R_InitOpenGLInternal( bool legacyPolicy, bool forceWindow, char *err
 
 	// Reset our gamma
 	R_SetColorMappings();
+	r_rayTracingAvailable.SetBool( false );
+	r_rayTracingStatus.SetString( "requires_vulkan" );
 	R_RecordRendererStartupPhase( RENDERER_STARTUP_PHASE_READY );
 
 #ifdef _WIN32
@@ -3092,6 +3128,10 @@ extension: "screenshot shots/view.png" always writes PNG. TGA stays the
 default because capture harnesses read screenshots/shot<n>.tga.
 ====================
 */
+// openD3: the screenshot command puts the console away, as the stock one does;
+// this keeps it in the shot, for captures of the console itself.
+idCVar r_screenshotConsole( "r_screenshotConsole", "0", CVAR_RENDERER | CVAR_BOOL,
+	"1 keeps the console in a screenshot command's capture instead of putting it away first" );
 idCVar r_screenshotFormat( "r_screenshotFormat", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGER,
 		"file format of automatically named screenshots: 0 = TGA, 1 = PNG (compressed by image_pngCompressionLevel)", 0, 1 );
 
@@ -3109,9 +3149,61 @@ holding whatever the allocator returned, and callers must not save it as a
 capture of the frame.
 */
 bool R_ReadTiledPixels( int width, int height, byte *buffer, renderView_t *ref = NULL ) {
+	if ( width <= 0 || height <= 0 || buffer == NULL || glConfig.vidWidth <= 0 || glConfig.vidHeight <= 0 ) {
+		return false;
+	}
+
+	const int oldWidth = glConfig.vidWidth;
+	const int oldHeight = glConfig.vidHeight;
+	const bool oldUseScissor = r_useScissor.GetBool();
+	const bool overrideScissor = !r_screenshotKeepScissor.GetBool() && ( width > oldWidth || height > oldHeight );
+	const size_t rgbTempBytes = static_cast<size_t>( oldWidth + 3 ) * static_cast<size_t>( oldHeight ) * 3u;
+	const size_t rgbaTempBytes = static_cast<size_t>( oldWidth + 3 ) * static_cast<size_t>( oldHeight ) * 4u;
+
+	struct ScopedTiledCapture {
+		byte *temp;
+		byte *rgbaTemp;
+		int oldWidth;
+		int oldHeight;
+		bool oldUseScissor;
+		bool overrideScissor;
+		bool oldSuppressDesktopStereo;
+		bool restoreWindowSize;
+
+		~ScopedTiledCapture() {
+			if ( overrideScissor ) {
+				r_useScissor.SetBool( oldUseScissor );
+			}
+			tr.suppressDesktopStereo = oldSuppressDesktopStereo;
+			tr.viewportOffset[0] = 0;
+			tr.viewportOffset[1] = 0;
+			tr.tiledViewport[0] = 0;
+			tr.tiledViewport[1] = 0;
+			tr.tiledWindow[0] = 0;
+			tr.tiledWindow[1] = 0;
+			if ( temp != NULL ) {
+				R_StaticFree( temp );
+			}
+			if ( rgbaTemp != NULL ) {
+				R_StaticFree( rgbaTemp );
+			}
+			if ( restoreWindowSize ) {
+				glConfig.vidWidth = oldWidth;
+				glConfig.vidHeight = oldHeight;
+			}
+			if ( tr.tiledUIViewportSaved ) {
+				glConfig.uiViewportX = tr.tiledUIViewport[0];
+				glConfig.uiViewportY = tr.tiledUIViewport[1];
+				glConfig.uiViewportWidth = tr.tiledUIViewport[2];
+				glConfig.uiViewportHeight = tr.tiledUIViewport[3];
+				tr.tiledUIViewportSaved = false;
+			}
+		}
+	};
+
 	// include extra space for OpenGL padding to word boundaries
-	byte	*temp = (byte *)R_StaticAlloc( (glConfig.vidWidth+3) * glConfig.vidHeight * 3 );
-	memset( temp, 0, (glConfig.vidWidth+3) * glConfig.vidHeight * 3 );
+	byte	*temp = (byte *)R_StaticAlloc( rgbTempBytes );
+	memset( temp, 0, rgbTempBytes );
 	bool	captured = true;
 #ifdef OPEND3_RENDERER_VK_MODULE
 	(void)VK_GLStubs_ConsumeReadPixelsFailure();
@@ -3125,12 +3217,13 @@ bool R_ReadTiledPixels( int width, int height, byte *buffer, renderView_t *ref =
 	// screenshot came out uniformly black while the frame on screen was fine.
 	// RGBA is equally valid on desktop GL, so read RGBA everywhere and pack down
 	// rather than branching per backend.
-	byte	*rgbaTemp = (byte *)R_StaticAlloc( (glConfig.vidWidth+3) * glConfig.vidHeight * 4 );
-	memset( rgbaTemp, 0, (glConfig.vidWidth+3) * glConfig.vidHeight * 4 );
+	byte	*rgbaTemp = (byte *)R_StaticAlloc( rgbaTempBytes );
+	memset( rgbaTemp, 0, rgbaTempBytes );
 
-	int	oldWidth = glConfig.vidWidth;
-	int oldHeight = glConfig.vidHeight;
-	const bool oldUseScissor = r_useScissor.GetBool();
+	ScopedTiledCapture guard = {
+		temp, rgbaTemp, oldWidth, oldHeight, oldUseScissor, overrideScissor,
+		tr.suppressDesktopStereo, true
+	};
 
 	tr.tiledViewport[0] = width;
 	tr.tiledViewport[1] = height;
@@ -3143,7 +3236,6 @@ bool R_ReadTiledPixels( int width, int height, byte *buffer, renderView_t *ref =
 	// window-sized screenshot must preserve the frame's rendering semantics;
 	// disabling scissors can extend clamped projectors beyond their viewport
 	// bounds and make the capture disagree with the displayed/linear frame.
-	const bool overrideScissor = !r_screenshotKeepScissor.GetBool() && ( width > oldWidth || height > oldHeight );
 	if ( overrideScissor ) {
 		r_useScissor.SetBool( false );
 	}
@@ -3154,7 +3246,10 @@ bool R_ReadTiledPixels( int width, int height, byte *buffer, renderView_t *ref =
 			tr.viewportOffset[1] = -yo;
 
 			if ( ref ) {
+				const bool prevSuppressStereo = tr.suppressDesktopStereo;
+				tr.suppressDesktopStereo = true;
 				tr.BeginFrame( oldWidth, oldHeight );
+				tr.suppressDesktopStereo = prevSuppressStereo;
 				if ( tr.portalSkyCaptureViewCallback != NULL && tr.primaryWorld != NULL ) {
 					renderView_t portalSkyView = *ref;
 					if ( tr.portalSkyCaptureViewCallback( ref, &portalSkyView ) ) {
@@ -3204,15 +3299,15 @@ bool R_ReadTiledPixels( int width, int height, byte *buffer, renderView_t *ref =
 #ifdef OPEND3_RENDERER_VK_MODULE
 			if ( VK_GLStubs_ConsumeReadPixelsFailure() ) {
 				captured = false;
-				memset( rgbaTemp, 0, (oldWidth+3) * oldHeight * 4 );
+				memset( rgbaTemp, 0, rgbaTempBytes );
 			}
 #endif
 
 			const int rgbaRow = ( w * 4 + 3 ) & ~3;
 			const int rgbRow = ( w * 3 + 3 ) & ~3;
 			for ( int y = 0; y < h; y++ ) {
-				const byte *src = rgbaTemp + y * rgbaRow;
-				byte *dst = temp + y * rgbRow;
+				const byte *src = rgbaTemp + static_cast<size_t>( y ) * static_cast<size_t>( rgbaRow );
+				byte *dst = temp + static_cast<size_t>( y ) * static_cast<size_t>( rgbRow );
 				for ( int x = 0; x < w; x++ ) {
 					dst[x * 3 + 0] = src[x * 4 + 0];
 					dst[x * 3 + 1] = src[x * 4 + 1];
@@ -3223,40 +3318,12 @@ bool R_ReadTiledPixels( int width, int height, byte *buffer, renderView_t *ref =
 			int	row = ( w * 3 + 3 ) & ~3;		// OpenGL pads to dword boundaries
 
 			for ( int y = 0 ; y < h ; y++ ) {
-				memcpy( buffer + ( ( yo + y )* width + xo ) * 3,
-					temp + y * row, w * 3 );
+				memcpy( buffer + ( static_cast<size_t>( yo + y ) * static_cast<size_t>( width ) + static_cast<size_t>( xo ) ) * 3u,
+					temp + static_cast<size_t>( y ) * static_cast<size_t>( row ), static_cast<size_t>( w ) * 3u );
 			}
 		}
 	}
 
-	// restore only what we overrode, and to what the player actually had
-	if ( overrideScissor ) {
-		r_useScissor.SetBool( oldUseScissor );
-	}
-
-	tr.viewportOffset[0] = 0;
-	tr.viewportOffset[1] = 0;
-	tr.tiledViewport[0] = 0;
-	tr.tiledViewport[1] = 0;
-	tr.tiledWindow[0] = 0;
-	tr.tiledWindow[1] = 0;
-
-	R_StaticFree( temp );
-	R_StaticFree( rgbaTemp );
-
-	// BeginFrame sizes glConfig to the capture (tiledViewport) while it runs, so
-	// the window's size is restored here.
-	glConfig.vidWidth = oldWidth;
-	glConfig.vidHeight = oldHeight;
-	// and the window's UI viewport, which BeginFrame scaled to a capture
-	// larger than the window, before anything draws to the window again
-	if ( tr.tiledUIViewportSaved ) {
-		glConfig.uiViewportX = tr.tiledUIViewport[0];
-		glConfig.uiViewportY = tr.tiledUIViewport[1];
-		glConfig.uiViewportWidth = tr.tiledUIViewport[2];
-		glConfig.uiViewportHeight = tr.tiledUIViewport[3];
-		tr.tiledUIViewportSaved = false;
-	}
 #ifdef OPEND3_RENDERER_VK_MODULE
 	// Vulkan publishes each new drawable size from its swapchain. A resize
 	// during the capture leaves the tiles sized for the old window: keep the
@@ -3267,11 +3334,13 @@ bool R_ReadTiledPixels( int width, int height, byte *buffer, renderView_t *ref =
 			&& ( drawableWidth != oldWidth || drawableHeight != oldHeight ) ) {
 		common->Warning( "screenshot: the window changed from %dx%d to %dx%d during the capture",
 				oldWidth, oldHeight, drawableWidth, drawableHeight );
+		guard.restoreWindowSize = false;
 		glConfig.vidWidth = drawableWidth;
 		glConfig.vidHeight = drawableHeight;
 		return false;
 	}
 #endif
+	(void)guard;
 	return captured;
 }
 
@@ -3288,50 +3357,86 @@ If ref == NULL, session->updateScreen will be used
 ================== 
 */  
 void idRenderSystemLocal::TakeScreenshot( int width, int height, const char *fileName, int blends, renderView_t *ref ) {
-	byte		*buffer;
-	int			i, j, c, temp;
-
+	if ( fileName == NULL || fileName[0] == '\0' ) {
+		return;
+	}
 	// cap each axis so the worst-case pix*2*3 blend accumulation buffer can't overflow int
 	if ( width < 1 || height < 1 || width > 16384 || height > 16384 ) {
 		common->Printf( "TakeScreenshot: bad dimensions %i x %i\n", width, height );
 		return;
 	}
+	// unsigned short accumulates up to 257 * 255 == 65535 without wrapping
+	if ( blends > 257 ) {
+		blends = 257;
+	}
 
 	// the backend reads takingScreenshot live; finish the frame it is drawing
 	R_RenderThread_Sync( "screenshot" );
+
+	struct ScopedScreenshotState {
+		bool &takingFlag;
+		bool prevTaking;
+		bool prevJitter;
+		bool changedJitter;
+		byte *buffer;
+		unsigned short *shortBuffer;
+
+		~ScopedScreenshotState() {
+			if ( shortBuffer != NULL ) {
+				R_StaticFree( shortBuffer );
+			}
+			if ( buffer != NULL ) {
+				R_StaticFree( buffer );
+			}
+			if ( changedJitter ) {
+				r_jitter.SetBool( prevJitter );
+			}
+			takingFlag = prevTaking;
+		}
+	};
+
+	ScopedScreenshotState guard = {
+		takingScreenshot, takingScreenshot, r_jitter.GetBool(), false, NULL, NULL
+	};
 	takingScreenshot = true;
 	r_screenshotCaptureFailed = false;
 
-	int	pix = width * height;
+	const size_t pix = static_cast<size_t>( width ) * static_cast<size_t>( height );
+	const size_t rgbBytes = pix * 3u;
 
-	buffer = (byte *)R_StaticAlloc(pix*3 + 18);
-	memset (buffer, 0, 18);
+	byte *buffer = (byte *)R_StaticAlloc( rgbBytes + 18u );
+	guard.buffer = buffer;
+	memset( buffer, 0, 18 );
 
 	bool captured = true;
 	if ( blends <= 1 ) {
 		captured = R_ReadTiledPixels( width, height, buffer + 18, ref );
 	} else {
-		unsigned short *shortBuffer = (unsigned short *)R_StaticAlloc(pix*2*3);
-		memset (shortBuffer, 0, pix*2*3);
+		unsigned short *shortBuffer = (unsigned short *)R_StaticAlloc( pix * 2u * 3u );
+		guard.shortBuffer = shortBuffer;
+		memset( shortBuffer, 0, pix * 2u * 3u );
 
 		// enable anti-aliasing jitter
+		guard.changedJitter = true;
 		r_jitter.SetBool( true );
 
-		for ( i = 0 ; i < blends ; i++ ) {
+		for ( int i = 0 ; i < blends ; i++ ) {
 			captured = R_ReadTiledPixels( width, height, buffer + 18, ref ) && captured;
 
-			for ( j = 0 ; j < pix*3 ; j++ ) {
-				shortBuffer[j] += buffer[18+j];
+			for ( size_t j = 0 ; j < rgbBytes ; j++ ) {
+				shortBuffer[j] = static_cast<unsigned short>( shortBuffer[j] + buffer[18 + j] );
 			}
 		}
 
 		// divide back to bytes
-		for ( i = 0 ; i < pix*3 ; i++ ) {
-			buffer[18+i] = shortBuffer[i] / blends;
+		for ( size_t i = 0 ; i < rgbBytes ; i++ ) {
+			buffer[18 + i] = static_cast<byte>( shortBuffer[i] / blends );
 		}
 
 		R_StaticFree( shortBuffer );
-		r_jitter.SetBool( false );
+		guard.shortBuffer = NULL;
+		r_jitter.SetBool( guard.prevJitter );
+		guard.changedJitter = false;
 	}
 
 	if ( !captured ) {
@@ -3339,8 +3444,6 @@ void idRenderSystemLocal::TakeScreenshot( int width, int height, const char *fil
 		// wholly unread.
 		common->Warning( "TakeScreenshot: the capture failed; %s was not written", fileName );
 		r_screenshotCaptureFailed = true;
-		R_StaticFree( buffer );
-		takingScreenshot = false;
 		return;
 	}
 
@@ -3351,8 +3454,6 @@ void idRenderSystemLocal::TakeScreenshot( int width, int height, const char *fil
 			r_screenshotCaptureFailed = true;
 			common->Warning( "TakeScreenshot: could not write %s", fileName );
 		}
-		R_StaticFree( buffer );
-		takingScreenshot = false;
 		return;
 	}
 
@@ -3365,25 +3466,20 @@ void idRenderSystemLocal::TakeScreenshot( int width, int height, const char *fil
 	buffer[16] = 24;	// pixel size
 
 	// swap rgb to bgr
-	c = 18 + width * height * 3;
-	for (i=18 ; i<c ; i+=3) {
-		temp = buffer[i];
-		buffer[i] = buffer[i+2];
-		buffer[i+2] = temp;
+	const size_t tgaBytes = 18u + rgbBytes;
+	for ( size_t i = 18u ; i < tgaBytes ; i += 3u ) {
+		const byte temp = buffer[i];
+		buffer[i] = buffer[i + 2];
+		buffer[i + 2] = temp;
 	}
 
 	// _D3XP adds viewnote screenie save to cdpath
-	const int written = fileSystem->WriteFile( fileName, buffer, c,
+	const int written = fileSystem->WriteFile( fileName, buffer, static_cast<int>( tgaBytes ),
 		strstr( fileName, "viewnote" ) ? "fs_cdpath" : "fs_savepath" );
-	if ( written != c ) {
+	if ( written != static_cast<int>( tgaBytes ) ) {
 		r_screenshotCaptureFailed = true;
 		common->Warning( "TakeScreenshot: could not write %s", fileName );
 	}
-
-	R_StaticFree( buffer );
-
-	takingScreenshot = false;
-
 }
 
 
@@ -4375,7 +4471,9 @@ void R_ScreenShot_f( const idCmdArgs &args ) {
 	}
 
 	// put the console away
-	console->Close();
+	if ( !r_screenshotConsole.GetBool() ) {
+		console->Close();
+	}
 
 	tr.TakeScreenshot( width, height, checkname, blends, NULL );
 	if ( r_screenshotCaptureFailed ) {
@@ -5205,6 +5303,7 @@ GfxInfo_f
 ================
 */
 void GfxInfo_f( const idCmdArgs &args ) {
+	R_RenderThread_Sync( "gfxInfo" );
 	// Driver-owned strings may have died with a failed recoverable context.
 	if ( !glConfig.isInitialized ) {
 		common->Printf( "gfxInfo: graphics device is unavailable\n" );
@@ -5300,6 +5399,7 @@ void GfxInfo_f( const idCmdArgs &args ) {
 	}
 	RendererModule_PrintGfxInfo();
 	R_GpuSkinning_PrintGfxInfo();
+	R_Md5Refinement_PrintGfxInfo();
 	RendererCompatibilityGates_PrintGfxInfo();
 	RendererTierContract_PrintGfxInfo();
 	RendererBootstrap_PrintGfxInfo();
@@ -6735,6 +6835,7 @@ void R_InitCommands( void ) {
 	cmdSystem->AddCommand( "rendererBenchmarkCapture", R_RendererBenchmarkCapture_f, CMD_FL_RENDERER, "print renderer benchmark summary; optional relative CSV path writes retained frame timings" );
 	cmdSystem->AddCommand( "rendererUploadSelfTest", R_RendererUploadSelfTest_f, CMD_FL_RENDERER, "run renderer upload stream self tests" );
 	cmdSystem->AddCommand( "rendererGpuSkinningSelfTest", R_RendererGpuSkinningSelfTest_f, CMD_FL_RENDERER, "run renderer GPU skinning contract self tests" );
+	cmdSystem->AddCommand( "rendererMd5RefinementStatus", R_Md5Refinement_Status_f, CMD_FL_RENDERER, "report shape-preserving MD5 character mesh refinement status and loaded model counts" );
 	cmdSystem->AddCommand( "rendererContractsSelfTest", R_RendererContractsSelfTest_f, CMD_FL_RENDERER, "run renderer layout and buffer contract self tests" );
 #ifdef OPEND3_RENDERER_VK_MODULE
 	extern void R_RendererVulkanRenderTargetsSelfTest_f( const idCmdArgs &args );
@@ -6744,12 +6845,18 @@ void R_InitCommands( void ) {
 	extern void R_RendererVulkanTemporalMotionSelfTest_f( const idCmdArgs &args );
 	extern void R_RendererVulkanMemoryInfo_f( const idCmdArgs &args );
 	extern void R_RendererVulkanPresentTiming_f( const idCmdArgs &args );
+	extern void R_RendererVulkanRTInfo_f( const idCmdArgs &args );
+	extern void R_RTResetAccumulation_f( const idCmdArgs &args );
 	cmdSystem->AddCommand( "rendererPresentTiming", R_RendererVulkanPresentTiming_f,
 			CMD_FL_RENDERER, "when frames reached the display since the last 'rendererPresentTiming reset' (r_vkPresentTiming 1, VK_KHR_present_wait)" );
 	cmdSystem->AddCommand( "rendererVulkanTemporalMotionSelfTest", R_RendererVulkanTemporalMotionSelfTest_f,
 			CMD_FL_RENDERER, "test Vulkan rigid temporal motion and history rejection on the active GPU" );
 	cmdSystem->AddCommand( "rendererVulkanMemoryInfo", R_RendererVulkanMemoryInfo_f,
 			CMD_FL_RENDERER, "report Vulkan memory heap usage, budget and live allocations" );
+	cmdSystem->AddCommand( "rendererVulkanRTInfo", R_RendererVulkanRTInfo_f,
+			CMD_FL_RENDERER, "report Vulkan hardware ray tracing availability, mode, BLAS/TLAS counts, memory, and calibration" );
+	cmdSystem->AddCommand( "rtResetAccumulation", R_RTResetAccumulation_f,
+			CMD_FL_RENDERER, "reset Vulkan ray tracing temporal history and converged reference accumulation" );
 	cmdSystem->AddCommand( "rendererVulkanHDRSelfTest", R_RendererVulkanHDRSelfTest_f,
 			CMD_FL_RENDERER, "test Vulkan floating-point scenes and exposure on the active GPU" );
 	cmdSystem->AddCommand( "rendererVulkanHDRInfo", R_RendererVulkanHDRInfo_f,
@@ -6854,6 +6961,7 @@ void idRenderSystemLocal::Clear( void ) {
 	tiledWindow[1] = 0;
 	tiledUIViewport[0] = tiledUIViewport[1] = tiledUIViewport[2] = tiledUIViewport[3] = 0;
 	tiledUIViewportSaved = false;
+	suppressDesktopStereo = false;
 	backEndRenderer = BE_BAD;
 	backEndRendererHasVertexPrograms = false;
 	backEndRendererMaxLight = 1.0f;
@@ -6906,6 +7014,7 @@ void idRenderSystemLocal::Clear( void ) {
 	disableLevelshotEntityCulling = false;
 	memset( &vrFrame, 0, sizeof( vrFrame ) );
 	memset( &vrFrameResult, 0, sizeof( vrFrameResult ) );
+	vrFrameBegun = false;
 	vrFrontEndTarget = -1;
 	vrWindowWidth = 0;
 	vrWindowHeight = 0;
@@ -7072,7 +7181,9 @@ void idRenderSystemLocal::BeginLevelLoad( void ) {
 #ifdef OPEND3_RENDERER_VK_MODULE
 	// keep what the last map compiled even if this session never exits cleanly
 	extern void VK_Device_PersistPipelineCache( const char *reason );
+	extern void VK_RayTracing_OnWorldChanged( void );
 	VK_Device_PersistPipelineCache( "since the last save" );
+	VK_RayTracing_OnWorldChanged();
 #endif
 	// SetUnderwaterView is the only writer of this state, and it is driven by the game
 	// each frame. A map change started while the player was submerged would otherwise

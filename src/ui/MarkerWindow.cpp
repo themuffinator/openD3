@@ -55,6 +55,10 @@ idMarkerWindow::idMarkerWindow(idUserInterfaceLocal *g) : idWindow(g) {
 }
 
 idMarkerWindow::~idMarkerWindow() {
+	if ( imageBuff != NULL ) {
+		Mem_Free( imageBuff );
+		imageBuff = NULL;
+	}
 }
 
 bool idMarkerWindow::ParseInternalVar(const char *_name, idParser *src) {
@@ -62,14 +66,18 @@ bool idMarkerWindow::ParseInternalVar(const char *_name, idParser *src) {
 		idStr str;
 		ParseString(src, str);
 		markerMat = declManager->FindMaterial(str);
-		markerMat->SetSort( SS_GUI );
+		if ( markerMat != NULL ) {
+			markerMat->SetSort( SS_GUI );
+		}
 		return true;
 	}
 	if (idStr::Icmp(_name, "markerStop") == 0) {
 		idStr str;
 		ParseString(src, str);
 		markerStop = declManager->FindMaterial(str);
-		markerStop->SetSort( SS_GUI );
+		if ( markerStop != NULL ) {
+			markerStop->SetSort( SS_GUI );
+		}
 		return true;
 	}
 	if (idStr::Icmp(_name, "markerColor") == 0) {
@@ -85,13 +93,13 @@ idWinVar *idMarkerWindow::GetWinVarByName(const char *_name, bool fixup) {
 
 const char *idMarkerWindow::HandleEvent(const sysEvent_t *event, bool *updateVisuals) {
 
-	if (!(event->evType == SE_KEY && event->evValue2)) {
+	if ( event == NULL || gui == NULL || !(event->evType == SE_KEY && event->evValue2) ) {
 		return "";
 	}
 
 	int key = event->evValue;
 	if (event->evValue2 && key == K_MOUSE1) {
-		gui->GetDesktop()->SetChildWinVarVal("markerText", "text", "");
+		if ( gui != NULL && gui->GetDesktop() != NULL ) { gui->GetDesktop()->SetChildWinVarVal("markerText", "text", ""); }
 		idRectangle r;
 		int c = markerTimes.Num();
 		int i;
@@ -101,11 +109,11 @@ const char *idMarkerWindow::HandleEvent(const sysEvent_t *event, bool *updateVis
 				currentMarker = i;
 				gui->SetStateInt( "currentMarker", md.time );
 				stopTime = md.time;
-				gui->GetDesktop()->SetChildWinVarVal("markerText", "text", va("Marker set at %.2i:%.2i", md.time / 60 / 60, (md.time / 60) % 60));
-				gui->GetDesktop()->SetChildWinVarVal("markerText", "visible", "1");
-				gui->GetDesktop()->SetChildWinVarVal("markerBackground", "matcolor", "1 1 1 1");
-				gui->GetDesktop()->SetChildWinVarVal("markerBackground", "text", "");
-				gui->GetDesktop()->SetChildWinVarVal("markerBackground", "background", md.mat->GetName());
+				if ( gui != NULL && gui->GetDesktop() != NULL ) { gui->GetDesktop()->SetChildWinVarVal("markerText", "text", va("Marker set at %.2i:%.2i", md.time / 60 / 60, (md.time / 60) % 60)); }
+				if ( gui != NULL && gui->GetDesktop() != NULL ) { gui->GetDesktop()->SetChildWinVarVal("markerText", "visible", "1"); }
+				if ( gui != NULL && gui->GetDesktop() != NULL ) { gui->GetDesktop()->SetChildWinVarVal("markerBackground", "matcolor", "1 1 1 1"); }
+				if ( gui != NULL && gui->GetDesktop() != NULL ) { gui->GetDesktop()->SetChildWinVarVal("markerBackground", "text", ""); }
+				if ( gui != NULL && gui->GetDesktop() != NULL && md.mat != NULL ) { gui->GetDesktop()->SetChildWinVarVal("markerBackground", "background", md.mat->GetName()); }
 				break;
 			}
 		}
@@ -114,10 +122,10 @@ const char *idMarkerWindow::HandleEvent(const sysEvent_t *event, bool *updateVis
 			currentMarker = -1;
 			gui->SetStateInt( "currentMarker", currentTime );
 			stopTime = currentTime;
-			gui->GetDesktop()->SetChildWinVarVal("markerText", "text", va("Marker set at %.2i:%.2i", currentTime / 60 / 60, (currentTime / 60) % 60));
-			gui->GetDesktop()->SetChildWinVarVal("markerText", "visible", "1");
-			gui->GetDesktop()->SetChildWinVarVal("markerBackground", "matcolor", "0 0 0 0");
-			gui->GetDesktop()->SetChildWinVarVal("markerBackground", "text", "No Preview");
+			if ( gui != NULL && gui->GetDesktop() != NULL ) { gui->GetDesktop()->SetChildWinVarVal("markerText", "text", va("Marker set at %.2i:%.2i", currentTime / 60 / 60, (currentTime / 60) % 60)); }
+			if ( gui != NULL && gui->GetDesktop() != NULL ) { gui->GetDesktop()->SetChildWinVarVal("markerText", "visible", "1"); }
+			if ( gui != NULL && gui->GetDesktop() != NULL ) { gui->GetDesktop()->SetChildWinVarVal("markerBackground", "matcolor", "0 0 0 0"); }
+			if ( gui != NULL && gui->GetDesktop() != NULL ) { gui->GetDesktop()->SetChildWinVarVal("markerBackground", "text", "No Preview"); }
 		}
 		float pct = gui->State().GetFloat( "loadPct" );
 		int len = gui->State().GetInt( "loadLength" );
@@ -126,7 +134,7 @@ const char *idMarkerWindow::HandleEvent(const sysEvent_t *event, bool *updateVis
 		}
 	} else if (key == K_MOUSE2) {
 		stopTime = -1;
-		gui->GetDesktop()->SetChildWinVarVal("markerText", "text", "");
+		if ( gui != NULL && gui->GetDesktop() != NULL ) { gui->GetDesktop()->SetChildWinVarVal("markerText", "text", ""); }
 		gui->SetStateInt( "currentMarker", -1 );
 		return "cmdDemoGotoMarker";
 	} else if (key == K_SPACE) {
@@ -145,6 +153,9 @@ static const int COMBAT_MAX = 100;
 static const int RATE_MAX = 125;
 static const int STAMINA_MAX = 12;
 void idMarkerWindow::Draw(int time, float x, float y) {
+	if ( dc == NULL || gui == NULL ) {
+		return;
+	}
 	float pct;
 	idRectangle r = clientRect;
 	int len = gui->State().GetInt( "loadLength" );
@@ -162,7 +173,7 @@ void idMarkerWindow::Draw(int time, float x, float y) {
 					md.rect.w = 16;
 					md.rect.h = 16;
 				}
-				dc->DrawMaterial(md.rect.x, md.rect.y, md.rect.w, md.rect.h, markerMat, markerColor);
+				if ( markerMat != NULL ) { dc->DrawMaterial(md.rect.x, md.rect.y, md.rect.w, md.rect.h, markerMat, markerColor); }
 			}
 		}
 	}
@@ -193,6 +204,9 @@ void idMarkerWindow::Draw(int time, float x, float y) {
 
 const char *idMarkerWindow::RouteMouseCoords(float xd, float yd) {
 	const char * ret = idWindow::RouteMouseCoords(xd, yd);
+	if ( gui == NULL ) {
+		return ret;
+	}
 	idRectangle r;
 	int i, c = markerTimes.Num();
 	int len = gui->State().GetInt( "loadLength" );
@@ -201,30 +215,30 @@ const char *idMarkerWindow::RouteMouseCoords(float xd, float yd) {
 	}
 	for (i = 0; i < c; i++) {
 		markerData_t &md = markerTimes[i];
-		if (md.rect.Contains(gui->CursorY(), gui->CursorX())) {
-			gui->GetDesktop()->SetChildWinVarVal("markerBackground", "background", md.mat->GetName());
-			gui->GetDesktop()->SetChildWinVarVal("markerBackground", "matcolor", "1 1 1 1");
-			gui->GetDesktop()->SetChildWinVarVal("markerBackground", "text", "");
+		if (md.rect.Contains(gui->CursorX(), gui->CursorY())) {
+			if ( gui != NULL && gui->GetDesktop() != NULL && md.mat != NULL ) { gui->GetDesktop()->SetChildWinVarVal("markerBackground", "background", md.mat->GetName()); }
+			if ( gui != NULL && gui->GetDesktop() != NULL ) { gui->GetDesktop()->SetChildWinVarVal("markerBackground", "matcolor", "1 1 1 1"); }
+			if ( gui != NULL && gui->GetDesktop() != NULL ) { gui->GetDesktop()->SetChildWinVarVal("markerBackground", "text", ""); }
 			break;
 		}
 	}
 
 	if (i >= c) {
-		if (currentMarker == -1) {
-			gui->GetDesktop()->SetChildWinVarVal("markerBackground", "matcolor", "0 0 0 0");
-			gui->GetDesktop()->SetChildWinVarVal("markerBackground", "text", "No Preview");
+		if (currentMarker < 0 || currentMarker >= c) {
+			if ( gui != NULL && gui->GetDesktop() != NULL ) { gui->GetDesktop()->SetChildWinVarVal("markerBackground", "matcolor", "0 0 0 0"); }
+			if ( gui != NULL && gui->GetDesktop() != NULL ) { gui->GetDesktop()->SetChildWinVarVal("markerBackground", "text", "No Preview"); }
 		} else {
 			markerData_t &md = markerTimes[currentMarker];
-			gui->GetDesktop()->SetChildWinVarVal("markerBackground", "background", md.mat->GetName());
-			gui->GetDesktop()->SetChildWinVarVal("markerBackground", "matcolor", "1 1 1 1");
-			gui->GetDesktop()->SetChildWinVarVal("markerBackground", "text", "");
+			if ( gui != NULL && gui->GetDesktop() != NULL && md.mat != NULL ) { gui->GetDesktop()->SetChildWinVarVal("markerBackground", "background", md.mat->GetName()); }
+			if ( gui != NULL && gui->GetDesktop() != NULL ) { gui->GetDesktop()->SetChildWinVarVal("markerBackground", "matcolor", "1 1 1 1"); }
+			if ( gui != NULL && gui->GetDesktop() != NULL ) { gui->GetDesktop()->SetChildWinVarVal("markerBackground", "text", ""); }
 		}
 	}
 	return ret;
 }
 
 void idMarkerWindow::Point(int x, int y, dword *out, dword color) {
-	int index = (63-y) * 512 + x;
+	const bool inBounds = ( out != NULL && x >= 0 && x < 512 && y >= 0 && y < 64 ); const int index = inBounds ? ((63 - y) * 512 + x) : -1;
 	if (index >= 0 && index < 512 * 64) {
 		out[index] = color;
 	} else {
@@ -266,19 +280,33 @@ void idMarkerWindow::Activate(bool activate, idStr &act) {
 	idWindow::Activate(activate, act);
 	if (activate) {
 		int i;
-		gui->GetDesktop()->SetChildWinVarVal("markerText", "text", "");
-		imageBuff = (dword*)Mem_Alloc(512*64*4);
+		if ( gui != NULL && gui->GetDesktop() != NULL ) { gui->GetDesktop()->SetChildWinVarVal("markerText", "text", ""); }
+		if ( imageBuff != NULL ) {
+			Mem_Free( imageBuff );
+			imageBuff = NULL;
+		}
 		markerTimes.Clear();
 		currentMarker = -1;
 		currentTime = -1;
 		stopTime = -1;
-		statData = gui->State().GetString( "statData" );
+		statData = ( gui != NULL ) ? gui->State().GetString( "statData" ) : "";
 		numStats = 0;
 		if (statData.Length()) {
 			idFile *file = fileSystem->OpenFileRead(statData);
 			if (file) {
-				file->Read(&numStats, sizeof(numStats));
-				file->Read(loggedStats, numStats * sizeof(loggedStats[0]));
+				if ( file->Read(&numStats, sizeof(numStats)) != sizeof(numStats) || numStats < 0 ) {
+					numStats = 0;
+				} else if ( numStats > MAX_LOGGED_STATS ) {
+					numStats = MAX_LOGGED_STATS;
+				}
+				if ( numStats > 0 ) {
+					int bytesRead = file->Read(loggedStats, numStats * sizeof(loggedStats[0]));
+					if ( bytesRead < 0 ) {
+						numStats = 0;
+					} else {
+						numStats = Min( numStats, bytesRead / static_cast<int>( sizeof(loggedStats[0]) ) );
+					}
+				}
 				for (i = 0; i < numStats; i++) {
 					if (loggedStats[i].health < 0) {
 						loggedStats[i].health = 0;
@@ -303,40 +331,50 @@ void idMarkerWindow::Activate(bool activate, idStr &act) {
 			idFileList *markers;
 			markers = fileSystem->ListFiles( markerPath, ".tga", false, true );
 			idStr name;
-			for ( i = 0; i < markers->GetNumFiles(); i++ ) {
-				name = markers->GetFile( i );
-				markerData_t md;
-				md.mat = declManager->FindMaterial( name );
-				md.mat->SetSort( SS_GUI );
-				name.StripPath();
-				name.StripFileExtension();
-				md.time = atoi(name);
-				markerTimes.Append(md);
+			if ( markers != NULL ) {
+				for ( i = 0; i < markers->GetNumFiles(); i++ ) {
+					name = markers->GetFile( i );
+					markerData_t md;
+					md.mat = declManager->FindMaterial( name );
+					if ( md.mat != NULL ) {
+						md.mat->SetSort( SS_GUI );
+					}
+					name.StripPath();
+					name.StripFileExtension();
+					md.time = atoi(name);
+					markerTimes.Append(md);
+				}
+				fileSystem->FreeFileList( markers );
 			}
-			fileSystem->FreeFileList( markers );
-			memset(imageBuff, 0, 512*64*4);
-			float step = 511.0f / (numStats - 1);
-			float x1, y1, x2, y2;
-			x1 = 0 - step;
-			for (i = 0; i < numStats-1; i++) {
-				x1 += step;
-				x2 = x1 + step;
-				y1 = 63 * ((float)loggedStats[i].health / HEALTH_MAX);
-				y2 = 63 * ((float)loggedStats[i+1].health / HEALTH_MAX);
-				Line(x1, y1, x2, y2, imageBuff, 0xff0000ff);
-				y1 = 63 * ((float)loggedStats[i].heartRate / RATE_MAX);
-				y2 = 63 * ((float)loggedStats[i+1].heartRate / RATE_MAX);
-				Line(x1, y1, x2, y2, imageBuff, 0xff00ff00);
-				// stamina not quite as high on graph so health does not get obscured with both at 100%
-				y1 = 62 * ((float)loggedStats[i].stamina / STAMINA_MAX);
-				y2 = 62 * ((float)loggedStats[i+1].stamina / STAMINA_MAX);
-				Line(x1, y1, x2, y2, imageBuff, 0xffff0000);
-				y1 = 63 * ((float)loggedStats[i].combat / COMBAT_MAX);
-				y2 = 63 * ((float)loggedStats[i+1].combat / COMBAT_MAX);
-				Line(x1, y1, x2, y2, imageBuff, 0xff00ffff);
+			imageBuff = (dword*)Mem_Alloc(512*64*4);
+			if ( imageBuff != NULL ) {
+				memset(imageBuff, 0, 512*64*4);
+				float step = 511.0f / (numStats - 1);
+				float x1, y1, x2, y2;
+				x1 = 0 - step;
+				for (i = 0; i < numStats-1; i++) {
+					x1 += step;
+					x2 = x1 + step;
+					y1 = 63 * ((float)loggedStats[i].health / HEALTH_MAX);
+					y2 = 63 * ((float)loggedStats[i+1].health / HEALTH_MAX);
+					Line(x1, y1, x2, y2, imageBuff, 0xff0000ff);
+					y1 = 63 * ((float)loggedStats[i].heartRate / RATE_MAX);
+					y2 = 63 * ((float)loggedStats[i+1].heartRate / RATE_MAX);
+					Line(x1, y1, x2, y2, imageBuff, 0xff00ff00);
+					// stamina not quite as high on graph so health does not get obscured with both at 100%
+					y1 = 62 * ((float)loggedStats[i].stamina / STAMINA_MAX);
+					y2 = 62 * ((float)loggedStats[i+1].stamina / STAMINA_MAX);
+					Line(x1, y1, x2, y2, imageBuff, 0xffff0000);
+					y1 = 63 * ((float)loggedStats[i].combat / COMBAT_MAX);
+					y2 = 63 * ((float)loggedStats[i+1].combat / COMBAT_MAX);
+					Line(x1, y1, x2, y2, imageBuff, 0xff00ffff);
+				}
+				if ( renderSystem != NULL ) {
+					renderSystem->UploadMaterialStageScratchImage(background, 0, (byte*)imageBuff, 512, 64);
+				}
+				Mem_Free(imageBuff);
+				imageBuff = NULL;
 			}
-			renderSystem->UploadMaterialStageScratchImage(background, 0, (byte*)imageBuff, 512, 64);
-			Mem_Free(imageBuff);
 		}
 	}
 }

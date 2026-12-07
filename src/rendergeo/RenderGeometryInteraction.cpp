@@ -72,9 +72,18 @@ void R_CalcInteractionFacing( const idRenderEntityLocal *ent, const srfTriangles
 		return;
 	}
 
+	if ( ent == NULL || tri == NULL || light == NULL ) {
+		return;
+	}
+
 	R_GlobalPointToLocal( ent->modelMatrix, light->globalLightOrigin, localLightOrigin );
 
 	int numFaces = tri->numIndexes / 3;
+	if ( numFaces <= 0 ) {
+		cullInfo.facing = (byte *) R_StaticAlloc( sizeof( cullInfo.facing[0] ) );
+		cullInfo.facing[ 0 ] = 1;
+		return;
+	}
 
 	if ( !tri->facePlanes || !tri->facePlanesCalculated ) {
 		R_DeriveFacePlanes( const_cast<srfTriangles_t *>(tri) );
@@ -83,7 +92,7 @@ void R_CalcInteractionFacing( const idRenderEntityLocal *ent, const srfTriangles
 	cullInfo.facing = (byte *) R_StaticAlloc( ( numFaces + 1 ) * sizeof( cullInfo.facing[0] ) );
 
 	// calculate back face culling
-	float *planeSide = (float *) _alloca16( numFaces * sizeof( float ) );
+	OPEND3_ALLOC16_SCRATCH( float, planeSide, numFaces );
 
 	// exact geometric cull against face
 	SIMDProcessor->Dot( planeSide, localLightOrigin, tri->facePlanes, numFaces );
@@ -106,6 +115,11 @@ void R_CalcInteractionCullBits( const idRenderEntityLocal *ent, const srfTriangl
 	int i, frontBits;
 
 	if ( cullInfo.cullBits != NULL ) {
+		return;
+	}
+
+	if ( ent == NULL || tri == NULL || light == NULL || tri->numVerts <= 0 ) {
+		cullInfo.cullBits = LIGHT_CULL_ALL_FRONT;
 		return;
 	}
 
@@ -149,7 +163,7 @@ void R_CalcInteractionCullBits( const idRenderEntityLocal *ent, const srfTriangl
 
 	SIMDProcessor->Memset( cullInfo.cullBits, 0, tri->numVerts * sizeof( cullInfo.cullBits[0] ) );
 
-	float *planeSide = (float *) _alloca16( tri->numVerts * sizeof( float ) );
+	OPEND3_ALLOC16_SCRATCH( float, planeSide, tri->numVerts );
 
 	for ( i = 0; i < 6; i++ ) {
 		// if completely infront of this clipping plane

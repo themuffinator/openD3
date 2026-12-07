@@ -41,11 +41,11 @@ roadmap.
 
 | Category | Items | Main remaining work |
 | --- | ---: | --- |
-| [Upstream sync (SYNC)](#upstream-sync) | 1 | Merge through `5440073e8` |
+| [Upstream sync (SYNC)](#upstream-sync) | 0 | The next merge |
 | [Play evidence (PLAY)](#play-evidence) | 2 | Resurrection of Evil, a real match |
 | [Game library and API (GAME)](#game-library-and-api) | 12 | Interpolation, stamped saves, the services the engine asks for |
 | [Interface and settings (MENU)](#interface-and-settings) | 9 | On-screen keyboard, settings with no row, the HUD |
-| [Rendering and performance (GFX)](#rendering-and-performance) | 6 | A measurement harness, Vulkan on Doom 3, the default renderer |
+| [Rendering and performance (GFX)](#rendering-and-performance) | 7 | A measurement harness, Vulkan on Doom 3, the default renderer |
 | [Platforms and release (PLAT)](#platforms-and-release) | 6 | Linux and Steam Deck, a first release, the master server |
 | [Tooling and documentation (QA)](#tooling-and-documentation) | 4 | CI, the start-up warnings, the last Quake 4 and Prey handling |
 
@@ -67,24 +67,9 @@ Upstream syncs (SYNC) continue throughout; each one is checked against
 
 ## Upstream sync
 
-- **SYNC-01** Merge upstream through `5440073e8`. *P1, Merge.* Thirteen
-  commits after `85c34e0c5`. The engine parts:
-  - the Experimental tab's settings allow-list (`5ebe09835`), useful once
-    MENU-04 adds the rows;
-  - openQ4-ios's fixes for every platform (`5440073e8`): POSIX signal
-    handling, the SDL3 backend, OpenAL voices, the Vulkan device, and server
-    lists accepted from every configured master;
-  - one save-layout rule for trees without git history (`7d3a479fc`).
-    openD3's unstamped saves take a different path under `OPEND3`;
-    check that an exported tree, which builds as build 0, still loads its
-    own saves.
-
-  Upstream's enhanced physics and vehicle crosshairs are game-tree work and
-  stay out. Also bring in what the `d8aacfccc` sync missed: upstream's
-  shadow-map shaders in `content/baseod3/pak0/glprogs` (open item 15;
-  `renderer_vulkan_shadow_compatibility.py` is pending on them). Done when
-  merged as "Syncing with upstream" describes and the checks under
-  "Verified" pass again.
+No sync is open. The latest merged upstream through `c9723740e`
+(2026-12-07); the rebase record lists what it brought and "Verified" what was
+checked. The next one follows "Syncing with upstream" there.
 
 ## Play evidence
 
@@ -236,6 +221,15 @@ settings exist only as CVars because no page names them.
 - **GFX-04** Draw while a Vulkan window is minimized. *P2.* Open item 11.
 - **GFX-05** Shadow-map follow-ups. *P2.* Open item 10.
 - **GFX-06** Stop the light-grid bake's false warning. *P3.* Open item 9.
+- **GFX-07** Upstream's experimental renderer features on Doom 3. *P3, Reach;
+  upstream REN-14, RT-01 to RT-07.* The `dd7c826e5` sync brought
+  shape-preserving MD5 mesh refinement (`r_md5Subdivision`) and Vulkan
+  hardware ray tracing (`r_rayTracing`), both off by default and neither
+  run on Doom 3. Their runtime scripts, `renderer_md5_refinement.py` and
+  `renderer_vulkan_ray_tracing.py`, drive Quake 4 maps and are pending. Done
+  when the scripts run Doom 3 scenes (an MD5 character close up, lit rooms
+  on `alphalabs1` and `mars_city1`) on both renderers, or the features are
+  recorded as unsupported on Doom 3 content.
 
 ## Platforms and release
 

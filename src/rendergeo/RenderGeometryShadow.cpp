@@ -474,7 +474,7 @@ static bool	R_ClipTriangleToLight( const idVec3 &a, const idVec3 &b, const idVec
 	for ( i = 0 ; i < 6 ; i++ ) {
 		if ( planeBits & ( 1 << i ) ) {
 			p = R_ChopWinding( pingPong, p, frustum[i] );
-			if ( pingPong[p].numVerts < 1 ) {
+			if ( pingPong[p].numVerts < 3 ) {
 				return false;
 			}
 		}
@@ -510,7 +510,8 @@ static bool	R_ClipTriangleToLight( const idVec3 &a, const idVec3 &b, const idVec
 	for ( i = 0 ; i < ct->numVerts ; i++ ) {
 		if ( ct->edgeFlags[i] ) {
 			if ( numClipSilEdges == MAX_CLIP_SIL_EDGES ) {
-				break;
+				overflowed = true;
+				return false;
 			}
 			clipSilEdges[ numClipSilEdges ][0] = base + i * 2;
 			if ( i == ct->numVerts - 1 ) {
@@ -537,7 +538,7 @@ If one point is clearly clipped by the plane and the
 other point is on the plane, it will be completely removed.
 ===================
 */
-static bool R_ClipLineToLight(	const idVec3 &a, const idVec3 &b, const idPlane frustum[4], 
+static bool R_ClipLineToLight(	const idVec3 &a, const idVec3 &b, const idPlane frustum[6], 
 						   idVec3 &p1, idVec3 &p2 ) {
 	float	*clip;
 	int		j;
@@ -565,6 +566,11 @@ static bool R_ClipLineToLight(	const idVec3 &a, const idVec3 &b, const idPlane f
 			return false;
 		}
 
+		const float denom = d1 - d2;
+		if ( !( idMath::Fabs( denom ) > 1e-6f ) ) {
+			return false;
+		}
+
 		// clip it, keeping the negative side
 		if ( d1 < 0 ) {
 			clip = p1.ToFloatPtr();
@@ -572,13 +578,7 @@ static bool R_ClipLineToLight(	const idVec3 &a, const idVec3 &b, const idPlane f
 			clip = p2.ToFloatPtr();
 		}
 
-#if 0
-		if ( idMath::Fabs(d1 - d2) < 0.001 ) {
-			d2 = d1 - 0.1;
-		}
-#endif
-
-		f = d1 / ( d1 - d2 );
+		f = d1 / denom;
 		clip[0] = p1[0] + f * ( p2[0] - p1[0] );
 		clip[1] = p1[1] + f * ( p2[1] - p1[1] );
 		clip[2] = p1[2] + f * ( p2[2] - p1[2] );
@@ -774,9 +774,12 @@ static void R_CalcPointCull( const srfTriangles_t *tri, const idPlane frustum[6]
 		return;
 	}
 
-	planeSide = (float *) _alloca16( tri->numVerts * sizeof( float ) );
-	side1 = (byte *) _alloca16( tri->numVerts * sizeof( byte ) );
-	side2 = (byte *) _alloca16( tri->numVerts * sizeof( byte ) );
+	OPEND3_ALLOC16_SCRATCH( float, planeSideScratch, tri->numVerts );
+	OPEND3_ALLOC16_SCRATCH( byte, side1Scratch, tri->numVerts );
+	OPEND3_ALLOC16_SCRATCH( byte, side2Scratch, tri->numVerts );
+	planeSide = planeSideScratch;
+	side1 = side1Scratch;
+	side2 = side2Scratch;
 	SIMDProcessor->Memset( side1, 0, tri->numVerts * sizeof( byte ) );
 	SIMDProcessor->Memset( side2, 0, tri->numVerts * sizeof( byte ) );
 
@@ -824,7 +827,8 @@ static void R_CreateShadowVolumeInFrustum( const idRenderEntityLocal *ent,
 	int		firstShadowVert;
 	int		cullBits;
 
-	pointCull = (unsigned short *)_alloca16( tri->numVerts * sizeof( pointCull[0] ) );
+	OPEND3_ALLOC16_SCRATCH( unsigned short, pointCullScratch, tri->numVerts );
+	pointCull = pointCullScratch;
 
 	// test the vertexes for inside the light frustum, which will allow
 	// us to completely cull away some triangles from consideration.
@@ -892,6 +896,8 @@ static void R_CreateShadowVolumeInFrustum( const idRenderEntityLocal *ent,
 			if ( R_ClipTriangleToLight( tri->verts[i1].xyz, tri->verts[i2].xyz, 
 				tri->verts[i3].xyz, cullBits, frustum ) ) {
 				faceCastsShadow[i] = 1;
+			} else if ( overflowed ) {
+				return;
 			}
 		} else {
 			// instead of overflowing or drawing a streamer shadow, don't draw a shadow at all
@@ -958,9 +964,18 @@ static void R_CreateShadowVolumeInFrustum( const idRenderEntityLocal *ent,
 		for ( i = 0 ; i < opt.totalIndexes ; i++ ) {
 			int	index = opt.indexes[i];
 			if ( index < 0 || index >= opt.numVerts ) {
+				Mem_Free( opt.verts );
+				Mem_Free( opt.indexes );
 				common->Error( "optimized shadow index out of range" );
 			}
 			shadowIndexes[numShadowIndexes+i] = index + numShadowVerts;
+		}
+
+		if ( indexFrustumNumber >= 6 ) {
+			overflowed = true;
+			Mem_Free( opt.verts );
+			Mem_Free( opt.indexes );
+			return;
 		}
 
 		numShadowVerts += opt.numVerts;
@@ -1013,6 +1028,11 @@ int preSilIndexes = numShadowIndexes;
 	R_AddSilEdges( tri, pointCull, frustum );
 
 c_sils += numShadowIndexes - preSilIndexes;
+
+	if ( overflowed || indexFrustumNumber >= 6 ) {
+		overflowed = true;
+		return;
+	}
 
 	// project all of the vertexes to the shadow plane, generating
 	// an equal number of back vertexes
@@ -1134,6 +1154,7 @@ void R_MakeShadowFrustums( idRenderLightLocal *light ) {
 			}
 
 			frust->numPlanes = 6;
+			frust->makeClippedPlanes = centerOutside;
 			frust->planes[5] = backPlane;
 			frust->planes[4] = backPlane;	// we don't really need the extra plane
 
@@ -1156,8 +1177,6 @@ void R_MakeShadowFrustums( idRenderLightLocal *light ) {
 						// use this plane instead of the edged plane
 						frust->planes[edge] = sidePlane;
 					}
-					// we can't guarantee a neighbor, so add sill planes at edge
-					light->shadowFrustums[ light->numShadowFrustums ].makeClippedPlanes = true;
 				}
 			}
 			light->numShadowFrustums++;
@@ -1227,6 +1246,10 @@ srfTriangles_t *R_CreateShadowVolume( const idRenderEntityLocal *ent,
 	srfTriangles_t	*newTri;
 	int		capPlaneBits;
 
+	if ( ent == NULL || tri == NULL || light == NULL ) {
+		return NULL;
+	}
+
 	if ( RenderGeo_GetHooks().shadowsEnabled != NULL && !RenderGeo_GetHooks().shadowsEnabled() ) {
 		return NULL;
 	}
@@ -1265,6 +1288,10 @@ srfTriangles_t *R_CreateShadowVolume( const idRenderEntityLocal *ent,
 	}
 #endif
 
+	if ( tri->verts == NULL || tri->indexes == NULL || tri->silIndexes == NULL || tri->silEdges == NULL ) {
+		return NULL;
+	}
+
 	R_CalcInteractionFacing( ent, tri, light, cullInfo );
 
 	int numFaces = tri->numIndexes / 3;
@@ -1288,8 +1315,10 @@ srfTriangles_t *R_CreateShadowVolume( const idRenderEntityLocal *ent,
 	// the facing information will be the same for all six projections
 	// from a point light, as well as for any directed lights
 	globalFacing = cullInfo.facing;
-	faceCastsShadow = (byte *)_alloca16( tri->numIndexes / 3 + 1 );	// + 1 for fake dangling edge face
-	remap = (int *)_alloca16( tri->numVerts * sizeof( remap[0] ) );
+	OPEND3_ALLOC16_SCRATCH( byte, faceCastsShadowScratch, tri->numIndexes / 3 + 1 );	// + 1 for fake dangling edge face
+	OPEND3_ALLOC16_SCRATCH( int, remapScratch, tri->numVerts );
+	faceCastsShadow = faceCastsShadowScratch;
+	remap = remapScratch;
 
 	R_GlobalPointToLocal( ent->modelMatrix, light->globalLightOrigin, lightOrigin );
 

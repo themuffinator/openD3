@@ -28,7 +28,22 @@ The branch history, oldest first:
 1. **Merge openQ4** through `55bbe166a`, taking the upstream tree unchanged.
    openQ4's history is now part of openD3's, so later syncs are ordinary
    merges of `openq4-upstream/main`. The latest sync merged upstream through
-   `85c34e0c5` (2026-11-29): HDR10 and scRGB display output on Vulkan (a
+   `dd7c826e5` (2026-12-07), and then `c9723740e`, whose two commits change
+   only upstream's release notes, which openD3 does not carry. It brought
+   optional Vulkan hardware ray tracing
+   (`r_rayTracing`, RT-01 to RT-07), opt-in shape-preserving MD5 mesh
+   refinement (`r_md5Subdivision`, REN-14), a two-layer vertex-colour PBR blend, MSAA, SSAO and
+   HDR resolve fixes for PBR materials, refined volumetric light and fog,
+   `r_forceAmbient` as a real ambient light, a retained console panel (it
+   needs a `guis/console.rui`, which `baseod3` lacks, so the classic console
+   stays), touch operation of world screens, openQ4-ios's fixes for every
+   platform (Vulkan following Wayland resizes, a case-recovery listing
+   cache), level memory released on disconnect and map change, menu
+   pointer and transition polish, combat CPU and GPU savings (FPS-08), the
+   RADV fixes for portal skies and `gl_FragDepth`, and several hardening
+   and optimisation rounds across idLib, the framework, networking, sound,
+   collision, AAS, BSE, both GUI systems and both renderers. The one before
+   it, through `85c34e0c5` (2026-11-29), brought HDR10 and scRGB display output on Vulkan (a
    preview, `r_hdrOutput`), volumetric light in fog volumes, depth of field
    (`r_depthOfField`), stereoscopic 3D without a headset (`r_stereo3D`),
    shadow-map work (sunlight that softens with the caster's distance,
@@ -350,6 +365,21 @@ release of Doom 3 (1.3.1 packs):
   volumetric fog, stereo 3D, video capture, controllers, VR, the server
   list and moderation, upstream's native tests (`build_native_tests`), a
   remote client, and Resurrection of Evil.
+- After the `dd7c826e5` sync (2026-12-07), on the staged build at 1280x720
+  with `ui_retained 1`: configure, compile and stage of every target, and
+  `vk_shader_header_pin` passes on the regenerated headers. On OpenGL,
+  `game/alphalabs1` loads with its AAS (2,106 entities), draws the airlock
+  with its HUD, saves, loads back and disconnects; the log has no error.
+  The same run on Vulkan draws the same pictures before the save and after
+  the load, and logs the same distinct warnings plus one, given three times
+  at start-up (the frame vertex ring of open item 4). Neither log warns any
+  more that the start-up screen's preview model could not be loaded (the
+  `RenderWindow` fix). The dedicated server, headless,
+  spawns `game/mp/d3dm1` (887 entities) with the same seven distinct
+  warnings as before the sync. The `checks` profile passes (381 checks),
+  and the native suite (`push` profile) passes all 218 tests, the five new
+  ones included. Not run: ray tracing, MD5 refinement, the retained console
+  (no `guis/console.rui`), touch, a remote client and Resurrection of Evil.
 - The game library's loading checkpoints and indexed script immediates
   (2026-11-21), on OpenGL at the staged build's default window, `ui_retained
   1`, `+map game/alphalabs1` at launch, seven runs before the change and
@@ -1128,6 +1158,12 @@ and with what counts as done.
    run. That run's other warnings are triaged under "Verified"; most are
    the retail data's own, and openQ4's "Loading non pre-cached … decl"
    lists the decls Doom 3's map scripts reach at run time.
+   Since the `dd7c826e5` sync a Vulkan start-up warns three times that the
+   frame vertex ring overflowed and skips one draw each time: upstream's
+   `489b6878c` starts each frame slot's ring at 16 MiB instead of 96 MiB
+   and grows it after an overflow, and the first start-up frame needs
+   about 17 MiB. The level then draws normally. The ring should grow before
+   it skips a draw; that belongs upstream.
 5. **The retained interface has fifteen Doom 3 documents.** The start-up
    screen, the title, the
    single-player pause, the message box, the death screen's choices, the
@@ -1238,13 +1274,13 @@ and with what counts as done.
 13. **Gaps left by the comparison with upstream** (2026-11-29, against
     `6247f644c`, read from the code; the fixes it led to are under
     "Verified").
-    - Not merged: thirteen upstream commits after `85c34e0c5`, through
-      `5440073e8` (roadmap SYNC-01). The engine parts are an Experimental
-      tab for the renderer's SSR, SSGI, froxel volumetrics, dynamic
-      resolution and GPU skinning previews (openD3's SYSTEM page has no
-      such tab), openQ4-ios's fixes for every platform, server lists from
-      every configured master, and one save-layout rule for trees without
-      git history.
+    - Merged since, by the `dd7c826e5` sync (roadmap SYNC-01): openQ4-ios's
+      fixes for every platform, server lists from every configured master,
+      the save-layout rule for trees without git history, and the
+      settings allow-list for upstream's Experimental tab (SSR, SSGI,
+      froxel volumetrics, dynamic resolution, GPU skinning, ray tracing,
+      MD5 refinement). openD3's SYSTEM page has no Experimental tab yet
+      (MENU-04), so those settings are CVars only.
     - Inert without game support, beyond gate D9: controller aim assist (the
       engine reads `in_aimAssistSlow`, `in_aimAssistYaw` and
       `in_aimAssistPitch`, which only upstream's game sets); VR hands, weapon
@@ -1298,12 +1334,6 @@ and with what counts as done.
       `parm12` and `distance` registers; the runtime self-test
       (`R_MaterialConstantRegistersSelfTest`, from openQ4) expects
       `fragmentPrograms` folded to a constant, as id's Doom 3 does.
-    - The `d8aacfccc` sync did not bring upstream's shadow-map shader changes
-      into `content/baseod3/pak0/glprogs`: `dof.fs` and `dof.vs` are missing
-      (OpenGL depth of field loads `glprogs/dof.fs`) and
-      `shadow_interaction.*` and `shadow_point_interaction.fs` are stale
-      (the engine sets a `uShadowSunPenumbra` uniform they do not declare).
-      They need a three-way merge with openD3's stock-specular site.
     - The Android host requires a `pak1.pk4` openD3 does not ship and calls
       `openD3Activity.headsetBuild()`, which upstream's Quest change added
       and the renamed activity lacks; the OpenGL ES module calls two ARB
@@ -1313,6 +1343,12 @@ and with what counts as done.
       and Ukrainian string tables lacked ten strings the `d8aacfccc` merge
       added to the others, and a Russian string carried a semicolon (a
       choice-list separator) the English has not.
+    - Fixed by the `dd7c826e5` sync: the shadow-map shaders that the
+      `d8aacfccc` sync did not bring into `content/baseod3/pak0/glprogs`
+      (`dof.fs` and `dof.vs` were missing, and `shadow_point_interaction.fs`
+      did not declare the `uShadowSunPenumbra` uniform the engine sets).
+      `renderer_vulkan_shadow_compatibility.py` stays pending for another
+      reason: it imports the retired `renderer_gameplay_benchmark.py`.
 
 ## Naming
 
@@ -1503,6 +1539,100 @@ renumber one side. Versions 1 and 2 are Doom 3's own layout: a merge that
 changes upstream's pre-v6 readers in `RenderWorld_demo.cpp` or the sound
 commands in `snd_world.cpp` must keep the sites that compare a version with
 `OPEND3_RENDERDEMO_DOOM3_LAST_VERSION`, and `timeDemoQuit demo1` checks them.
+
+On the `dd7c826e5` sync (171 upstream commits) the merge was built by the
+same script. The Quake 4-only commits reversed on upstream's side were Horde
+and its monster navigation (`16748f23b`, `5df9151ce`, `d89bcd194`,
+`40065e9bd`, `b077a0a14`, `1b4c18b79`; `aasEnsure` and
+`Compiler_SetOutputOverride` stay out), the Create Server and multiplayer
+Preferences menus (`570233333`, `f70ef1aec`, `0f7fdf523`, `4d48f6275`,
+`808736d1a`), the match polish and auto-join (`475e524ac`), Next Game
+(`42a4a0a49`), the announcer and Score Plums (`11f0b0063`, `66f9ab2a8`) and
+an Awakening GUI revision for saves (`0ca9c54d2`). Every hunk of the Horde
+commit in shared engine files was read first; none carried a general fix.
+Upstream's network protocol 2.43 (`8031c2d1c`) numbers those Quake 4 game
+messages, so openD3 stays on 2.42. Taken although Quake 4's multiplayer
+prompted them, because custom content can use them: the sound-shader flags
+`SSF_LOCAL_ONLY`, `SSF_NO_CAPTION`, `SSF_MP_ANNOUNCER` and `SSF_MP_AMBIENT`
+with `s_announcerVolume` and `s_mpAmbientVolume`, `readyup` bound like
+`_impulse17`, and `centerview` mapped to Doom 3's `_impulse18`. Upstream's
+hardening of `idCompressor_Huffman` calls the `InputExhausted` that the
+reversed `e20144d74` had added, so `Compressor.h` and `Compressor.cpp` take
+upstream's files whole. Upstream stopped copying a decl file into an idStr;
+openD3's lexer-walked slice of each declaration (`DeclManager.cpp`) now
+reads the loaded text.
+
+Adaptations on that sync: BSE's new `game->IsMultiplayer()` calls (particle
+gravity bounds, the particle and segment local-only checks) are behind
+`OPEND3` as single-player, since Doom 3's API has no such call (gate D3).
+`ModelDecal.cpp` is upstream's decal cache with Doom 3's fade rebuilt over
+it: a decal lives `stayTime + fadeTime` and fades from its start colour to
+its end colour. Upstream's hoisted shadow suppression and portal fog use
+`R_EffectiveViewIDForSubview()` and the two-argument shader sound emitter,
+and `tr_light.cpp` still sets `SHADERPARM_DISTANCE` on every light. The
+sound emitter keeps its fade hold beside upstream's 64-bit fade arithmetic.
+`RENDER_API_VERSION` stays 41: upstream's renderer and game API headers did
+not change in this range. `Model_prt.cpp` and `ChoiceWindow.cpp` keep
+openD3's side. Of the conflicted tests, those that check the ABI number or
+the Doom 3 game library keep openD3's side, and those that check merged
+engine code take upstream's. New tests taken: the native console
+presentation, MD5 refinement, OS listing cache, screen touch and Vulkan
+window reconcile tests. The console presentation contract, MD5 refinement
+and Vulkan ray-tracing scripts are kept pending ([Testing openD3](testing.md)):
+the first imports upstream's keyboard generator, which reads Quake 4's game
+headers, and the other two drive Quake 4 maps. Left out: the disconnect teardown smoke (it needs
+`mp_round_remote_smoke.py` and Quake 4's maps) and the unnumbered-build save
+test (it reads the Quake 4 game library's `SaveGame.cpp`; openD3's game does
+not read a layout build). The console's retained panel needs
+`guis/console.rui`, which `baseod3` lacks, so the classic console stays.
+Both sides had touched the Vulkan shader sources; the regenerated SPIR-V
+headers changed in `gui_shaders`, `hdr_domain`, `pbr_blend`,
+`pbr_blend_hdr`, `post_shaders`, `rt_shaders` and `volumetric`. The merge
+renamed upstream's names as it went, so `rebrand_upstream.py --check`
+found nothing new to rename; the upstream names left in the tree are the
+same as before the merge.
+
+What the build, the checks and the runs found on that sync, and the fixes:
+
+- `Session.cpp` now calls `idGameEdit::FlushUnusedAnims` as a level is
+  purged. Doom 3's API has no such call and its game flushes unused
+  animations itself when a map loads, so the call is behind `OPEND3`.
+  `AsyncClient.cpp`'s new `ResetRconGuiStatus` call is gate D9, and the
+  level purge no longer releases the Quake 4 Buy, Awakening and multiplayer
+  Preferences menus, whose commits were reversed.
+- AAS. Upstream's `idAASFileLocal::ValidateReferences` (`13cb975a6`)
+  bounded every cluster's `firstPortal`. Doom 3's compiler leaves the
+  reserved cluster 0's unset with no portals (49737384 in
+  `alphalabs1.aas48`), so every stock file was refused and no monster had
+  navigation. The check now reads `firstPortal` only for a cluster with
+  portals. Applied by a script to the 46 AAS files of the Steam install:
+  all 46 fail upstream's check and all pass the fixed one. Upstream's check
+  is the stricter, so its own files pass too; the fix belongs upstream.
+- The retained start-up screen lost its planet. Upstream's
+  `idRenderWindow::PreRender` now builds its model through `gameEdit`,
+  which does not exist before the game module loads. Under `OPEND3`, a
+  render window without an animation builds a bare entity from the model
+  when `gameEdit` is absent, as before.
+- `content/baseod3/pak0/glprogs` was merged three-way against the closest
+  upstream base: `bloom*.fs`, `material_interaction.fs`, `shadow_interaction.*`,
+  `shadow_point_interaction.fs` (which now declares `uShadowSunPenumbra`),
+  `smaa_*.fs` and `ssao.fs`, with openD3's stock-specular site kept, and
+  `dof.fs` and `dof.vs` added. `postprocess_opend3.mtr` follows upstream's
+  SMAA targets (`_postProcessAlbedo0` and `_postProcessAlbedo1`). This
+  closes the shader gap of open item 15.
+- openD3's Doom 3 particle deform (`R_ParticleDeform`) materialises a packed
+  mesh into the stack-or-heap scratch (`OPEND3_ALLOC16_SCRATCH`), as
+  upstream's new hardening contract asks of every such site.
+- Tests. Upstream's new code broke fixtures that its own tests still
+  carried: `audio_streaming.py` needed the voice's `streamUnderrun` and an
+  `alcGetCurrentContext` stub, and `audio_mod_reverb.py` looked for code
+  that the cached reference distance and the single distance measure
+  reworded. Both are unchanged from upstream's, so they fail against
+  upstream's own code too. Stubs that duplicate a function now taken from
+  production were removed (`loading_wipe_capture_crop_contract.py`,
+  `ui_session_test_gui.py`, `NativeInputDriverSupport.inc`), and the
+  bit-message generator no longer asks for `idBitMsgDelta::BaseBits`,
+  which belongs to the Quake 4 retail demo reader openD3 removed.
 
 `rebrand_upstream.py` has no `--help`: any argument other than `--check`
 runs it for real. Besides the files below, it renames openD3's own

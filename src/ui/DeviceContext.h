@@ -121,6 +121,7 @@ public:
 	static bool			PlainKeyNames( const char *text, idStr &plain );
 	void				SetDrawOpacity( float opacity ) { drawOpacity = opacity; }
 	float				GetDrawOpacity() const { return drawOpacity; }
+	void				SetDrawColor(const idVec4& colour, const idMaterial* material = nullptr);
 	bool				ClippedCoords(float *x, float *y, float *w, float *h);
 	bool				ClippedCoords(float *x, float *y, float *w, float *h, float *s1, float *t1, float *s2, float *t2);
 
@@ -143,6 +144,7 @@ public:
 	void				DrawEditCursor(float x, float y, float scale);
 	bool				SetRetailSplineEffect( float progress, int splinePoints );
 	void				ClearRetailSplineEffect();
+	const idMaterial *	GetWhiteImage() const { return whiteImage; }
 
 	enum {
 		CURSOR_ARROW,
@@ -186,7 +188,6 @@ private:
 	float groupX = 0.0f, groupY = 0.0f, groupScale = 1.0f, drawOpacity = 1.0f;
 	// The transform origin as the group scale places it.
 	idVec3 GroupOrigin() const;
-	void SetDrawColor(const idVec4& colour, const idMaterial* material = nullptr);
 	bool CaptureHud(const idDrawVert* vertices, const idMaterial* material);
 	struct embeddedIcon_t {
 		char				code[4];
@@ -242,6 +243,7 @@ private:
 	const idMaterial	*whiteImage;
 	fontInfoEx_t		*activeFont;
 	fontInfo_t			*useFont;
+	bool				useFontIsSmallMarine = false;
 	idStr				fontName;
 	float				xScale;
 	float				yScale;

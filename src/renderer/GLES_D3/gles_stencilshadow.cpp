@@ -112,7 +112,7 @@ static void RB_GLESD3_T_Shadow( const drawSurf_t *surf ) {
 		RB_SetSurfaceWinding( backEnd.currentSpace );
 	}
 	float mvp[ 16 ];
-	myGlMultMatrix( surf->space->modelViewMatrix, backEnd.viewDef->projectionMatrix, mvp );
+	RB_GLESD3_BuildSurfMVP( backEnd.viewDef, surf, mvp );
 	glUniformMatrix4fv( gles_shadowProgram->uMVP, 1, GL_FALSE, mvp );
 
 	// an empty rect covers no pixels: skip rather than issue a rejected call
@@ -232,7 +232,10 @@ void RB_GLESD3_StencilShadowPass( const drawSurf_t *drawSurfs ) {
 		glEnable( GL_POLYGON_OFFSET_FILL );
 	}
 
-	glStencilFunc( GL_ALWAYS, 1, 255 );
+	const GLint stencilRef = RB_GLESD3_SafeStencilClearValue();
+	const GLuint stencilMask = RB_GLESD3_SafeStencilMask();
+
+	glStencilFunc( GL_ALWAYS, 1, stencilMask );
 
 	// tracked separately from backEnd.currentSpace, which the interaction pass
 	// also advances
@@ -243,14 +246,16 @@ void RB_GLESD3_StencilShadowPass( const drawSurf_t *drawSurfs ) {
 	}
 
 	GL_Cull( CT_FRONT_SIDED );
+	backEnd.currentSpace = NULL;
+	RB_SetSurfaceWinding( NULL );
 
 	if ( r_shadowPolygonFactor.GetFloat() || r_shadowPolygonOffset.GetFloat() ) {
 		glDisable( GL_POLYGON_OFFSET_FILL );
 	}
 
-	// shadowed pixels ended up below 128; the interaction pass draws where the
-	// stencil is still at or above it
-	glStencilFunc( GL_GEQUAL, 128, 255 );
+	// shadowed pixels ended up below stencilRef; the interaction pass draws
+	// where the stencil is still at or above it
+	glStencilFunc( GL_GEQUAL, stencilRef, stencilMask );
 	glStencilOp( GL_KEEP, GL_KEEP, GL_KEEP );
 
 	// the shadow program bound position as vec4 from shadowCache_t; the next

@@ -1263,6 +1263,7 @@ public:
 	virtual void				VPrintf( const char *fmt, va_list arg );
 	virtual void				PrintFramePacingSnapshot( const char *reason );
 	virtual void				LoadingCheckpoint( void );
+	virtual void				StartupCheckpoint( void );
 	virtual void				DPrintf( const char *fmt, ... ) id_attribute((format(printf,2,3)));
 	virtual void				Warning( const char *fmt, ... ) id_attribute((format(printf,2,3)));
 	virtual void				DWarning( const char *fmt, ...) id_attribute((format(printf,2,3)));
@@ -1331,13 +1332,15 @@ static idStr Common_BuildPlatformProfileConfigName( const char *profileName ) {
 }
 	void						CheckToolMode( void );
 	void						CloseLogFile( void );
-	void						WriteConfiguration( void );
 	void						DumpWarnings( void );
 	void						SingleAsyncTic( void );
 	void						AttachBSE( void );
 	void						DetachBSE( void );
 	void						LoadGameDLL( void );
 	void						UnloadGameDLL( void );
+public:
+	void						WriteConfiguration( void );
+private:
 	void						FilterLangList( idStrList* list, idStr lang );
 
 	bool						com_fullyInitialized;
@@ -1507,6 +1510,8 @@ static std::mutex							com_offMainThreadMutex;
 static std::vector<comOffMainThreadPrint_t>	com_offMainThreadPrints;
 static std::atomic<bool>					com_offMainThreadPending( false );
 static const size_t							COM_MAX_OFF_MAIN_THREAD_PRINTS = 1024;
+// a fatal error raised off the main thread, raised again by the main thread
+static std::string							com_offMainThreadFatal;
 
 static bool Common_OnMainThread( void ) {
 	// before Init records the main thread, everything runs on it
@@ -1525,14 +1530,24 @@ static bool Common_QueueOffMainThread( bool warning, const char *text ) {
 	return true;
 }
 
+static void Common_QueueOffMainThreadFatal( const char *text ) {
+	std::lock_guard<std::mutex> lock( com_offMainThreadMutex );
+	if ( com_offMainThreadFatal.empty() ) {
+		com_offMainThreadFatal = ( text != NULL && text[0] != '\0' ) ? text : "fatal error off the main thread";
+	}
+	com_offMainThreadPending.store( true, std::memory_order_release );
+}
+
 static void Common_FlushOffMainThreadPrints( void ) {
 	if ( !com_offMainThreadPending.load( std::memory_order_acquire ) || !Common_OnMainThread() ) {
 		return;
 	}
 	std::vector<comOffMainThreadPrint_t> prints;
+	std::string fatal;
 	{
 		std::lock_guard<std::mutex> lock( com_offMainThreadMutex );
 		prints.swap( com_offMainThreadPrints );
+		fatal.swap( com_offMainThreadFatal );
 		com_offMainThreadPending.store( false, std::memory_order_release );
 	}
 	for ( const comOffMainThreadPrint_t &print : prints ) {
@@ -1541,6 +1556,9 @@ static void Common_FlushOffMainThreadPrints( void ) {
 		} else {
 			common->Printf( "%s", print.text.c_str() );
 		}
+	}
+	if ( !fatal.empty() ) {
+		common->FatalError( "%s", fatal.c_str() );
 	}
 }
 
@@ -1657,7 +1675,19 @@ void idCommonLocal::VPrintf( const char *fmt, va_list args ) {
 			time( &aclock );
 			newtime = localtime( &aclock );
 			if ( newtime && fileName.Find( '%' ) != -1 ) {
-				if ( strftime( resolvedFileName, sizeof( resolvedFileName ), fileName.c_str(), newtime ) > 0 ) {
+				// Validate strftime specifiers before calling UCRT strftime, which aborts on invalid % tokens.
+				bool formatValid = true;
+				for ( const char *p = fileName.c_str(); *p; ++p ) {
+					if ( *p != '%' ) {
+						continue;
+					}
+					const char spec = *( ++p );
+					if ( !spec || !strchr( "aAbBcCdDeFgGhHIjmMnprRStTuUVwWxXyYzZ%", spec ) ) {
+						formatValid = false;
+						break;
+					}
+				}
+				if ( formatValid && strftime( resolvedFileName, sizeof( resolvedFileName ), fileName.c_str(), newtime ) > 0 ) {
 					fileNameToOpen = resolvedFileName;
 				}
 			}
@@ -1682,7 +1712,8 @@ void idCommonLocal::VPrintf( const char *fmt, va_list args ) {
 			}
 
 			Common_WriteLogIdentityBanner( logFile );
-			Printf( "log file '%s' opened on %s\n", fileNameToOpen, asctime( newtime ) );
+			const char *timeStr = newtime ? asctime( newtime ) : "<unknown time>\n";
+			Printf( "log file '%s' opened on %s\n", fileNameToOpen, timeStr ? timeStr : "<unknown time>\n" );
 		}
 		if ( logFile ) {
 			const int length = idLib::SizeToInt( strlen( msg ), "idCommonLocal::VPrintf log message" );
@@ -1771,6 +1802,23 @@ void idCommonLocal::LoadingCheckpoint( void ) {
 	}
 	// The startup screen is offered first; a level load's screen otherwise.
 	session->PacifierUpdate();
+}
+
+/*
+==================
+idCommonLocal::StartupCheckpoint
+==================
+*/
+void idCommonLocal::StartupCheckpoint( void ) {
+	if ( !Common_OnMainThread() ) {
+		return;
+	}
+#if defined( USE_SDL3 )
+	// A window whose thread reads no messages for five seconds is ghosted as
+	// Not Responding; this only queues SDL's events, it handles none of them.
+	Sys_SDL_KeepWindowResponsive();
+#endif
+	Sys_UpdateSplash();
 }
 
 /*
@@ -2125,6 +2173,23 @@ Dump out of the game to a system dialog
 void idCommonLocal::FatalError( const char *fmt, ... ) {
 	va_list		argptr;
 
+	if ( !Common_OnMainThread() ) {
+		// openD3: Shutdown() below stops the job system and the render thread and
+		// waits for them, and one of them is running this call, so it waited for
+		// itself forever: out of memory in a loader job hung the process with no
+		// message. Record the error for the main thread, which raises it at its
+		// next print or frame with the normal teardown, and unwind this thread
+		// the way Error() does.
+		char msg[MAX_PRINT_MSG_SIZE];
+		va_start( argptr, fmt );
+		idStr::vsnPrintf( msg, sizeof( msg ), fmt, argptr );
+		va_end( argptr );
+		msg[sizeof( msg ) - 1] = '\0';
+		Sys_Printf( "FATAL (off the main thread): %s\n", msg );
+		Common_QueueOffMainThreadFatal( msg );
+		throw idException( msg );
+	}
+
 	// if we got a recursive error, make it fatal
 	if ( com_errorEntered ) {
 		// if we are recursively erroring while exiting
@@ -2207,16 +2272,18 @@ void idCommonLocal::Quit( void ) {
 			WriteConfiguration();
 		}
 #endif
-		// openD3: a multiplayer map can carry its own settings (mapdb.txt). They go
-		// into archived cvars while the map runs and are taken back when the server
-		// stops, but the configuration is written from the frame loop, and a quit
-		// has no frame after the stop: the file kept the map's values, and the next
-		// launch read them as the operator's own on every map. Stop the server while
-		// the configuration can still be written.
-		if ( idAsyncNetwork::server.IsActive() ) {
-			idAsyncNetwork::server.Kill();
+		// openD3: a multiplayer map can carry its own settings (mapdb.txt) and a
+		// connected client can receive CVAR_NETWORKSYNC overrides from a remote
+		// server. Both can touch archived cvars while connected and are restored
+		// when the session stops, but the configuration is written from the frame
+		// loop, and a quit has no frame after the stop: stop the active network
+		// session while the configuration can still be written.
+		if ( idAsyncNetwork::server.IsActive() || idAsyncNetwork::client.IsActive() ) {
+			Session_StopForShutdown();
 			WriteConfiguration();
 		}
+		// Flush any archived changes made on the final frame (e.g. menu edits right before quit).
+		WriteConfiguration();
 		Shutdown();
 	}
 
@@ -3077,6 +3144,62 @@ static const char *Common_GetFirstKeyForBinding( const char *binding, bool local
 static bool Common_KeyMatches( const char *keyName, const char *comparison ) {
 	return idStr::Icmp( keyName, comparison ) == 0;
 }
+}
+
+/*
+===============
+Common_ConfigWriteDue / Common_ConfigWriteFinished
+
+openD3: a failed write keeps the archive flag set so a later attempt still
+saves the change, and the frame loop used to make that attempt at once, every
+frame: the whole serialisation, a write-through temporary file, a flush, a
+failed rename and a directory-cache clear at frame rate on the main thread,
+with no word to the player. After a failure the frame loop now waits
+CONFIG_WRITE_RETRY_MSEC and says once that settings are not being saved.
+Shutdown, quit and error paths call WriteConfiguration() directly and always
+try.
+===============
+*/
+static const int	CONFIG_WRITE_RETRY_MSEC = 5000;
+static int			configWriteRetryAtMsec = 0;		// 0 = no failed write pending
+static bool			configWriteAttempted = false;
+static bool			configWriteFailureReported = false;
+
+static bool Common_ConfigWriteDue( void ) {
+	configWriteAttempted = false;
+	if ( configWriteRetryAtMsec != 0 && Sys_Milliseconds() - configWriteRetryAtMsec < 0 ) {
+		return false;
+	}
+	// Only a write that will really be attempted can fail: the cases
+	// WriteConfiguration returns early for are not failures.
+	configWriteAttempted = common->IsInitialized() && ( cvarSystem->GetModifiedFlags() & CVAR_ARCHIVE ) != 0 &&
+		!UI_SettingsBlocksConfigWrite();
+#ifndef ID_DEDICATED
+	configWriteAttempted = configWriteAttempted && !arenaCampaign.NeedsCleanup();
+#endif
+	return true;
+}
+
+static void Common_ConfigWriteFinished( void ) {
+	if ( !configWriteAttempted ) {
+		return;
+	}
+	if ( cvarSystem->GetModifiedFlags() & CVAR_ARCHIVE ) {
+		configWriteRetryAtMsec = Sys_Milliseconds() + CONFIG_WRITE_RETRY_MSEC;
+		if ( configWriteRetryAtMsec == 0 ) {
+			configWriteRetryAtMsec = 1;
+		}
+		if ( !configWriteFailureReported ) {
+			configWriteFailureReported = true;
+			common->Warning( "could not save settings to %s; trying again every %d seconds", CONFIG_FILE, CONFIG_WRITE_RETRY_MSEC / 1000 );
+		}
+		return;
+	}
+	configWriteRetryAtMsec = 0;
+	if ( configWriteFailureReported ) {
+		configWriteFailureReported = false;
+		common->Printf( "settings saved to %s\n", CONFIG_FILE );
+	}
 }
 
 /*
@@ -5475,6 +5598,8 @@ void Com_ReloadEngine_f( const idCmdArgs &args ) {
 		~preserveWindowScope_t() { GLimp_PreserveWindowOnShutdown( false ); }
 	};
 	{
+		// Flush pending archived edits (e.g. Create Server settings) before ShutdownGame/InitGame replays openD3Config.cfg.
+		commonLocal.WriteConfiguration();
 		const bool preserveWindow = menu && idAsyncNetwork::serverDedicated.GetInteger() != 1 &&
 			renderSystem != NULL && renderSystem->IsOpenGLRunning() && !R_RendererModule_SelectionReloadPending();
 		preserveWindowScope_t preserveWindowScope( preserveWindow );
@@ -5541,6 +5666,8 @@ void Com_ReloadGameModule_f( const idCmdArgs &args ) {
 	bool oldShutdownComplete = false;
 	bool newInitStarted = false;
 	try {
+		// Flush pending archived edits (e.g. Create Server settings) before ShutdownGame/InitGame replays openD3Config.cfg.
+		commonLocal.WriteConfiguration();
 		GLimp_PreserveWindowOnShutdown( true );
 		commonLocal.ShutdownGame( true );
 		oldShutdownComplete = true;
@@ -7445,8 +7572,11 @@ void idCommonLocal::Frame( void ) {
 		// Settings cleanup/confirmation is independent of GUI/input ownership and
 		// SP pause. Finish it before deciding which values may reach disk.
 		UI_SettingsFrame();
-		// write config file if anything changed
-		WriteConfiguration(); 
+		// write config file if anything changed (after a failed write, every few seconds)
+		if ( Common_ConfigWriteDue() ) {
+			WriteConfiguration();
+			Common_ConfigWriteFinished();
+		}
 
 		// change SIMD implementation if required
 		if ( com_forceGenericSIMD.IsModified() ) {

@@ -150,22 +150,37 @@ const curlApi_t &CurlApi() {
 }
 
 struct transfer_t {
+	const curlApi_t *			api;
+	CURL *						curl;
 	const sysHttpsDataFn *		onData;
 	const sysHttpsProgressFn *	onProgress;
 	std::uint64_t				maxBytes;
 	std::uint64_t				received;
 	bool						cancelled;
 	bool						tooLarge;
+	bool						httpError;
 };
 
 size_t WriteBody( char *data, size_t size, size_t count, void *user ) {
 	transfer_t &transfer = *static_cast<transfer_t *>( user );
-	const size_t bytes = size * count;
-	transfer.received += bytes;
-	if ( transfer.received > transfer.maxBytes ) {
+	if ( transfer.api != nullptr && transfer.curl != nullptr ) {
+		long status = 0;
+		transfer.api->easyGetinfo( transfer.curl, CURLINFO_RESPONSE_CODE, &status );
+		if ( status != 0 && ( status < 200 || status >= 300 ) ) {
+			transfer.httpError = true;
+			return 0;
+		}
+	}
+	if ( size != 0 && count > ( ~static_cast<size_t>( 0 ) ) / size ) {
 		transfer.tooLarge = true;
 		return 0;
 	}
+	const size_t bytes = size * count;
+	if ( transfer.received > transfer.maxBytes || bytes > transfer.maxBytes - transfer.received ) {
+		transfer.tooLarge = true;
+		return 0;
+	}
+	transfer.received += bytes;
 	if ( *transfer.onData && !( *transfer.onData )( data, bytes ) ) {
 		transfer.cancelled = true;
 		return 0;
@@ -213,7 +228,7 @@ sysHttpsResult_t Sys_UpdateHttpsGet( const std::string &url, std::uint64_t maxBy
 		return result;
 	}
 	char errorBuffer[ CURL_ERROR_SIZE ] = {};
-	transfer_t transfer = { &onData, &onProgress, maxBytes, 0, false, false };
+	transfer_t transfer = { &api, curl, &onData, &onProgress, maxBytes, 0, false, false, false };
 	api.easySetopt( curl, CURLOPT_URL, url.c_str() );
 	api.easySetopt( curl, CURLOPT_ERRORBUFFER, errorBuffer );
 	api.easySetopt( curl, CURLOPT_USERAGENT, "openD3-updater/1" );
@@ -221,14 +236,23 @@ sysHttpsResult_t Sys_UpdateHttpsGet( const std::string &url, std::uint64_t maxBy
 	api.easySetopt( curl, CURLOPT_FOLLOWLOCATION, 1L );
 	api.easySetopt( curl, CURLOPT_MAXREDIRS, 8L );
 	// HTTPS only, redirects included. The string form exists from 7.85; older
-	// libcurl ignores it and honours the bitmask form.
-	api.easySetopt( curl, CURLOPT_PROTOCOLS_STR, "https" );
-	api.easySetopt( curl, CURLOPT_REDIR_PROTOCOLS_STR, "https" );
-	api.easySetopt( curl, CURLOPT_PROTOCOLS, CURLPROTO_HTTPS );
-	api.easySetopt( curl, CURLOPT_REDIR_PROTOCOLS, CURLPROTO_HTTPS );
-	api.easySetopt( curl, CURLOPT_SSLVERSION, CURL_SSLVERSION_TLSv1_2 );
-	api.easySetopt( curl, CURLOPT_SSL_VERIFYPEER, 1L );
-	api.easySetopt( curl, CURLOPT_SSL_VERIFYHOST, 2L );
+	// libcurl ignores it and honours the bitmask form. Fail closed if neither
+	// protocol restriction or TLS verification option is accepted.
+	const bool protocolsOk =
+		api.easySetopt( curl, CURLOPT_PROTOCOLS_STR, "https" ) == CURLE_OK ||
+		api.easySetopt( curl, CURLOPT_PROTOCOLS, CURLPROTO_HTTPS ) == CURLE_OK;
+	const bool redirProtocolsOk =
+		api.easySetopt( curl, CURLOPT_REDIR_PROTOCOLS_STR, "https" ) == CURLE_OK ||
+		api.easySetopt( curl, CURLOPT_REDIR_PROTOCOLS, CURLPROTO_HTTPS ) == CURLE_OK;
+	const bool tlsOk =
+		api.easySetopt( curl, CURLOPT_SSLVERSION, CURL_SSLVERSION_TLSv1_2 ) == CURLE_OK &&
+		api.easySetopt( curl, CURLOPT_SSL_VERIFYPEER, 1L ) == CURLE_OK &&
+		api.easySetopt( curl, CURLOPT_SSL_VERIFYHOST, 2L ) == CURLE_OK;
+	if ( !protocolsOk || !redirProtocolsOk || !tlsOk ) {
+		api.easyCleanup( curl );
+		result.error = "libcurl rejected required HTTPS/TLS security options";
+		return result;
+	}
 	api.easySetopt( curl, CURLOPT_CONNECTTIMEOUT, 15L );
 	api.easySetopt( curl, CURLOPT_LOW_SPEED_LIMIT, 1L );
 	api.easySetopt( curl, CURLOPT_LOW_SPEED_TIME, 30L );
@@ -247,12 +271,12 @@ sysHttpsResult_t Sys_UpdateHttpsGet( const std::string &url, std::uint64_t maxBy
 	if ( transfer.cancelled ) {
 		result.cancelled = true;
 		result.error = "cancelled";
+	} else if ( ( transfer.httpError || status != 0 ) && ( status < 200 || status >= 300 ) ) {
+		result.error = "the server answered HTTP " + std::to_string( status );
 	} else if ( transfer.tooLarge ) {
 		result.error = "the response is larger than expected";
 	} else if ( code != CURLE_OK ) {
 		result.error = errorBuffer[ 0 ] != '\0' ? errorBuffer : api.easyStrerror( code );
-	} else if ( status < 200 || status >= 300 ) {
-		result.error = "the server answered HTTP " + std::to_string( status );
 	} else {
 		result.ok = true;
 	}
@@ -332,7 +356,25 @@ bool Sys_UpdateStartDetached( const std::filesystem::path &executable,
 	}
 	argv.push_back( nullptr );
 	pid_t pid = 0;
-	const int started = posix_spawn( &pid, all.front().c_str(), nullptr, nullptr, argv.data(), environ );
+	posix_spawnattr_t attr;
+	posix_spawnattr_t *attrPtr = nullptr;
+	if ( posix_spawnattr_init( &attr ) == 0 ) {
+		short spawnFlags = 0;
+#if defined( POSIX_SPAWN_SETSID )
+		spawnFlags |= POSIX_SPAWN_SETSID;
+#endif
+#if defined( POSIX_SPAWN_CLOEXEC_DEFAULT )
+		spawnFlags |= POSIX_SPAWN_CLOEXEC_DEFAULT;
+#endif
+		if ( spawnFlags != 0 ) {
+			(void)posix_spawnattr_setflags( &attr, spawnFlags );
+		}
+		attrPtr = &attr;
+	}
+	const int started = posix_spawn( &pid, all.front().c_str(), nullptr, attrPtr, argv.data(), environ );
+	if ( attrPtr != nullptr ) {
+		posix_spawnattr_destroy( &attr );
+	}
 	if ( started != 0 ) {
 		error = std::string( "starting the updater failed: " ) + std::strerror( started );
 		return false;
@@ -343,15 +385,132 @@ bool Sys_UpdateStartDetached( const std::filesystem::path &executable,
 bool Sys_UpdateExtractTar( const std::filesystem::path &archive, const std::filesystem::path &destination, std::string &error ) {
 	// The player unpacked the original .tar.xz package, so tar and xz are
 	// present. The archive's SHA-256 was checked against the signed manifest
-	// before this runs, and the staged tree is checked for links afterwards.
+	// before this runs; as defense-in-depth, reject links/special members before
+	// extraction and disable remote-archive/owner/permission restoration.
+	const char *tarBinary = nullptr;
+	if ( access( "/usr/bin/tar", X_OK ) == 0 ) {
+		tarBinary = "/usr/bin/tar";
+	} else if ( access( "/bin/tar", X_OK ) == 0 ) {
+		tarBinary = "/bin/tar";
+	}
 	std::string archiveText = archive.string();
 	std::string destinationText = destination.string();
 	char tarName[] = "tar";
+	char noSameOwner[] = "--no-same-owner";
+	char noSamePerms[] = "--no-same-permissions";
+#if defined( __linux__ )
+	char forceLocal[] = "--force-local";
+#endif
+
+	// Pre-flight entry listing: reject symlinks, hardlinks, devices, or FIFOs
+	// before writing anything to disk.
+	{
+		int pipeFds[ 2 ] = { -1, -1 };
+		if ( pipe( pipeFds ) != 0 ) {
+			error = "cannot inspect the update archive";
+			return false;
+		}
+		posix_spawn_file_actions_t actions;
+		if ( posix_spawn_file_actions_init( &actions ) != 0 ) {
+			close( pipeFds[ 0 ] );
+			close( pipeFds[ 1 ] );
+			error = "cannot inspect the update archive";
+			return false;
+		}
+		posix_spawn_file_actions_addclose( &actions, pipeFds[ 0 ] );
+		posix_spawn_file_actions_adddup2( &actions, pipeFds[ 1 ], STDOUT_FILENO );
+		posix_spawn_file_actions_addclose( &actions, pipeFds[ 1 ] );
+
+		char listFlag[] = "-tvJf";
+		char *listArgv[] = {
+			tarName,
+#if defined( __linux__ )
+			forceLocal,
+#endif
+			listFlag, archiveText.data(), nullptr
+		};
+		pid_t listPid = 0;
+		const int listStarted = tarBinary != nullptr
+			? posix_spawn( &listPid, tarBinary, &actions, nullptr, listArgv, environ )
+			: posix_spawnp( &listPid, "tar", &actions, nullptr, listArgv, environ );
+		posix_spawn_file_actions_destroy( &actions );
+		close( pipeFds[ 1 ] );
+		if ( listStarted != 0 ) {
+			close( pipeFds[ 0 ] );
+			error = std::string( "cannot run tar: " ) + std::strerror( listStarted );
+			return false;
+		}
+
+		bool badMember = false;
+		bool atLineStart = true;
+		char buf[ 4096 ];
+		for ( ;; ) {
+			const ssize_t n = read( pipeFds[ 0 ], buf, sizeof( buf ) );
+			if ( n < 0 ) {
+				if ( errno == EINTR ) {
+					continue;
+				}
+				badMember = true;
+				break;
+			}
+			if ( n == 0 ) {
+				break;
+			}
+			for ( ssize_t i = 0; i < n; ++i ) {
+				const char c = buf[ i ];
+				if ( atLineStart && c != '\n' && c != '\r' ) {
+					if ( c != '-' && c != 'd' ) {
+						badMember = true;
+					}
+					atLineStart = false;
+				} else if ( c == '\n' ) {
+					atLineStart = true;
+				}
+			}
+		}
+		close( pipeFds[ 0 ] );
+
+		int listStatus = 0;
+		while ( waitpid( listPid, &listStatus, 0 ) < 0 ) {
+			if ( errno != EINTR ) {
+				error = "lost track of tar";
+				return false;
+			}
+		}
+		if ( !WIFEXITED( listStatus ) || WEXITSTATUS( listStatus ) != 0 ) {
+			error = "tar could not inspect the update archive";
+			return false;
+		}
+		if ( badMember ) {
+			error = "unexpected link or special file in the update archive";
+			return false;
+		}
+	}
+
 	char extract[] = "-xJf";
 	char into[] = "-C";
-	char *argv[] = { tarName, extract, archiveText.data(), into, destinationText.data(), nullptr };
+	char *argv[] = {
+		tarName,
+#if defined( __linux__ )
+		forceLocal,
+#endif
+		noSameOwner, noSamePerms, extract, archiveText.data(), into, destinationText.data(), nullptr
+	};
+	posix_spawnattr_t attr;
+	posix_spawnattr_t *attrPtr = nullptr;
+	if ( posix_spawnattr_init( &attr ) == 0 ) {
+#if defined( POSIX_SPAWN_CLOEXEC_DEFAULT )
+		(void)posix_spawnattr_setflags( &attr, POSIX_SPAWN_CLOEXEC_DEFAULT );
+#endif
+		attrPtr = &attr;
+	}
 	pid_t pid = 0;
-	const int started = posix_spawnp( &pid, "tar", nullptr, nullptr, argv, environ );
+	const int started = tarBinary != nullptr
+		? posix_spawn( &pid, tarBinary, nullptr, attrPtr, argv, environ )
+		: posix_spawnp( &pid, "tar", nullptr, attrPtr, argv, environ );
+	if ( attrPtr != nullptr ) {
+		posix_spawnattr_destroy( &attr );
+	}
 	if ( started != 0 ) {
 		error = std::string( "cannot run tar: " ) + std::strerror( started );
 		return false;

@@ -33,6 +33,7 @@
 #include "../../framework/Doom3GameCompat.h"
 #include "../../ui/RetainedUI.h"
 #include "android_touch_controls.h"
+#include "../../framework/ScreenTouchCore.h"
 #include "android_interface_settings.h"
 #include <SDL3/SDL_system.h>
 #include <jni.h>
@@ -271,6 +272,16 @@ static void TouchControls_Apply( const opend3::touch::Output &out ) {
 		wheelInput ? 0.0f : out.lookY * degreesPerPixel, touchControls.HasFingers(), buttons, canceled, out.nextWeapon, out.reload );
 	touchPosted = true;
 	if ( !out.weaponWheel && cvarSystem->GetCVarInteger( "ui_radialOwner" ) != 1 ) touchWheelOwned = false;
+
+	if ( out.screenTap ) {
+		// a tap on the look area operates the world screen under it (single player)
+		const opend3::touch::Layout &layout = touchControls.GetLayout();
+		float ndcX = 0.0f;
+		float ndcY = 0.0f;
+		if ( opend3::screentouch::PixelToNdc( out.screenTapX, out.screenTapY, layout.width, layout.height, ndcX, ndcY ) ) {
+			Sys_SetTouchScreenTap( ndcX, ndcY );
+		}
+	}
 
 	if ( out.pause > 0 ) {
 		// Escape is the pause menu, and during a cinematic the skip.
@@ -526,6 +537,10 @@ static void TouchControls_Test_f( const idCmdArgs &args ) {
 		}
 		if ( control == opend3::touch::BUTTON_COUNT ) {
 			common->Printf( "touchControlsTest: no control named '%s'\n", args.Argv( 3 ) );
+			return;
+		}
+		if ( !layout.available || layout.width <= 0.0f || layout.height <= 0.0f ) {
+			common->Printf( "touchControlsTest: touch layout is not available\n" );
 			return;
 		}
 		x = layout.buttons[control].x / layout.width;

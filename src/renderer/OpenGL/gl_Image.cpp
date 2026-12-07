@@ -37,6 +37,8 @@ Contains the Image implementation for OpenGL.
 #include "../tr_local.h"
 #include "../RendererResourceSettings.h"
 
+extern idCVar image_anisotropy;
+
 /*
 ================================================================================================
 ALPHA8, LUMINANCE8, LUMINANCE8_ALPHA8 and INTENSITY8 are compatibility-profile
@@ -54,6 +56,15 @@ GLES module through the same branches rather than duplicating them.
 #endif
 #include "../GLPixelTransferScope.h"
 #include "FramebufferSamples.h"
+
+static bool R_GLUseSwizzledLegacyFormats( void ) {
+#if defined( OPEND3_GL_SWIZZLED_LEGACY_FORMATS )
+	return true;
+#else
+	return glConfig.backendCaps.profile == RENDERER_CONTEXT_PROFILE_CORE ||
+		glConfig.backendCaps.profile == RENDERER_CONTEXT_PROFILE_ES;
+#endif
+}
 
 // RGBA16F images (the backend-owned temporal history) read back clamped to
 // [0,1], which glGetTexImage does when asked for unsigned bytes.
@@ -117,7 +128,11 @@ bool idImage::ReadLevelBytes( int level, idList<byte> &bytes, bool decodeRGBA8 )
 	}
 	glPixelStorei( GL_PACK_ALIGNMENT, 1 );
 	if ( IsCompressed() && decodeRGBA8 ) {
-		bytes.SetNum( width * height * depth * 4 );
+		const size_t totalBytes = static_cast<size_t>( width ) * static_cast<size_t>( height ) * static_cast<size_t>( depth ) * 4;
+		if ( totalBytes == 0 || totalBytes > static_cast<size_t>( idMath::INT_MAX ) ) {
+			return false;
+		}
+		bytes.SetNum( static_cast<int>( totalBytes ) );
 		glGetTexImage( target, level, GL_RGBA, GL_UNSIGNED_BYTE, bytes.Ptr() );
 	} else if ( IsCompressed() ) {
 		GLint size = 0;
@@ -134,7 +149,11 @@ bool idImage::ReadLevelBytes( int level, idList<byte> &bytes, bool decodeRGBA8 )
 		if ( texelBytes <= 0 || opts.format == FMT_DEPTH || opts.format == FMT_DEPTH_STENCIL ) {
 			return false;
 		}
-		bytes.SetNum( width * height * depth * texelBytes );
+		const size_t totalBytes = static_cast<size_t>( width ) * static_cast<size_t>( height ) * static_cast<size_t>( depth ) * static_cast<size_t>( texelBytes );
+		if ( totalBytes == 0 || totalBytes > static_cast<size_t>( idMath::INT_MAX ) ) {
+			return false;
+		}
+		bytes.SetNum( static_cast<int>( totalBytes ) );
 		glGetTexImage( target, level, dataFormat, dataType, bytes.Ptr() );
 	}
 	const GLenum error = glGetError();
@@ -160,6 +179,16 @@ bool idImage::ReadLevelBytes( int level, idList<byte> &bytes, bool decodeRGBA8 )
 // runtime, so on GLES the call is never made and only the name is needed.
 #ifndef GL_TEXTURE_LOD_BIAS
 #define GL_TEXTURE_LOD_BIAS 0x8501
+#endif
+
+// Desktop GL 3.0 normalized 16-bit formats; ES 3.0 has them only through
+// EXT_texture_norm16. FMT_X16 and FMT_Y16_X16 pick them only when the context
+// is not ES, so on GLES only the names are needed.
+#ifndef GL_R16
+#define GL_R16 0x822A
+#endif
+#ifndef GL_RG16
+#define GL_RG16 0x822C
 #endif
 
 #ifndef GL_COMPRESSED_RGBA_BPTC_UNORM
@@ -224,6 +253,7 @@ idImage::SubImageUpload
 void idImage::SubImageUpload( int mipLevel, int x, int y, int z, int width, int height, const void * pic, int pixelPitch ) const {
 	renderImageOperation_t imageOperation( this, true, mipLevel, z, x == 0 && y == 0 ? width : 0, height );
 	if ( !imageOperation.Allowed() ) return;
+	if ( !IsLoaded() ) return;
 
 	assert( x >= 0 && y >= 0 && mipLevel >= 0 && width >= 0 && height >= 0 && mipLevel < opts.numLevels );
 	const int mipWidth = Max( 1, opts.width >> mipLevel );
@@ -404,66 +434,68 @@ void idImage::SetTexParameters() {
 	if ( esTextureSwizzle || glConfig.backendCaps.glVersion >= 3.3f ||
 		GLCapabilityProbe_HasExtension( "GL_ARB_texture_swizzle" ) ||
 		GLCapabilityProbe_HasExtension( "GL_EXT_texture_swizzle" ) ) {
-#if defined( OPEND3_GL_SWIZZLED_LEGACY_FORMATS )
-	if ( opts.colorFormat == CFM_GREEN_ALPHA ) {
-		glTexParameteri( target, GL_TEXTURE_SWIZZLE_R, GL_ONE );
-		glTexParameteri( target, GL_TEXTURE_SWIZZLE_G, GL_ONE );
-		glTexParameteri( target, GL_TEXTURE_SWIZZLE_B, GL_ONE );
-		glTexParameteri( target, GL_TEXTURE_SWIZZLE_A, GL_GREEN );
-	} else if ( opts.format == FMT_LUM8 ) {
-		glTexParameteri( target, GL_TEXTURE_SWIZZLE_R, GL_RED );
-		glTexParameteri( target, GL_TEXTURE_SWIZZLE_G, GL_RED );
-		glTexParameteri( target, GL_TEXTURE_SWIZZLE_B, GL_RED );
-		glTexParameteri( target, GL_TEXTURE_SWIZZLE_A, GL_ONE );
-	} else if ( opts.format == FMT_L8A8 ) {
-		glTexParameteri( target, GL_TEXTURE_SWIZZLE_R, GL_RED );
-		glTexParameteri( target, GL_TEXTURE_SWIZZLE_G, GL_RED );
-		glTexParameteri( target, GL_TEXTURE_SWIZZLE_B, GL_RED );
-		glTexParameteri( target, GL_TEXTURE_SWIZZLE_A, GL_GREEN );
-	} else if ( opts.format == FMT_ALPHA ) {
-		glTexParameteri( target, GL_TEXTURE_SWIZZLE_R, GL_ONE );
-		glTexParameteri( target, GL_TEXTURE_SWIZZLE_G, GL_ONE );
-		glTexParameteri( target, GL_TEXTURE_SWIZZLE_B, GL_ONE );
-		glTexParameteri( target, GL_TEXTURE_SWIZZLE_A, GL_RED );
-	} else if ( opts.format == FMT_INT8 ) {
-		glTexParameteri( target, GL_TEXTURE_SWIZZLE_R, GL_RED );
-		glTexParameteri( target, GL_TEXTURE_SWIZZLE_G, GL_RED );
-		glTexParameteri( target, GL_TEXTURE_SWIZZLE_B, GL_RED );
-		glTexParameteri( target, GL_TEXTURE_SWIZZLE_A, GL_RED );
-	} else if ( opts.format == FMT_XRGB8 ) {
-		glTexParameteri( target, GL_TEXTURE_SWIZZLE_R, GL_RED );
-		glTexParameteri( target, GL_TEXTURE_SWIZZLE_G, GL_GREEN );
-		glTexParameteri( target, GL_TEXTURE_SWIZZLE_B, GL_BLUE );
-		glTexParameteri( target, GL_TEXTURE_SWIZZLE_A, GL_ONE );
-	} else if ( duplicateBumpXToAlpha ) {
-		glTexParameteri( target, GL_TEXTURE_SWIZZLE_R, GL_RED );
-		glTexParameteri( target, GL_TEXTURE_SWIZZLE_G, GL_GREEN );
-		glTexParameteri( target, GL_TEXTURE_SWIZZLE_B, GL_BLUE );
-		glTexParameteri( target, GL_TEXTURE_SWIZZLE_A, GL_RED );
+	if ( R_GLUseSwizzledLegacyFormats() ) {
+		if ( opts.colorFormat == CFM_GREEN_ALPHA ) {
+			glTexParameteri( target, GL_TEXTURE_SWIZZLE_R, GL_ONE );
+			glTexParameteri( target, GL_TEXTURE_SWIZZLE_G, GL_ONE );
+			glTexParameteri( target, GL_TEXTURE_SWIZZLE_B, GL_ONE );
+			glTexParameteri( target, GL_TEXTURE_SWIZZLE_A, GL_GREEN );
+		} else if ( opts.format == FMT_LUM8 ) {
+			glTexParameteri( target, GL_TEXTURE_SWIZZLE_R, GL_RED );
+			glTexParameteri( target, GL_TEXTURE_SWIZZLE_G, GL_RED );
+			glTexParameteri( target, GL_TEXTURE_SWIZZLE_B, GL_RED );
+			glTexParameteri( target, GL_TEXTURE_SWIZZLE_A, GL_ONE );
+		} else if ( opts.format == FMT_L8A8 || opts.format == FMT_Y16_X16 ) {
+			glTexParameteri( target, GL_TEXTURE_SWIZZLE_R, GL_RED );
+			glTexParameteri( target, GL_TEXTURE_SWIZZLE_G, GL_RED );
+			glTexParameteri( target, GL_TEXTURE_SWIZZLE_B, GL_RED );
+			glTexParameteri( target, GL_TEXTURE_SWIZZLE_A, GL_GREEN );
+		} else if ( opts.format == FMT_ALPHA ) {
+			glTexParameteri( target, GL_TEXTURE_SWIZZLE_R, GL_ONE );
+			glTexParameteri( target, GL_TEXTURE_SWIZZLE_G, GL_ONE );
+			glTexParameteri( target, GL_TEXTURE_SWIZZLE_B, GL_ONE );
+			glTexParameteri( target, GL_TEXTURE_SWIZZLE_A, GL_RED );
+		} else if ( opts.format == FMT_INT8 || opts.format == FMT_X16 ) {
+			glTexParameteri( target, GL_TEXTURE_SWIZZLE_R, GL_RED );
+			glTexParameteri( target, GL_TEXTURE_SWIZZLE_G, GL_RED );
+			glTexParameteri( target, GL_TEXTURE_SWIZZLE_B, GL_RED );
+			glTexParameteri( target, GL_TEXTURE_SWIZZLE_A, GL_RED );
+		} else if ( opts.format == FMT_XRGB8 ) {
+			glTexParameteri( target, GL_TEXTURE_SWIZZLE_R, GL_RED );
+			glTexParameteri( target, GL_TEXTURE_SWIZZLE_G, GL_GREEN );
+			glTexParameteri( target, GL_TEXTURE_SWIZZLE_B, GL_BLUE );
+			glTexParameteri( target, GL_TEXTURE_SWIZZLE_A, GL_ONE );
+		} else if ( duplicateBumpXToAlpha ) {
+			glTexParameteri( target, GL_TEXTURE_SWIZZLE_R, GL_RED );
+			glTexParameteri( target, GL_TEXTURE_SWIZZLE_G, GL_GREEN );
+			glTexParameteri( target, GL_TEXTURE_SWIZZLE_B, GL_BLUE );
+			glTexParameteri( target, GL_TEXTURE_SWIZZLE_A, GL_RED );
+		} else {
+			glTexParameteri( target, GL_TEXTURE_SWIZZLE_R, GL_RED );
+			glTexParameteri( target, GL_TEXTURE_SWIZZLE_G, GL_GREEN );
+			glTexParameteri( target, GL_TEXTURE_SWIZZLE_B, GL_BLUE );
+			glTexParameteri( target, GL_TEXTURE_SWIZZLE_A, GL_ALPHA );
+		}
 	} else {
-		glTexParameteri( target, GL_TEXTURE_SWIZZLE_R, GL_RED );
-		glTexParameteri( target, GL_TEXTURE_SWIZZLE_G, GL_GREEN );
-		glTexParameteri( target, GL_TEXTURE_SWIZZLE_B, GL_BLUE );
-		glTexParameteri( target, GL_TEXTURE_SWIZZLE_A, GL_ALPHA );
+		if ( opts.colorFormat == CFM_GREEN_ALPHA ) {
+			glTexParameteri( target, GL_TEXTURE_SWIZZLE_R, GL_ONE );
+			glTexParameteri( target, GL_TEXTURE_SWIZZLE_G, GL_ONE );
+			glTexParameteri( target, GL_TEXTURE_SWIZZLE_B, GL_ONE );
+			glTexParameteri( target, GL_TEXTURE_SWIZZLE_A, GL_GREEN );
+		} else if ( opts.format == FMT_ALPHA ) {
+			// Legacy GL_ALPHA8 stores the channel in ALPHA (RED is 0); map RGB to 1
+			// and keep ALPHA from GL_ALPHA instead of zeroing it via GL_RED.
+			glTexParameteri( target, GL_TEXTURE_SWIZZLE_R, GL_ONE );
+			glTexParameteri( target, GL_TEXTURE_SWIZZLE_G, GL_ONE );
+			glTexParameteri( target, GL_TEXTURE_SWIZZLE_B, GL_ONE );
+			glTexParameteri( target, GL_TEXTURE_SWIZZLE_A, GL_ALPHA );
+		} else if ( duplicateBumpXToAlpha ) {
+			glTexParameteri( target, GL_TEXTURE_SWIZZLE_R, GL_RED );
+			glTexParameteri( target, GL_TEXTURE_SWIZZLE_G, GL_GREEN );
+			glTexParameteri( target, GL_TEXTURE_SWIZZLE_B, GL_BLUE );
+			glTexParameteri( target, GL_TEXTURE_SWIZZLE_A, GL_RED );
+		}
 	}
-#else
-	if ( opts.colorFormat == CFM_GREEN_ALPHA ) {
-		glTexParameteri( target, GL_TEXTURE_SWIZZLE_R, GL_ONE );
-		glTexParameteri( target, GL_TEXTURE_SWIZZLE_G, GL_ONE );
-		glTexParameteri( target, GL_TEXTURE_SWIZZLE_B, GL_ONE );
-		glTexParameteri( target, GL_TEXTURE_SWIZZLE_A, GL_GREEN );
-	} else if ( opts.format == FMT_ALPHA ) {
-		glTexParameteri( target, GL_TEXTURE_SWIZZLE_R, GL_ONE );
-		glTexParameteri( target, GL_TEXTURE_SWIZZLE_G, GL_ONE );
-		glTexParameteri( target, GL_TEXTURE_SWIZZLE_B, GL_ONE );
-		glTexParameteri( target, GL_TEXTURE_SWIZZLE_A, GL_RED );
-	} else if ( duplicateBumpXToAlpha ) {
-		glTexParameteri( target, GL_TEXTURE_SWIZZLE_R, GL_RED );
-		glTexParameteri( target, GL_TEXTURE_SWIZZLE_G, GL_GREEN );
-		glTexParameteri( target, GL_TEXTURE_SWIZZLE_B, GL_BLUE );
-		glTexParameteri( target, GL_TEXTURE_SWIZZLE_A, GL_RED );
-	}
-#endif
 	}
 
 	const bool hasMipChain = opts.numLevels > 1;
@@ -493,14 +525,14 @@ void idImage::SetTexParameters() {
 			common->FatalError( "%s: bad texture filter %d", GetName(), filter );
 	}
 
-	{
+	if ( glConfig.anisotropicAvailable ) {
 		// only do aniso filtering on mip mapped images
 		if ( filter == TF_DEFAULT && hasMipChain && defaultFilter.usesMipmaps && defaultFilter.minLinear ) {
-			const float requestedAniso = static_cast<float>( Max( 1, cvarSystem->GetCVarInteger( "image_anisotropy" ) ) );
+			const float requestedAniso = static_cast<float>( Max( 1, image_anisotropy.GetInteger() ) );
 			const float aniso = Min( requestedAniso, Max( 1.0f, glConfig.maxTextureAnisotropy ) );
-			glTexParameterf(target, GL_TEXTURE_MAX_ANISOTROPY_EXT, aniso );
-		} else if ( glConfig.anisotropicAvailable ) {
-			glTexParameterf(target, GL_TEXTURE_MAX_ANISOTROPY_EXT, 1 );
+			glTexParameterf( target, GL_TEXTURE_MAX_ANISOTROPY_EXT, aniso );
+		} else {
+			glTexParameterf( target, GL_TEXTURE_MAX_ANISOTROPY_EXT, 1 );
 		}
 	}
 	// A temporally upscaled scene selects its mips for the smaller scene
@@ -520,13 +552,17 @@ void idImage::SetTexParameters() {
 		GLCapabilityProbe_HasExtension( "GL_OES_texture_border_clamp" );
 	const GLenum borderWrap = borderClampSupported ? GL_CLAMP_TO_BORDER : GL_CLAMP_TO_EDGE;
 
+	GLint wrapMode = GL_REPEAT;
+
 	// set the wrap/clamp modes
 	switch( repeat ) {
 		case TR_REPEAT:
+			wrapMode = GL_REPEAT;
 			glTexParameterf( target, GL_TEXTURE_WRAP_S, GL_REPEAT );
 			glTexParameterf( target, GL_TEXTURE_WRAP_T, GL_REPEAT );
 			break;
 		case TR_MIRRORED_REPEAT:
+			wrapMode = GL_MIRRORED_REPEAT;
 			glTexParameterf( target, GL_TEXTURE_WRAP_S, GL_MIRRORED_REPEAT );
 			glTexParameterf( target, GL_TEXTURE_WRAP_T, GL_MIRRORED_REPEAT );
 			break;
@@ -535,6 +571,7 @@ void idImage::SetTexParameters() {
 			if ( borderClampSupported ) {
 				glTexParameterfv(target, GL_TEXTURE_BORDER_COLOR, color );
 			}
+			wrapMode = borderWrap;
 			glTexParameterf( target, GL_TEXTURE_WRAP_S, borderWrap );
 			glTexParameterf( target, GL_TEXTURE_WRAP_T, borderWrap );
 			}
@@ -544,11 +581,13 @@ void idImage::SetTexParameters() {
 			if ( borderClampSupported ) {
 				glTexParameterfv(target, GL_TEXTURE_BORDER_COLOR, color );
 			}
+			wrapMode = borderWrap;
 			glTexParameterf( target, GL_TEXTURE_WRAP_S, borderWrap );
 			glTexParameterf( target, GL_TEXTURE_WRAP_T, borderWrap );
 			}
 			break;
 		case TR_CLAMP:
+			wrapMode = GL_CLAMP_TO_EDGE;
 			glTexParameterf( target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE );
 			glTexParameterf( target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE );
 			break;
@@ -557,9 +596,7 @@ void idImage::SetTexParameters() {
 	}
 	// A volume wraps its third coordinate as its second
 	if ( opts.textureType == TT_3D ) {
-		GLint wrapT = GL_REPEAT;
-		glGetTexParameteriv( target, GL_TEXTURE_WRAP_T, &wrapT );
-		glTexParameteri( target, GL_TEXTURE_WRAP_R, wrapT );
+		glTexParameteri( target, GL_TEXTURE_WRAP_R, wrapMode );
 	}
 }
 
@@ -634,43 +671,43 @@ void idImage::AllocImage() {
 		dataType = GL_UNSIGNED_SHORT_5_6_5;
 		break;
 	case FMT_ALPHA:
-#if defined( OPEND3_GL_SWIZZLED_LEGACY_FORMATS )
-		internalFormat = GL_R8;
-		dataFormat = GL_RED;
-#else
-		internalFormat = GL_ALPHA8;
-		dataFormat = GL_ALPHA;
-#endif
+		if ( R_GLUseSwizzledLegacyFormats() ) {
+			internalFormat = GL_R8;
+			dataFormat = GL_RED;
+		} else {
+			internalFormat = GL_ALPHA8;
+			dataFormat = GL_ALPHA;
+		}
 		dataType = GL_UNSIGNED_BYTE;
 		break;
 	case FMT_L8A8:
-#if defined( OPEND3_GL_SWIZZLED_LEGACY_FORMATS )
-		internalFormat = GL_RG8;
-		dataFormat = GL_RG;
-#else
-		internalFormat = GL_LUMINANCE8_ALPHA8;
-		dataFormat = GL_LUMINANCE_ALPHA;
-#endif
+		if ( R_GLUseSwizzledLegacyFormats() ) {
+			internalFormat = GL_RG8;
+			dataFormat = GL_RG;
+		} else {
+			internalFormat = GL_LUMINANCE8_ALPHA8;
+			dataFormat = GL_LUMINANCE_ALPHA;
+		}
 		dataType = GL_UNSIGNED_BYTE;
 		break;
 	case FMT_LUM8:
-#if defined( OPEND3_GL_SWIZZLED_LEGACY_FORMATS )
-		internalFormat = GL_R8;
-		dataFormat = GL_RED;
-#else
-		internalFormat = GL_LUMINANCE8;
-		dataFormat = GL_LUMINANCE;
-#endif
+		if ( R_GLUseSwizzledLegacyFormats() ) {
+			internalFormat = GL_R8;
+			dataFormat = GL_RED;
+		} else {
+			internalFormat = GL_LUMINANCE8;
+			dataFormat = GL_LUMINANCE;
+		}
 		dataType = GL_UNSIGNED_BYTE;
 		break;
 	case FMT_INT8:
-#if defined( OPEND3_GL_SWIZZLED_LEGACY_FORMATS )
-		internalFormat = GL_R8;
-		dataFormat = GL_RED;
-#else
-		internalFormat = GL_INTENSITY8;
-		dataFormat = GL_LUMINANCE;
-#endif
+		if ( R_GLUseSwizzledLegacyFormats() ) {
+			internalFormat = GL_R8;
+			dataFormat = GL_RED;
+		} else {
+			internalFormat = GL_INTENSITY8;
+			dataFormat = GL_LUMINANCE;
+		}
 		dataType = GL_UNSIGNED_BYTE;
 		break;
 	case FMT_DXT1:
@@ -686,16 +723,11 @@ void idImage::AllocImage() {
 	case FMT_BC7:
 		if ( !glConfig.bptcTextureCompressionAvailable ) {
 			R_ImagePolicyObserveError( "Requested GL BC7/BPTC image format is unsupported" );
-			// This used to be a fatal idLib::Error raised from inside texture
-			// upload, i.e. in the middle of a map load. Every other BC7 gate in
-			// the tree warns and degrades (R_BinaryImageHeaderSupportedByRenderer,
-			// the lightgrid chunk loader), so match them: an unexpected BC7 image
-			// on a driver without BPTC must cost one texture, not the session.
-			common->Warning( "%s holds BC7/BPTC data but this renderer does not expose BPTC; uploading as uncompressed RGBA8", GetName() );
-			internalFormat = GL_RGBA8;
-			dataFormat = GL_RGBA;
-			dataType = GL_UNSIGNED_BYTE;
-			break;
+			// Refuse storage rather than rewriting opts.format in place while
+			// callers still hold a compressed block buffer (which would cause
+			// SubImageUpload to over-read the block buffer as uncompressed RGBA).
+			common->Warning( "%s holds BC7/BPTC data but this renderer does not expose BPTC; skipping allocation", GetName() );
+			return;
 		}
 		internalFormat = GL_COMPRESSED_RGBA_BPTC_UNORM;
 		dataFormat = GL_RGBA;
@@ -704,16 +736,9 @@ void idImage::AllocImage() {
 	case FMT_BC6H_UF16:
 	case FMT_BC6H_SF16:
 		if ( !glConfig.bptcTextureCompressionAvailable ) {
-			// Same shape as the BC7 gate above. The loaders decode BC6H to
-			// RGBA16F on such a renderer (R_LoadPrecompressedDDS, the light-grid
-			// pack loader, R_BinaryImageHeaderSupportedByRenderer), so reaching
-			// here means a caller skipped them.
 			R_ImagePolicyObserveError( "Requested GL BC6H/BPTC image format is unsupported" );
-			common->Warning( "%s holds BC6H/BPTC data but this renderer does not expose BPTC; uploading as uncompressed RGBA16F", GetName() );
-			internalFormat = GL_RGBA16F;
-			dataFormat = GL_RGBA;
-			dataType = GL_HALF_FLOAT;
-			break;
+			common->Warning( "%s holds BC6H/BPTC data but this renderer does not expose BPTC; skipping allocation", GetName() );
+			return;
 		}
 		internalFormat = opts.format == FMT_BC6H_SF16 ? GL_COMPRESSED_RGB_BPTC_SIGNED_FLOAT : GL_COMPRESSED_RGB_BPTC_UNSIGNED_FLOAT;
 		dataFormat = GL_RGB;
@@ -724,16 +749,8 @@ void idImage::AllocImage() {
 	case FMT_EAC_RG11:
 		if ( !glConfig.etc2TextureCompressionAvailable ) {
 			R_ImagePolicyObserveError( "Requested GL ETC2/EAC image format is unsupported" );
-			// Same shape as the BC7 gate above: degrade one texture rather than
-			// take the session down from inside a mid-load upload. Reaching here
-			// means a generated cache file outlived the context that produced
-			// it, which R_BinaryImageHeaderSupportedByRenderer should have
-			// caught first.
-			common->Warning( "%s holds ETC2/EAC data but this renderer does not expose ETC2; uploading as uncompressed RGBA8", GetName() );
-			internalFormat = GL_RGBA8;
-			dataFormat = GL_RGBA;
-			dataType = GL_UNSIGNED_BYTE;
-			break;
+			common->Warning( "%s holds ETC2/EAC data but this renderer does not expose ETC2; skipping allocation", GetName() );
+			return;
 		}
 		if ( opts.format == FMT_ETC2_RGB8 ) {
 			internalFormat = GL_COMPRESSED_RGB8_ETC2;
@@ -764,13 +781,23 @@ void idImage::AllocImage() {
 		dataType = GL_UNSIGNED_INT_24_8;
 		break;
 	case FMT_X16:
-		internalFormat = GL_INTENSITY16;
-		dataFormat = GL_LUMINANCE;
+		if ( R_GLUseSwizzledLegacyFormats() && glConfig.backendCaps.profile != RENDERER_CONTEXT_PROFILE_ES ) {
+			internalFormat = GL_R16;
+			dataFormat = GL_RED;
+		} else {
+			internalFormat = GL_INTENSITY16;
+			dataFormat = GL_LUMINANCE;
+		}
 		dataType = GL_UNSIGNED_SHORT;
 		break;
 	case FMT_Y16_X16:
-		internalFormat = GL_LUMINANCE16_ALPHA16;
-		dataFormat = GL_LUMINANCE_ALPHA;
+		if ( R_GLUseSwizzledLegacyFormats() && glConfig.backendCaps.profile != RENDERER_CONTEXT_PROFILE_ES ) {
+			internalFormat = GL_RG16;
+			dataFormat = GL_RG;
+		} else {
+			internalFormat = GL_LUMINANCE16_ALPHA16;
+			dataFormat = GL_LUMINANCE_ALPHA;
+		}
 		dataType = GL_UNSIGNED_SHORT;
 		break;
 	default:
@@ -834,12 +861,17 @@ void idImage::AllocImage() {
 	if ( wantsMSAA ) {
 		int samples = opts.numMSAASamples;
 #ifdef GL_MAX_SAMPLES
-		GLint maxSamples = 0;
-		glGetIntegerv( GL_MAX_SAMPLES, &maxSamples );
-		if ( maxSamples > 0 && samples > maxSamples ) {
-			common->Warning( "Requested %d MSAA samples, clamping to %d for %s", samples, maxSamples, GetName() );
-			samples = maxSamples;
-			opts.numMSAASamples = maxSamples;
+		static int cachedMaxSamplesGen = -1;
+		static GLint cachedMaxSamples = 0;
+		if ( cachedMaxSamplesGen != tr.glContextGeneration ) {
+			cachedMaxSamples = 0;
+			glGetIntegerv( GL_MAX_SAMPLES, &cachedMaxSamples );
+			cachedMaxSamplesGen = tr.glContextGeneration;
+		}
+		if ( cachedMaxSamples > 0 && samples > cachedMaxSamples ) {
+			common->Warning( "Requested %d MSAA samples, clamping to %d for %s", samples, cachedMaxSamples, GetName() );
+			samples = cachedMaxSamples;
+			opts.numMSAASamples = cachedMaxSamples;
 		}
 #endif
 		glTexImage2DMultisample( GL_TEXTURE_2D_MULTISAMPLE, samples, internalFormat, opts.width, opts.height, GL_TRUE );
@@ -868,6 +900,7 @@ void idImage::AllocImage() {
 			R_ImagePolicyObserveError( "Requested GL layered image has an invalid level count" );
 			common->Warning( "%s: %d levels for a %dx%dx%d image", GetName(), opts.numLevels, opts.width, opts.height, depth );
 			glDeleteTextures( 1, (GLuint *)&texnum );
+			R_GLStateCache().NotifyTextureDeleted( texnum );
 			texnum = TEXTURE_NOT_LOADED;
 			return;
 		}
@@ -879,8 +912,16 @@ void idImage::AllocImage() {
 				const int h = Max( 1, opts.height >> level );
 				const int d = R_ImageLevelDepth( opts.textureType, depth, level );
 				if ( IsCompressed() ) {
+					const size_t sliceBytes = static_cast<size_t>( R_CompressedTextureSizeInBytes( opts.format, w, h ) );
+					const size_t levelBytes = sliceBytes * static_cast<size_t>( d );
+					if ( levelBytes == 0 || levelBytes > static_cast<size_t>( idMath::INT_MAX ) ) {
+						glDeleteTextures( 1, (GLuint *)&texnum );
+						R_GLStateCache().NotifyTextureDeleted( texnum );
+						texnum = TEXTURE_NOT_LOADED;
+						return;
+					}
 					glCompressedTexImage3D( target, level, internalFormat, w, h, d, 0,
-						R_CompressedTextureSizeInBytes( opts.format, w, h ) * d, NULL );
+						static_cast<GLsizei>( levelBytes ), NULL );
 				} else {
 					glTexImage3D( target, level, internalFormat, w, h, d, 0, dataFormat, dataType, NULL );
 				}
@@ -894,6 +935,7 @@ void idImage::AllocImage() {
 			common->Warning( "%s: OpenGL refused %dx%dx%d %s storage (0x%x)", GetName(), opts.width, opts.height, depth,
 				opts.textureType == TT_3D ? "volume" : "array", storageError );
 			glDeleteTextures( 1, (GLuint *)&texnum );
+			R_GLStateCache().NotifyTextureDeleted( texnum );
 			texnum = TEXTURE_NOT_LOADED;
 			return;
 		}
@@ -918,10 +960,6 @@ void idImage::AllocImage() {
 			h = w;
 		}
 		for ( int level = 0; level < opts.numLevels; level++ ) {
-
-			// clear out any previous error
-			GL_CheckErrors();
-
 			if ( IsCompressed() ) {
 				const int compressedSize = R_CompressedTextureSizeInBytes( opts.format, w, h );
 
@@ -951,8 +989,6 @@ void idImage::AllocImage() {
 				glTexImage2D( uploadTarget + side, level, internalFormat, w, h, 0, dataFormat, dataType, NULL );
 			}
 
-			GL_CheckErrors();
-
 			w = Max( 1, w >> 1 );
 			h = Max( 1, h >> 1 );
 		}
@@ -980,6 +1016,7 @@ void idImage::PurgeImage() {
 	InvalidateConsumedPolicy();
 	if ( texnum != TEXTURE_NOT_LOADED ) {
 		glDeleteTextures( 1, (GLuint *)&texnum );	// this should be the ONLY place it is ever called!
+		R_GLStateCache().NotifyTextureDeleted( texnum );
 		texnum = TEXTURE_NOT_LOADED;
 	}
 	// clear all the current binding caches, so the next bind will do a real one

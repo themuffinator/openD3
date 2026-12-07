@@ -875,6 +875,8 @@ static void VK_Device_DestroySwapchainObjects( void ) {
 	}
 	vkCtx.swapchainImageCount = 0;
 	vkCtx.swapchainTransferSrc = false;
+	vkCtx.swapchainTransferDst = false;
+	vkCtx.suboptimalUnchangedCheckMs = 0;
 
 	for ( int i = 0; i < VK_FRAMES_IN_FLIGHT; i++ ) {
 		if ( vkCtx.depthViews[ i ] != VK_NULL_HANDLE ) {
@@ -898,14 +900,28 @@ carried now so the Phase G stencil-shadow work needs no format churn.
 ====================
 */
 static bool VK_Device_CreateDepthImages( void ) {
+	static bool depthSupportsTransferSrc = true;
 	if ( vkCtx.depthFormat == VK_FORMAT_UNDEFINED ) {
 		const VkFormat candidates[ 2 ] = { VK_FORMAT_D24_UNORM_S8_UINT, VK_FORMAT_D32_SFLOAT_S8_UINT };
 		for ( int i = 0; i < 2; i++ ) {
 			VkFormatProperties props;
 			vkGetPhysicalDeviceFormatProperties( vkCtx.physicalDevice, candidates[ i ], &props );
-			if ( props.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT ) {
+			if ( ( props.optimalTilingFeatures & ( VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_FORMAT_FEATURE_TRANSFER_SRC_BIT ) )
+					== ( VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_FORMAT_FEATURE_TRANSFER_SRC_BIT ) ) {
 				vkCtx.depthFormat = candidates[ i ];
+				depthSupportsTransferSrc = true;
 				break;
+			}
+		}
+		if ( vkCtx.depthFormat == VK_FORMAT_UNDEFINED ) {
+			for ( int i = 0; i < 2; i++ ) {
+				VkFormatProperties props;
+				vkGetPhysicalDeviceFormatProperties( vkCtx.physicalDevice, candidates[ i ], &props );
+				if ( props.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT ) {
+					vkCtx.depthFormat = candidates[ i ];
+					depthSupportsTransferSrc = ( props.optimalTilingFeatures & VK_FORMAT_FEATURE_TRANSFER_SRC_BIT ) != 0;
+					break;
+				}
 			}
 		}
 		if ( vkCtx.depthFormat == VK_FORMAT_UNDEFINED ) {
@@ -927,7 +943,8 @@ static bool VK_Device_CreateDepthImages( void ) {
 		ici.arrayLayers = 1;
 		ici.samples = VK_SAMPLE_COUNT_1_BIT;
 		ici.tiling = VK_IMAGE_TILING_OPTIMAL;
-		ici.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+		ici.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
+			| ( depthSupportsTransferSrc ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0 );
 
 		VmaAllocationCreateInfo vaci;
 		memset( &vaci, 0, sizeof( vaci ) );
@@ -1293,7 +1310,7 @@ VK_Device_CreateSwapchain
 */
 static bool VK_Device_SelectPresentMode( int requestedInterval, bool strict, VkPresentModeKHR &selected ) {
 	VkPresentModeKHR presentMode = VK_PRESENT_MODE_FIFO_KHR;
-	if ( requestedInterval == 0 || ( strict && requestedInterval == -1 ) ) {
+	if ( requestedInterval == 0 || requestedInterval == -1 ) {
 		// The complete list, never a truncated or partial one: a mode beyond a
 		// fixed array must not read as unsupported.
 		uint32_t modes = 0;
@@ -1388,6 +1405,7 @@ static bool VK_Device_CreateSwapchainOnce( void ) {
 	}
 
 	VkExtent2D extent = caps.currentExtent;
+	vkCtx.surfaceExtentWindowDriven = extent.width == 0xFFFFFFFFu;
 	if ( extent.width == 0xFFFFFFFFu ) {
 		// surface size is window-driven; poll the engine window
 		renderModuleWindowInfo_t info;
@@ -1434,14 +1452,33 @@ static bool VK_Device_CreateSwapchainOnce( void ) {
 	sci.imageColorSpace = surfaceFormat.colorSpace;
 	sci.imageExtent = extent;
 	sci.imageArrayLayers = 1;
-	sci.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+	sci.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+	const bool transferDstSupported = ( caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT ) != 0;
+	if ( transferDstSupported ) {
+		sci.imageUsage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+	}
 	const bool transferSrcSupported = ( caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT ) != 0;
 	if ( transferSrcSupported ) {
 		sci.imageUsage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
 	}
 	sci.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
 	sci.preTransform = caps.currentTransform;
-	sci.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+	// Wayland and embedded compositors may not advertise OPAQUE; pick the first
+	// supported mode in preference order to satisfy VUID-VkSwapchainCreateInfoKHR-compositeAlpha-01280.
+	VkCompositeAlphaFlagBitsKHR compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+	static const VkCompositeAlphaFlagBitsKHR compositeAlphaOrder[] = {
+		VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,
+		VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR,
+		VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR,
+		VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR
+	};
+	for ( VkCompositeAlphaFlagBitsKHR candidate : compositeAlphaOrder ) {
+		if ( ( caps.supportedCompositeAlpha & candidate ) != 0 ) {
+			compositeAlpha = candidate;
+			break;
+		}
+	}
+	sci.compositeAlpha = compositeAlpha;
 	sci.presentMode = presentMode;
 	sci.clipped = VK_TRUE;
 	sci.oldSwapchain = vkCtx.swapchain;
@@ -1497,6 +1534,8 @@ static bool VK_Device_CreateSwapchainOnce( void ) {
 	VK_PresentTiming_Resume( newSwapchain );
 	vkCtx.presentMode = presentMode;
 	vkCtx.swapchainTransferSrc = transferSrcSupported;
+	vkCtx.swapchainTransferDst = transferDstSupported;
+	vkCtx.suboptimalUnchangedCheckMs = 0;
 
 	uint32_t count = 0;
 	if ( vkGetSwapchainImagesKHR( vkCtx.device, vkCtx.swapchain, &count, NULL ) != VK_SUCCESS || count == 0 ) {
@@ -1799,6 +1838,7 @@ static void VK_Device_SavePipelineCache( void ) {
 }
 
 void VK_Device_RecordPipelineCreation( uint64 microseconds ) {
+	vkCtx.lastPipelineCreationMs = Sys_Milliseconds();
 	vkCtx.pipelineCreationsSincePersist++;
 	vkCtx.pipelineCreateMicrosecondsSincePersist += microseconds;
 	vkCtx.pipelineCreateMaxMicrosecondsSincePersist =
@@ -1824,10 +1864,38 @@ void VK_Device_PersistPipelineCache( const char *reason ) {
 		vkCtx.pipelineSlowCreationsSincePersist,
 		static_cast<double>( VK_PIPELINE_SLOW_CREATE_US ) / 1000.0 );
 	VK_Device_SavePipelineCache();
+	vkCtx.lastPipelineCachePersistMs = Sys_Milliseconds();
 	vkCtx.pipelineCreationsSincePersist = 0;
 	vkCtx.pipelineCreateMicrosecondsSincePersist = 0;
 	vkCtx.pipelineCreateMaxMicrosecondsSincePersist = 0;
 	vkCtx.pipelineSlowCreationsSincePersist = 0;
+}
+
+/*
+====================
+VK_Device_CheckpointPipelineCache
+
+The blob used to be written only at shutdown and before a level load, so a
+session that was killed (how Android and iOS end an app) lost every pipeline
+its last map compiled, and the next launch compiled them again mid-play. Wait
+for a few quiet seconds so a burst of compiles is written once, not once per
+pipeline. From openD3-ios, which checkpointed every 600 frames on the render
+thread; this runs on the main thread with the render thread joined.
+====================
+*/
+static const int VK_PIPELINE_CACHE_QUIET_MS = 3000;
+static const int VK_PIPELINE_CACHE_CHECKPOINT_MS = 30000;
+
+void VK_Device_CheckpointPipelineCache( void ) {
+	if ( vkCtx.pipelineCreationsSincePersist <= 0 ) {
+		return;
+	}
+	const int now = Sys_Milliseconds();
+	if ( now - vkCtx.lastPipelineCreationMs < VK_PIPELINE_CACHE_QUIET_MS
+			|| now - vkCtx.lastPipelineCachePersistMs < VK_PIPELINE_CACHE_CHECKPOINT_MS ) {
+		return;
+	}
+	VK_Device_PersistPipelineCache( "since the last checkpoint" );
 }
 
 void VK_Device_PrintPipelineInfo( void ) {
@@ -1859,11 +1927,24 @@ bool VK_Device_DrawableSize( int &width, int &height ) {
 
 bool VK_Device_SurfaceExtentChanged( void ) {
 	if ( !vkCtx.initialized || vkCtx.surface == VK_NULL_HANDLE ) return false;
+	// Wayland surfaces report currentExtent 0xFFFFFFFF and are reconciled by the
+	// swap-time window poll (VulkanWindowReconcile.h). Skip the synchronous WSI
+	// capability query on every VK_SUBOPTIMAL_KHR present (e.g. fractional scaling).
+	if ( vkCtx.surfaceExtentWindowDriven ) return false;
+	const int nowMs = Sys_Milliseconds();
+	if ( vkCtx.suboptimalUnchangedCheckMs != 0 && ( nowMs - vkCtx.suboptimalUnchangedCheckMs ) < 250 ) {
+		return false;
+	}
 	VkSurfaceCapabilitiesKHR caps;
 	if ( vkGetPhysicalDeviceSurfaceCapabilitiesKHR( vkCtx.physicalDevice, vkCtx.surface, &caps ) != VK_SUCCESS ) return true;
-	if ( caps.currentExtent.width == 0xFFFFFFFFu ) return false;	// window-driven; the swap-time poll owns it
-	return caps.currentExtent.width != vkCtx.swapchainExtent.width
+	if ( caps.currentExtent.width == 0xFFFFFFFFu ) {
+		vkCtx.surfaceExtentWindowDriven = true;
+		return false;	// window-driven; the swap-time poll owns it
+	}
+	const bool changed = caps.currentExtent.width != vkCtx.swapchainExtent.width
 		|| caps.currentExtent.height != vkCtx.swapchainExtent.height;
+	vkCtx.suboptimalUnchangedCheckMs = changed ? 0 : ( nowMs != 0 ? nowMs : 1 );
+	return changed;
 }
 
 /*
@@ -2280,6 +2361,30 @@ bool VK_Device_Init( const renderWindowServices_s *windowServices, uint32_t firs
 	vkCtx.graphicsQueueFamily = selected.queueFamily;
 	vkCtx.graphicsTimestampValidBits = selected.timestampValidBits;
 	vkCtx.deviceProperties = selected.properties;
+	{
+		VkPhysicalDeviceMemoryProperties memProps;
+		vkGetPhysicalDeviceMemoryProperties( vkCtx.physicalDevice, &memProps );
+		VkDeviceSize maxHostVisibleDeviceLocal = 0;
+		for ( uint32_t i = 0; i < memProps.memoryTypeCount; ++i ) {
+			const VkMemoryPropertyFlags flags = memProps.memoryTypes[ i ].propertyFlags;
+			if ( ( flags & ( VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT ) )
+					== ( VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT ) ) {
+				const uint32_t heapIndex = memProps.memoryTypes[ i ].heapIndex;
+				if ( heapIndex < memProps.memoryHeapCount
+						&& memProps.memoryHeaps[ heapIndex ].size > maxHostVisibleDeviceLocal ) {
+					maxHostVisibleDeviceLocal = memProps.memoryHeaps[ heapIndex ].size;
+				}
+			}
+		}
+		// Discrete GPUs without Resizable BAR expose at most a ~214-256 MiB
+		// host-visible VRAM window; UMA / ReBAR GPUs expose > 512 MiB.
+		vkCtx.largeHostVisibleDeviceLocal =
+				vkCtx.deviceProperties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU
+				|| maxHostVisibleDeviceLocal > ( 512ull << 20 );
+		common->Printf( "Vulkan: host-visible device-local heap %.0f MiB (%s)\n",
+				(double)maxHostVisibleDeviceLocal / ( 1024.0 * 1024.0 ),
+				vkCtx.largeHostVisibleDeviceLocal ? "large/ReBAR/UMA" : "small-BAR/staged" );
+	}
 	common->Printf( "Vulkan: device %u '%s' (queue family %u, timestampValidBits=%u, timestampPeriod=%.6fns)\n",
 			selected.index, vkCtx.deviceProperties.deviceName, selected.queueFamily,
 			selected.timestampValidBits, vkCtx.deviceProperties.limits.timestampPeriod );
@@ -2340,7 +2445,7 @@ bool VK_Device_Init( const renderWindowServices_s *windowServices, uint32_t firs
 	// enabled when they advertise it, and their optional subset features read
 	// back through the chained feature struct. Native drivers advertise neither,
 	// and every portability capability then stays at its permissive default.
-	const char *deviceExtensions[ 12 ];
+	const char *deviceExtensions[ 24 ];
 	uint32_t deviceExtensionCount = 0;
 	deviceExtensions[ deviceExtensionCount++ ] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
 #if defined( VK_USE_PLATFORM_WIN32_KHR )
@@ -2357,16 +2462,23 @@ bool VK_Device_Init( const renderWindowServices_s *windowServices, uint32_t firs
 			: "left to the driver (no VK_EXT_full_screen_exclusive)" );
 #endif
 	// A point shadow cube is drawn as one six-layer target where the caster
-	// vertex shader may name the layer (r_shadowMapPointLayered). Enabling
-	// the extension enables both of its features; without it the cube keeps
-	// one rendering scope a face.
+	// vertex shader may name the layer (r_shadowMapPointLayered). Prefer the
+	// extension when present, and also accept Vulkan 1.2 core shaderOutputLayer
+	// for drivers (Linux Mesa/portability) that expose core 1.2 without the EXT.
 	vkCtx.shaderViewportIndexLayer = selected.hasShaderViewportIndexLayer;
 	if ( vkCtx.shaderViewportIndexLayer ) {
 		deviceExtensions[ deviceExtensionCount++ ] = VK_EXT_SHADER_VIEWPORT_INDEX_LAYER_EXTENSION_NAME;
 	}
-	common->Printf( "Vulkan: point shadow cubes %s\n", vkCtx.shaderViewportIndexLayer
-			? "draw as one layered target (VK_EXT_shader_viewport_index_layer)"
-			: "draw one face at a time (no VK_EXT_shader_viewport_index_layer)" );
+	const bool enableCoreShaderOutputLayer = !vkCtx.shaderViewportIndexLayer && selected.hasShaderOutputLayer;
+	if ( enableCoreShaderOutputLayer ) {
+		vkCtx.shaderViewportIndexLayer = true;
+	}
+	common->Printf( "Vulkan: point shadow cubes %s\n",
+			selected.hasShaderViewportIndexLayer
+				? "draw as one layered target (VK_EXT_shader_viewport_index_layer)"
+				: enableCoreShaderOutputLayer
+					? "draw as one layered target (Vulkan 1.2 shaderOutputLayer)"
+					: "draw one face at a time (no shaderOutputLayer)" );
 	// HDR10 mastering metadata for an HDR swapchain (VK-08); optional, the
 	// colour space alone already selects the display's HDR mode.
 	vkCtx.hdrMetadata = vkCtx.swapchainColorspace && selected.hasHdrMetadata;
@@ -2434,9 +2546,114 @@ bool VK_Device_Init( const renderWindowServices_s *windowServices, uint32_t firs
 				portabilityFeatures.imageViewFormatSwizzle == VK_TRUE;
 		vkCtx.portabilityMutableComparisonSamplers =
 				portabilityFeatures.mutableComparisonSamplers == VK_TRUE;
-		common->Printf( "Vulkan: portability subset active (imageViewFormatSwizzle=%d mutableComparisonSamplers=%d)\n",
+		vkCtx.portabilitySamplerMipLodBias =
+				portabilityFeatures.samplerMipLodBias == VK_TRUE;
+		common->Printf( "Vulkan: portability subset active (imageViewFormatSwizzle=%d mutableComparisonSamplers=%d samplerMipLodBias=%d)\n",
 				vkCtx.portabilityImageViewFormatSwizzle ? 1 : 0,
-				vkCtx.portabilityMutableComparisonSamplers ? 1 : 0 );
+				vkCtx.portabilityMutableComparisonSamplers ? 1 : 0,
+				vkCtx.portabilitySamplerMipLodBias ? 1 : 0 );
+	}
+
+	VkPhysicalDeviceVulkan12Features features12;
+	memset( &features12, 0, sizeof( features12 ) );
+	features12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+	features12.shaderOutputLayer = enableCoreShaderOutputLayer ? VK_TRUE : VK_FALSE;
+
+	// Vulkan ray tracing (RT-01 / RT-02): strictly optional at logical device
+	// creation; devices without these extensions stay unaffected.
+	VkPhysicalDeviceAccelerationStructureFeaturesKHR accelFeatures;
+	memset( &accelFeatures, 0, sizeof( accelFeatures ) );
+	accelFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
+	VkPhysicalDeviceRayQueryFeaturesKHR rayQueryFeatures;
+	memset( &rayQueryFeatures, 0, sizeof( rayQueryFeatures ) );
+	rayQueryFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR;
+	bool enableRayTracing = false;
+	idStr::Copynz( vkCtx.rayTracingUnavailableReason, "not probed", sizeof( vkCtx.rayTracingUnavailableReason ) );
+	if ( !selected.hasBufferDeviceAddress ) {
+		idStr::Copynz( vkCtx.rayTracingUnavailableReason, "GPU lacks Vulkan 1.2 bufferDeviceAddress", sizeof( vkCtx.rayTracingUnavailableReason ) );
+	} else if ( !selected.hasDescriptorIndexing ) {
+		idStr::Copynz( vkCtx.rayTracingUnavailableReason, "GPU lacks Vulkan 1.2 descriptorIndexing update-after-bind", sizeof( vkCtx.rayTracingUnavailableReason ) );
+	} else if ( !selected.hasScalarBlockLayout ) {
+		idStr::Copynz( vkCtx.rayTracingUnavailableReason, "GPU lacks Vulkan 1.2 scalarBlockLayout", sizeof( vkCtx.rayTracingUnavailableReason ) );
+	} else if ( !selected.hasAccelerationStructure || !selected.hasDeferredHostOperations || !selected.hasRayQuery ) {
+		idStr::Copynz( vkCtx.rayTracingUnavailableReason, "GPU lacks VK_KHR_acceleration_structure / VK_KHR_ray_query", sizeof( vkCtx.rayTracingUnavailableReason ) );
+	} else {
+		accelFeatures.pNext = &rayQueryFeatures;
+		VkPhysicalDeviceFeatures2 rtQuery;
+		memset( &rtQuery, 0, sizeof( rtQuery ) );
+		rtQuery.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+		rtQuery.pNext = &accelFeatures;
+		vkGetPhysicalDeviceFeatures2( vkCtx.physicalDevice, &rtQuery );
+		accelFeatures.pNext = NULL;
+		rayQueryFeatures.pNext = NULL;
+		if ( accelFeatures.accelerationStructure == VK_TRUE && rayQueryFeatures.rayQuery == VK_TRUE ) {
+			VkPhysicalDeviceAccelerationStructurePropertiesKHR asProps;
+			memset( &asProps, 0, sizeof( asProps ) );
+			asProps.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR;
+			VkPhysicalDeviceDescriptorIndexingProperties diProps;
+			memset( &diProps, 0, sizeof( diProps ) );
+			diProps.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_PROPERTIES;
+			asProps.pNext = &diProps;
+			VkPhysicalDeviceProperties2 rtPropsQuery;
+			memset( &rtPropsQuery, 0, sizeof( rtPropsQuery ) );
+			rtPropsQuery.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+			rtPropsQuery.pNext = &asProps;
+			vkGetPhysicalDeviceProperties2( vkCtx.physicalDevice, &rtPropsQuery );
+			vkCtx.rtMinScratchAlignment = Max( 16u, asProps.minAccelerationStructureScratchOffsetAlignment );
+			vkCtx.rtMaxInstanceCount = asProps.maxInstanceCount;
+			vkCtx.rtMaxPrimitiveCount = asProps.maxPrimitiveCount;
+			uint32_t maxBindless = Min( (uint32_t)4096u, diProps.maxDescriptorSetUpdateAfterBindSampledImages );
+			maxBindless = Min( maxBindless, diProps.maxPerStageDescriptorUpdateAfterBindSampledImages );
+			maxBindless = Min( maxBindless, diProps.maxPerStageDescriptorUpdateAfterBindSamplers );
+			// The RT scene descriptor set currently shares binding 10 (combined
+			// image sampler array) with a dynamic UBO without UPDATE_AFTER_BIND,
+			// so honor non-UAB per-stage and per-set sampler/sampled-image limits too.
+			const uint32_t reservedSamplers = 16u;
+			const uint32_t nonUabCap = Min(
+				Min( vkCtx.deviceProperties.limits.maxPerStageDescriptorSamplers,
+					vkCtx.deviceProperties.limits.maxPerStageDescriptorSampledImages ),
+				Min( vkCtx.deviceProperties.limits.maxDescriptorSetSamplers,
+					vkCtx.deviceProperties.limits.maxDescriptorSetSampledImages ) );
+			if ( nonUabCap > reservedSamplers ) {
+				maxBindless = Min( maxBindless, nonUabCap - reservedSamplers );
+			} else {
+				maxBindless = 0u;
+			}
+			vkCtx.rtMaxBindlessImages = maxBindless;
+			if ( vkCtx.rtMaxBindlessImages >= 512u ) {
+				enableRayTracing = true;
+				accelFeatures.accelerationStructureCaptureReplay = VK_FALSE;
+				accelFeatures.accelerationStructureIndirectBuild = VK_FALSE;
+				accelFeatures.accelerationStructureHostCommands = VK_FALSE;
+				accelFeatures.descriptorBindingAccelerationStructureUpdateAfterBind = VK_FALSE;
+				features12.bufferDeviceAddress = VK_TRUE;
+				features12.descriptorIndexing = VK_TRUE;
+				features12.runtimeDescriptorArray = VK_TRUE;
+				features12.descriptorBindingPartiallyBound = VK_TRUE;
+				features12.descriptorBindingSampledImageUpdateAfterBind = VK_TRUE;
+				features12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
+				features12.scalarBlockLayout = VK_TRUE;
+				deviceExtensions[ deviceExtensionCount++ ] = VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME;
+				deviceExtensions[ deviceExtensionCount++ ] = VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME;
+				deviceExtensions[ deviceExtensionCount++ ] = VK_KHR_RAY_QUERY_EXTENSION_NAME;
+				vkCtx.rayTracingPipelineSupported = selected.hasRayTracingPipeline;
+				vkCtx.rayTracingMaintenance1Supported = selected.hasRayTracingMaintenance1;
+				vkCtx.rayTracingPositionFetchSupported = selected.hasRayTracingPositionFetch;
+				idStr::Copynz( vkCtx.rayTracingUnavailableReason, "available", sizeof( vkCtx.rayTracingUnavailableReason ) );
+			} else {
+				idStr::Copynz( vkCtx.rayTracingUnavailableReason, "GPU bindless sampled-image limit is below 512", sizeof( vkCtx.rayTracingUnavailableReason ) );
+			}
+		} else {
+			idStr::Copynz( vkCtx.rayTracingUnavailableReason, "GPU reported accelerationStructure/rayQuery feature disabled", sizeof( vkCtx.rayTracingUnavailableReason ) );
+		}
+	}
+	const bool enableFeatures12 = enableCoreShaderOutputLayer || enableRayTracing;
+	if ( enableFeatures12 && selected.hasShaderViewportIndexLayer ) {
+		// VUID-VkDeviceCreateInfo-ppEnabledExtensionNames-02835: when
+		// VK_EXT_shader_viewport_index_layer is enabled alongside Vulkan12Features,
+		// both Vulkan 1.2 feature bits must also be VK_TRUE.
+		features12.shaderOutputViewportIndex = VK_TRUE;
+		features12.shaderOutputLayer = VK_TRUE;
 	}
 
 	VkPhysicalDeviceVulkan13Features features13;
@@ -2444,6 +2661,15 @@ bool VK_Device_Init( const renderWindowServices_s *windowServices, uint32_t firs
 	features13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
 	features13.dynamicRendering = VK_TRUE;
 	features13.synchronization2 = VK_TRUE;
+	if ( enableFeatures12 ) {
+		features12.pNext = &features13;
+	}
+	void *tailPNext = NULL;
+	if ( enableRayTracing ) {
+		accelFeatures.pNext = &rayQueryFeatures;
+		rayQueryFeatures.pNext = NULL;
+		tailPNext = &accelFeatures;
+	}
 
 	// r_vkPresentTiming: present ids and waits, chained after the 1.3 features
 	VkPhysicalDevicePresentIdFeaturesKHR presentIdFeatures;
@@ -2466,14 +2692,17 @@ bool VK_Device_Init( const renderWindowServices_s *windowServices, uint32_t firs
 		if ( presentTiming ) {
 			deviceExtensions[ deviceExtensionCount++ ] = VK_KHR_PRESENT_ID_EXTENSION_NAME;
 			deviceExtensions[ deviceExtensionCount++ ] = VK_KHR_PRESENT_WAIT_EXTENSION_NAME;
-			features13.pNext = &presentIdFeatures;
+			presentWaitFeatures.pNext = tailPNext;
+			tailPNext = &presentIdFeatures;
 		}
 		common->Printf( "Vulkan: presented-frame timing %s\n", presentTiming ? "enabled (VK_KHR_present_wait)" : "unavailable on this device" );
 	}
+	features13.pNext = tailPNext;
+	void *coreFeaturesChain = enableFeatures12 ? (void *)&features12 : (void *)&features13;
 	if ( vkCtx.portabilitySubset ) {
 		// the subset feature struct must stay chained on device creation so the
 		// implementation sees which optional behaviors the app relies on
-		portabilityFeatures.pNext = &features13;
+		portabilityFeatures.pNext = coreFeaturesChain;
 	}
 
 	// Base features: anisotropic filtering for the sampler cache, depth clamp
@@ -2488,8 +2717,9 @@ bool VK_Device_Init( const renderWindowServices_s *windowServices, uint32_t firs
 	// leaves every optional portability behavior DISABLED, so the queried struct
 	// (which already carries what the implementation supports) is chained ahead
 	// of the 1.3 features to enable them back.
-	features2.pNext = vkCtx.portabilitySubset ? (void *)&portabilityFeatures : (void *)&features13;
+	features2.pNext = vkCtx.portabilitySubset ? (void *)&portabilityFeatures : coreFeaturesChain;
 	features2.features.samplerAnisotropy = supported.samplerAnisotropy;
+	vkCtx.samplerAnisotropySupported = supported.samplerAnisotropy == VK_TRUE;
 	features2.features.depthClamp = supported.depthClamp;
 	features2.features.depthBounds = supported.depthBounds;
 	features2.features.pipelineStatisticsQuery = supported.pipelineStatisticsQuery && r_vkGpuPipelineStatistics.GetBool();
@@ -2531,6 +2761,37 @@ bool VK_Device_Init( const renderWindowServices_s *windowServices, uint32_t firs
 	}
 	common->Printf( "Vulkan: clip-space depth %s\n", depthClipControl
 			? "[-1, 1] (VK_EXT_depth_clip_control)" : "[0, 1] (remapped projections)" );
+
+	// Every pipeline takes depth test enable, depth write enable, compare op,
+	// cull mode, front face and stencil op as core 1.3 dynamic state, which
+	// needs no feature. RADV still compiles a fragment shader that writes
+	// gl_FragDepth under a dynamic depth test with a separate epilog (the
+	// portal-sky mask and both shadow casters), but it creates the device's
+	// epilog cache only when extendedDynamicState (or graphics pipeline
+	// libraries, shader objects, some EDS3 features) is enabled. Without it
+	// the first such draw dereferences a NULL cache (Mesa 26.3.1, #267).
+	// Enabling the feature changes nothing else: the same core entry points
+	// are called either way.
+	VkPhysicalDeviceExtendedDynamicStateFeaturesEXT extendedDynamicStateFeatures;
+	memset( &extendedDynamicStateFeatures, 0, sizeof( extendedDynamicStateFeatures ) );
+	extendedDynamicStateFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT;
+	bool extendedDynamicState = false;
+	if ( selected.hasExtendedDynamicState ) {
+		VkPhysicalDeviceFeatures2 extendedDynamicStateQuery;
+		memset( &extendedDynamicStateQuery, 0, sizeof( extendedDynamicStateQuery ) );
+		extendedDynamicStateQuery.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+		extendedDynamicStateQuery.pNext = &extendedDynamicStateFeatures;
+		vkGetPhysicalDeviceFeatures2( vkCtx.physicalDevice, &extendedDynamicStateQuery );
+		extendedDynamicStateFeatures.pNext = NULL;
+		extendedDynamicState = extendedDynamicStateFeatures.extendedDynamicState == VK_TRUE;
+	}
+	if ( extendedDynamicState ) {
+		deviceExtensions[ deviceExtensionCount++ ] = VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME;
+		extendedDynamicStateFeatures.pNext = features2.pNext;
+		features2.pNext = &extendedDynamicStateFeatures;
+	}
+	common->Printf( "Vulkan: extended dynamic state feature %s\n", extendedDynamicState
+			? "enabled (VK_EXT_extended_dynamic_state)" : "unavailable (core 1.3 dynamic state only)" );
 	vkCtx.depthBoundsSupported = supported.depthBounds == VK_TRUE;
 	vkCtx.textureCompressionBCSupported = supported.textureCompressionBC == VK_TRUE;
 	vkCtx.wideLinesSupported = supported.wideLines == VK_TRUE;
@@ -2558,6 +2819,29 @@ bool VK_Device_Init( const renderWindowServices_s *windowServices, uint32_t firs
 	}
 	volkLoadDevice( vkCtx.device );
 	vkCtx.depthClipNegativeOneToOne = depthClipControl;
+	vkCtx.bufferDeviceAddressEnabled = enableRayTracing;
+	vkCtx.descriptorIndexingEnabled = enableRayTracing;
+	vkCtx.scalarBlockLayoutEnabled = enableRayTracing;
+	vkCtx.rayTracingSupported = enableRayTracing
+			&& vkCreateAccelerationStructureKHR != NULL
+			&& vkDestroyAccelerationStructureKHR != NULL
+			&& vkGetAccelerationStructureBuildSizesKHR != NULL
+			&& vkGetAccelerationStructureDeviceAddressKHR != NULL
+			&& vkCmdBuildAccelerationStructuresKHR != NULL
+			&& vkCmdCopyAccelerationStructureKHR != NULL
+			&& vkCmdWriteAccelerationStructuresPropertiesKHR != NULL;
+	if ( enableRayTracing && !vkCtx.rayTracingSupported ) {
+		idStr::Copynz( vkCtx.rayTracingUnavailableReason, "Vulkan loader did not resolve acceleration-structure entry points", sizeof( vkCtx.rayTracingUnavailableReason ) );
+	}
+	if ( vkCtx.rayTracingSupported ) {
+		common->Printf( "Vulkan: ray tracing ready (VK_KHR_acceleration_structure, VK_KHR_ray_query, scratchAlign=%u, maxInstances=%llu, bindless=%u, rtPipeline=%d)\n",
+				vkCtx.rtMinScratchAlignment,
+				static_cast<unsigned long long>( vkCtx.rtMaxInstanceCount ),
+				vkCtx.rtMaxBindlessImages,
+				vkCtx.rayTracingPipelineSupported ? 1 : 0 );
+	} else {
+		common->Printf( "Vulkan: ray tracing unavailable (%s)\n", vkCtx.rayTracingUnavailableReason );
+	}
 	if ( presentTiming && vkWaitForPresentKHR != NULL ) {
 		VK_PresentTiming_Start( vkCtx.device );
 	}
@@ -2603,6 +2887,9 @@ bool VK_Device_Init( const renderWindowServices_s *windowServices, uint32_t firs
 		aci.vulkanApiVersion = VK_API_VERSION_1_3;
 		if ( vkCtx.memoryBudgetEnabled ) {
 			aci.flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
+		}
+		if ( vkCtx.bufferDeviceAddressEnabled ) {
+			aci.flags |= VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
 		}
 		if ( vmaCreateAllocator( &aci, &vkCtx.allocator ) != VK_SUCCESS ) {
 			common->Warning( "Vulkan: VMA allocator creation failed" );
@@ -2672,6 +2959,8 @@ void VK_Device_Shutdown( void ) {
 	VK_PresentTiming_Stop();
 	if ( vkCtx.device != VK_NULL_HANDLE ) {
 		vkDeviceWaitIdle( vkCtx.device );
+		extern void VK_GpuFrameTiming_Shutdown( void );
+		VK_GpuFrameTiming_Shutdown();
 	}
 	if ( vkCtx.pipelineCache != VK_NULL_HANDLE ) {
 		VK_Device_PersistPipelineCache( "this session" );
@@ -2797,6 +3086,20 @@ void VK_Device_WaitUploadBatch( void ) {
 	vkCtx.uploadBatchCompletedSerial = completedBatch;
 }
 
+void VK_Device_PollUploadBatch( void ) {
+	R_RenderThread_Sync( "device" );
+	if ( !vkCtx.uploadBatchInFlight || vkCtx.presentationBlocked ) {
+		return;
+	}
+	const VkResult status = vkGetFenceStatus( vkCtx.device, vkCtx.uploadFence );
+	if ( status == VK_NOT_READY ) {
+		return;
+	}
+	// Signaled (VK_SUCCESS) or error (e.g. VK_ERROR_DEVICE_LOST): hand off to
+	// WaitUploadBatch so retirement or presentation latching runs in one place.
+	VK_Device_WaitUploadBatch();
+}
+
 void VK_Device_FlushUploadBatch( void ) {
 	R_RenderThread_Sync( "device" );
 	if ( !vkCtx.uploadBatchOpen || vkCtx.presentationBlocked ) {
@@ -2905,13 +3208,18 @@ void VK_Device_DeferDestroy( VkImage image, VkImageView view, VkBuffer buffer, V
 }
 
 void VK_Device_FlushDeferredDestroys( int slot ) {
-	// an upload batch that is still open has recorded copies into images this
-	// slot may be about to release; the slot fence does not cover it, because
-	// it is only submitted with the next frame. Submit and retire it first.
-	if ( vkCtx.uploadBatchOpen && ( vkCtx.numDeferredDestroys[ slot ] > 0
-			|| vkDeferredDestroyOverflow[ slot ].Num() > 0 ) ) {
-		VK_Device_FlushUploadBatch();
-		VK_Device_WaitUploadBatch();
+	// An open or still-in-flight upload batch may reference images this slot
+	// is about to release; the slot fence does not cover it, because an open
+	// batch is not submitted yet and a polled in-flight batch may still be
+	// executing on the GPU. Submit and retire it before destroying anything.
+	if ( vkCtx.numDeferredDestroys[ slot ] > 0
+			|| vkDeferredDestroyOverflow[ slot ].Num() > 0 ) {
+		if ( vkCtx.uploadBatchOpen ) {
+			VK_Device_FlushUploadBatch();
+		}
+		if ( vkCtx.uploadBatchInFlight ) {
+			VK_Device_WaitUploadBatch();
+		}
 	}
 	const int fixedCount = vkCtx.numDeferredDestroys[ slot ];
 	for ( int i = 0; i < fixedCount + vkDeferredDestroyOverflow[ slot ].Num(); i++ ) {

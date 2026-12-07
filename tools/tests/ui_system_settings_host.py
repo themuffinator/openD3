@@ -5,6 +5,7 @@ Uses the real host implementation, presentation codec and UTF-8 validation with
 counted CVar/SDL doubles. No engine, display or input-device operation is run.
 """
 from pathlib import Path
+import json
 import os
 import re
 import shutil

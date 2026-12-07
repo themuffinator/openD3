@@ -34,6 +34,10 @@ If you have questions concerning this license or the applicable additional terms
 
 static idCVar r_decalFadeEarlyOut( "r_decalFadeEarlyOut", "1", CVAR_RENDERER | CVAR_BOOL,
 	"skip the per-view faded-decal pass for a decal with nothing to remove yet; 0 runs the pass on every decal, for comparison" );
+static idCVar r_decalFrustumCull( "r_decalFrustumCull", "1", CVAR_RENDERER | CVAR_BOOL,
+	"frustum-cull individual world/entity decal batches before allocating draw geometry; 0 submits every decal on a visible entity, for comparison" );
+static idCVar r_decalColorCache( "r_decalColorCache", "1", CVAR_RENDERER | CVAR_BOOL,
+	"cache evaluated per-stage decal fade colors while view time is unchanged (non-tic frames and subviews); 0 re-evaluates every view, for comparison" );
 
 namespace {
 
@@ -144,7 +148,12 @@ idRenderModelDecal::idRenderModelDecal( void ) {
 	material = NULL;
 	nextDecal = NULL;
 	compacted = false;
+	boundsValid = false;
 	oldestIndexStartTime = 0.0f;
+	cachedColorsValid = false;
+	cachedColorTime = 0;
+	cachedColorShaderTime = 0.0f;
+	cachedColorStages = 0;
 }
 
 /*
@@ -186,6 +195,9 @@ bool idRenderModelDecal::CreateProjectionInfo( decalProjectionInfo_t &info, cons
 		return false;
 	}
 
+	if ( material == NULL ) {
+		return false;
+	}
 	assert( material != NULL );
 
 	info.projectionOrigin = projectionOrigin;
@@ -255,12 +267,18 @@ bool idRenderModelDecal::CreateProjectionInfo( decalProjectionInfo_t &info, cons
 	d1.t = c.t - a.t;
 
 	texArea = ( d0[3] * d1[4] ) - ( d0[4] * d1[3] );
+	if ( !std::isfinite( texArea ) || idMath::Fabs( texArea ) < 1e-12f ) {
+		return false;
+	}
 	inva = 1.0f / texArea;
 
     temp[0] = ( d0[0] * d1[4] - d0[4] * d1[0] ) * inva;
     temp[1] = ( d0[1] * d1[4] - d0[4] * d1[1] ) * inva;
     temp[2] = ( d0[2] * d1[4] - d0[4] * d1[2] ) * inva;
 	len = temp.Normalize();
+	if ( !std::isfinite( len ) || len < 1e-12f ) {
+		return false;
+	}
 	info.textureAxis[0].Normal() = temp * ( 1.0f / len );
 	info.textureAxis[0][3] = winding[0].s - ( winding[0].ToVec3() * info.textureAxis[0].Normal() );
 
@@ -268,6 +286,9 @@ bool idRenderModelDecal::CreateProjectionInfo( decalProjectionInfo_t &info, cons
     temp[1] = ( d0[3] * d1[1] - d0[1] * d1[3] ) * inva;
     temp[2] = ( d0[3] * d1[2] - d0[2] * d1[3] ) * inva;
 	len = temp.Normalize();
+	if ( !std::isfinite( len ) || len < 1e-12f ) {
+		return false;
+	}
 	info.textureAxis[1].Normal() = temp * ( 1.0f / len );
 	info.textureAxis[1][3] = winding[0].t - ( winding[0].ToVec3() * info.textureAxis[1].Normal() );
 
@@ -312,18 +333,49 @@ void idRenderModelDecal::AddWinding( const idWinding &w, const idMaterial *decal
 	int i;
 	float invFadeDepth, fade;
 	const int windingPointCount = w.GetNumPoints();
+	if ( decalMaterial == NULL || windingPointCount < 3 ) {
+		return;
+	}
 
-	if ( ( material == NULL || material == decalMaterial ) &&
-			tri.numVerts + windingPointCount < MAX_DECAL_VERTS &&
-				tri.numIndexes + ( windingPointCount - 2 ) * 3 < MAX_DECAL_INDEXES ) {
+	// A clipped winding can exceed a single decal's vertex/index budget (up to 64
+	// points on idFixedWinding vs 21 max points per decal). Split oversized fans
+	// into bounded chunks so we never recurse infinitely on empty nextDecals.
+	const int maxSingleWindingPoints = Min( MAX_DECAL_VERTS - 1, ( ( MAX_DECAL_INDEXES - 1 ) / 3 ) + 2 );
+	if ( windingPointCount > maxSingleWindingPoints ) {
+		for ( int start = 1; start + 1 < windingPointCount; start += ( maxSingleWindingPoints - 2 ) ) {
+			const int end = Min( start + maxSingleWindingPoints - 2, windingPointCount - 1 );
+			idFixedWinding chunk;
+			chunk.AddPoint( w[0] );
+			for ( int p = start; p <= end; p++ ) {
+				chunk.AddPoint( w[p] );
+			}
+			AddWinding( chunk, decalMaterial, fadePlanes, fadeDepth, startTime );
+		}
+		return;
+	}
 
-		material = decalMaterial;
-		compacted = false;
+	const int neededIndexes = ( windingPointCount - 2 ) * 3;
+	idRenderModelDecal *decal = this;
+	while ( !( ( decal->material == NULL || decal->material == decalMaterial ) &&
+			decal->tri.numVerts + windingPointCount < MAX_DECAL_VERTS &&
+			decal->tri.numIndexes + neededIndexes < MAX_DECAL_INDEXES ) ) {
+		if ( !decal->nextDecal ) {
+			decal->nextDecal = idRenderModelDecal::Alloc();
+		}
+		decal = decal->nextDecal;
+	}
 
-		// add to this decal
-		invFadeDepth = -1.0f / fadeDepth;
+	decal->material = decalMaterial;
+	decal->compacted = false;
+	decal->boundsValid = false;
+	decal->cachedColorsValid = false;
 
-		for ( i = 0; i < windingPointCount; i++ ) {
+	// add to this decal
+	const bool validFadeDepth = std::isfinite( fadeDepth ) && idMath::Fabs( fadeDepth ) > 1e-6f;
+	invFadeDepth = validFadeDepth ? ( -1.0f / fadeDepth ) : 0.0f;
+
+	for ( i = 0; i < windingPointCount; i++ ) {
+		if ( validFadeDepth ) {
 			fade = fadePlanes[0].Distance( w[i].ToVec3() ) * invFadeDepth;
 			if ( fade < 0.0f ) {
 				fade = fadePlanes[1].Distance( w[i].ToVec3() ) * invFadeDepth;
@@ -334,38 +386,32 @@ void idRenderModelDecal::AddWinding( const idWinding &w, const idMaterial *decal
 				fade = 1.0f;
 			}
 			fade = 1.0f - fade;
-			vertDepthFade[tri.numVerts + i] = fade;
-			vertLifeSpan[tri.numVerts + i] = 0.0f;
-			tri.verts[tri.numVerts + i].Clear();
-			tri.verts[tri.numVerts + i].xyz = w[i].ToVec3();
-			tri.verts[tri.numVerts + i].st[0] = w[i].s;
-			tri.verts[tri.numVerts + i].st[1] = w[i].t;
-			tri.verts[tri.numVerts + i].color[0] = 255;
-			tri.verts[tri.numVerts + i].color[1] = 255;
-			tri.verts[tri.numVerts + i].color[2] = 255;
-			tri.verts[tri.numVerts + i].color[3] = 255;
+		} else {
+			fade = 1.0f;
 		}
-		for ( i = 2; i < windingPointCount; i++ ) {
-			tri.indexes[tri.numIndexes + 0] = tri.numVerts;
-			tri.indexes[tri.numIndexes + 1] = tri.numVerts + i - 1;
-			tri.indexes[tri.numIndexes + 2] = tri.numVerts + i;
-			indexStartTime[tri.numIndexes] =
-			indexStartTime[tri.numIndexes + 1] =
-			indexStartTime[tri.numIndexes + 2] = (float)startTime;
-			tri.numIndexes += 3;
-		}
-		tri.numVerts += windingPointCount;
-		tri.tangentsCalculated = false;
-		tri.facePlanesCalculated = false;
-		return;
+		decal->vertDepthFade[decal->tri.numVerts + i] = fade;
+		decal->vertLifeSpan[decal->tri.numVerts + i] = 0.0f;
+		decal->tri.verts[decal->tri.numVerts + i].Clear();
+		decal->tri.verts[decal->tri.numVerts + i].xyz = w[i].ToVec3();
+		decal->tri.verts[decal->tri.numVerts + i].st[0] = w[i].s;
+		decal->tri.verts[decal->tri.numVerts + i].st[1] = w[i].t;
+		decal->tri.verts[decal->tri.numVerts + i].color[0] = 255;
+		decal->tri.verts[decal->tri.numVerts + i].color[1] = 255;
+		decal->tri.verts[decal->tri.numVerts + i].color[2] = 255;
+		decal->tri.verts[decal->tri.numVerts + i].color[3] = 255;
 	}
-
-	// if we are at the end of the list, create a new decal
-	if ( !nextDecal ) {
-		nextDecal = idRenderModelDecal::Alloc();
+	for ( i = 2; i < windingPointCount; i++ ) {
+		decal->tri.indexes[decal->tri.numIndexes + 0] = decal->tri.numVerts;
+		decal->tri.indexes[decal->tri.numIndexes + 1] = decal->tri.numVerts + i - 1;
+		decal->tri.indexes[decal->tri.numIndexes + 2] = decal->tri.numVerts + i;
+		decal->indexStartTime[decal->tri.numIndexes] =
+		decal->indexStartTime[decal->tri.numIndexes + 1] =
+		decal->indexStartTime[decal->tri.numIndexes + 2] = (float)startTime;
+		decal->tri.numIndexes += 3;
 	}
-	// let the next decal on the chain take a look
-	nextDecal->AddWinding( w, decalMaterial, fadePlanes, fadeDepth, startTime );
+	decal->tri.numVerts += windingPointCount;
+	decal->tri.tangentsCalculated = false;
+	decal->tri.facePlanesCalculated = false;
 }
 
 /*
@@ -394,6 +440,9 @@ idRenderModelDecal::CreateDecal
 =================
 */
 void idRenderModelDecal::CreateDecal( const idRenderModel *model, const decalProjectionInfo_t &localInfo ) {
+	if ( model == NULL || localInfo.material == NULL ) {
+		return;
+	}
 	// check all model surfaces
 	const int surfaceCount = model->NumSurfaces();
 	for ( int surfNum = 0; surfNum < surfaceCount; surfNum++ ) {
@@ -420,14 +469,14 @@ void idRenderModelDecal::CreateDecal( const idRenderModel *model, const decalPro
 		// Prefer the native sil-trace projector when the packed mesh state is
 		// usable; fall back to a transient classic view otherwise.
 		#if defined( _MD5R_SUPPORT ) || defined( Q4SDK_MD5R )
+		srfTriangles_t tempTri;
+		OPEND3_ALLOC16_SCRATCH( idDrawVert, tempVerts, stri->primBatchMesh != NULL ? stri->numVerts : 0 );
+		OPEND3_ALLOC16_SCRATCH( glIndex_t, tempIndexes, stri->primBatchMesh != NULL ? stri->numIndexes : 0 );
 		if ( stri->primBatchMesh != NULL ) {
 			if ( R_MD5R_CreateDecalTriangles( this, *stri, localInfo ) ) {
 				continue;
 			}
 
-			srfTriangles_t tempTri;
-			idDrawVert *tempVerts = (idDrawVert *)_alloca16( stri->numVerts * sizeof( tempVerts[0] ) );
-			glIndex_t *tempIndexes = (glIndex_t *)_alloca16( stri->numIndexes * sizeof( tempIndexes[0] ) );
 			if ( !R_MaterializePrimBatchDecalTriangles( *stri, tempTri, tempVerts, tempIndexes ) ) {
 				continue;
 			}
@@ -435,18 +484,27 @@ void idRenderModelDecal::CreateDecal( const idRenderModel *model, const decalPro
 		}
 		#endif
 
+		if ( stri->numVerts <= 0 || stri->numIndexes < 3 || stri->verts == NULL || stri->indexes == NULL ) {
+			continue;
+		}
+
 		// allocate memory for the cull bits
 		const int cullByteCount = ( stri->numVerts + 3 ) & ~3;
-		byte *cullBits = (byte *)_alloca16( cullByteCount );
+		OPEND3_ALLOC16_SCRATCH( byte, cullBits, cullByteCount );
 
 		// catagorize all points by the planes
 		SIMDProcessor->DecalPointCull( cullBits, localInfo.boundingPlanes, stri->verts, stri->numVerts );
 
 		// find triangles inside the projection volume
-		for ( int triNum = 0, index = 0; index < stri->numIndexes; index += 3, triNum++ ) {
+		for ( int triNum = 0, index = 0; index + 2 < stri->numIndexes; index += 3, triNum++ ) {
 			int v1 = stri->indexes[index+0];
 			int v2 = stri->indexes[index+1];
 			int v3 = stri->indexes[index+2];
+			if ( static_cast<unsigned int>( v1 ) >= static_cast<unsigned int>( stri->numVerts ) ||
+				 static_cast<unsigned int>( v2 ) >= static_cast<unsigned int>( stri->numVerts ) ||
+				 static_cast<unsigned int>( v3 ) >= static_cast<unsigned int>( stri->numVerts ) ) {
+				continue;
+			}
 
 			// skip triangles completely off one side
 			if ( cullBits[v1] & cullBits[v2] & cullBits[v3] ) {
@@ -526,109 +584,115 @@ idRenderModelDecal::RemoveFadedDecals
 =====================
 */
 idRenderModelDecal *idRenderModelDecal::RemoveFadedDecals( idRenderModelDecal *decals, int time ) {
-	int i, j, minTime, newNumIndexes, newNumVerts;
 	int inUse[MAX_DECAL_VERTS];
-	decalInfo_t	decalInfo;
-	idRenderModelDecal *nextDecal;
-	bool geometryChanged;
+	idRenderModelDecal *head = NULL;
+	idRenderModelDecal **tail = &head;
+	const bool fadeEarlyOut = r_decalFadeEarlyOut.GetBool();
 
-	if ( decals == NULL ) {
-		return NULL;
-	}
+	for ( idRenderModelDecal *cur = decals; cur != NULL; ) {
+		idRenderModelDecal *nextDecal = cur->nextDecal;
+		cur->nextDecal = NULL;
 
-	const int oldNumIndexes = decals->tri.numIndexes;
-	const int oldNumVerts = decals->tri.numVerts;
-
-	// recursively free any next decals
-	decals->nextDecal = RemoveFadedDecals( decals->nextDecal, time );
-
-	// free the decals if no material set
-	if ( decals->material == NULL ) {
-		nextDecal = decals->nextDecal;
-		Free( decals );
-		return nextDecal;
-	}
-	
-	decalInfo = decals->material->GetDecalInfo();
-	minTime = time - ( decalInfo.stayTime + decalInfo.fadeTime );
-	geometryChanged = false;
-
-	// every triangle starts after oldestIndexStartTime and every vertex is
-	// referenced: the pass below would keep all of it and move nothing
-	if ( decals->compacted && decals->oldestIndexStartTime > (float)minTime && r_decalFadeEarlyOut.GetBool() ) {
-		return decals;
-	}
-
-	float oldestKept = idMath::INFINITY;
-	newNumIndexes = 0;
-	for ( i = 0; i < decals->tri.numIndexes; i += 3 ) {
-		if ( decals->indexStartTime[i] > (float)minTime ) {
-			// keep this triangle
-			oldestKept = Min( oldestKept, decals->indexStartTime[i] );
-			if ( newNumIndexes != i ) {
-				for ( j = 0; j < 3; j++ ) {
-					decals->tri.indexes[newNumIndexes+j] = decals->tri.indexes[i+j];
-					decals->indexStartTime[newNumIndexes+j] = decals->indexStartTime[i+j];
-				}
-			}
-			newNumIndexes += 3;
-		}
-	}
-
-	// free the decals if all trianges faded away
-	if ( newNumIndexes == 0 ) {
-		nextDecal = decals->nextDecal;
-		Free( decals );
-		return nextDecal;
-	}
-
-	decals->tri.numIndexes = newNumIndexes;
-	if ( newNumIndexes != oldNumIndexes ) {
-		geometryChanged = true;
-	}
-
-	memset( inUse, 0, sizeof( inUse ) );
-	for ( i = 0; i < decals->tri.numIndexes; i++ ) {
-		inUse[decals->tri.indexes[i]] = 1;
-	}
-
-	newNumVerts = 0;
-	for ( i = 0; i < decals->tri.numVerts; i++ ) {
-		if ( !inUse[i] ) {
-			geometryChanged = true;
+		// free the decals if no material set
+		if ( cur->material == NULL ) {
+			Free( cur );
+			cur = nextDecal;
 			continue;
 		}
-		if ( newNumVerts != i ) {
+
+		const int oldNumIndexes = cur->tri.numIndexes;
+		const int oldNumVerts = cur->tri.numVerts;
+		const decalInfo_t decalInfo = cur->material->GetDecalInfo();
+		const int minTime = time - ( decalInfo.stayTime + decalInfo.fadeTime );
+		bool geometryChanged = false;
+
+		// every triangle starts after oldestIndexStartTime and every vertex is
+		// referenced: the pass below would keep all of it and move nothing
+		if ( cur->compacted && cur->oldestIndexStartTime > (float)minTime && fadeEarlyOut ) {
+			*tail = cur;
+			tail = &cur->nextDecal;
+			cur = nextDecal;
+			continue;
+		}
+
+		float oldestKept = idMath::INFINITY;
+		int newNumIndexes = 0;
+		for ( int i = 0; i + 2 < cur->tri.numIndexes; i += 3 ) {
+			if ( cur->indexStartTime[i] > (float)minTime ) {
+				// keep this triangle
+				oldestKept = Min( oldestKept, cur->indexStartTime[i] );
+				if ( newNumIndexes != i ) {
+					for ( int j = 0; j < 3; j++ ) {
+						cur->tri.indexes[newNumIndexes+j] = cur->tri.indexes[i+j];
+						cur->indexStartTime[newNumIndexes+j] = cur->indexStartTime[i+j];
+					}
+				}
+				newNumIndexes += 3;
+			}
+		}
+
+		// free the decals if all triangles faded away
+		if ( newNumIndexes == 0 ) {
+			Free( cur );
+			cur = nextDecal;
+			continue;
+		}
+
+		cur->tri.numIndexes = newNumIndexes;
+		if ( newNumIndexes != oldNumIndexes ) {
 			geometryChanged = true;
 		}
-		decals->tri.verts[newNumVerts] = decals->tri.verts[i];
-		decals->vertDepthFade[newNumVerts] = decals->vertDepthFade[i];
-		decals->vertLifeSpan[newNumVerts] = decals->vertLifeSpan[i];
-		inUse[i] = newNumVerts;
-		newNumVerts++;
-	}
-	if ( newNumVerts != oldNumVerts ) {
-		geometryChanged = true;
-	}
-	decals->tri.numVerts = newNumVerts;
 
-	for ( i = 0; i < decals->tri.numIndexes; i++ ) {
-		const glIndex_t oldIndex = decals->tri.indexes[i];
-		const glIndex_t newIndex = inUse[oldIndex];
-		if ( newIndex != oldIndex ) {
+		memset( inUse, 0, sizeof( inUse ) );
+		for ( int i = 0; i < cur->tri.numIndexes; i++ ) {
+			inUse[cur->tri.indexes[i]] = 1;
+		}
+
+		int newNumVerts = 0;
+		for ( int i = 0; i < cur->tri.numVerts; i++ ) {
+			if ( !inUse[i] ) {
+				geometryChanged = true;
+				continue;
+			}
+			if ( newNumVerts != i ) {
+				geometryChanged = true;
+			}
+			cur->tri.verts[newNumVerts] = cur->tri.verts[i];
+			cur->vertDepthFade[newNumVerts] = cur->vertDepthFade[i];
+			cur->vertLifeSpan[newNumVerts] = cur->vertLifeSpan[i];
+			inUse[i] = newNumVerts;
+			newNumVerts++;
+		}
+		if ( newNumVerts != oldNumVerts ) {
 			geometryChanged = true;
 		}
-		decals->tri.indexes[i] = newIndex;
+		cur->tri.numVerts = newNumVerts;
+
+		for ( int i = 0; i < cur->tri.numIndexes; i++ ) {
+			const glIndex_t oldIndex = cur->tri.indexes[i];
+			const glIndex_t newIndex = inUse[oldIndex];
+			if ( newIndex != oldIndex ) {
+				geometryChanged = true;
+			}
+			cur->tri.indexes[i] = newIndex;
+		}
+
+		if ( geometryChanged ) {
+			cur->tri.tangentsCalculated = false;
+			cur->tri.facePlanesCalculated = false;
+			cur->boundsValid = false;
+			cur->cachedColorsValid = false;
+		}
+
+		cur->compacted = true;
+		cur->oldestIndexStartTime = oldestKept;
+
+		*tail = cur;
+		tail = &cur->nextDecal;
+		cur = nextDecal;
 	}
 
-	if ( geometryChanged ) {
-		decals->tri.tangentsCalculated = false;
-		decals->tri.facePlanesCalculated = false;
-	}
-
-	decals->compacted = true;
-	decals->oldestIndexStartTime = oldestKept;
-	return decals;
+	return head;
 }
 
 /*
@@ -637,7 +701,20 @@ idRenderModelDecal::AddDecalDrawSurf
 =====================
 */
 void idRenderModelDecal::AddDecalDrawSurf( viewEntity_t *space ) {
-	if ( r_skipDecals.GetBool() || tri.numIndexes == 0 || tri.numVerts == 0 ) {
+	if ( r_skipDecals.GetBool() || space == NULL || material == NULL || tri.numIndexes == 0 || tri.numVerts == 0 ) {
+		return;
+	}
+
+	if ( !boundsValid ) {
+		R_BoundTriSurf( &tri );
+		boundsValid = true;
+	}
+	if ( r_decalFrustumCull.GetBool()
+			&& r_useEntityCulling.GetBool()
+			&& !space->weaponDepthHack
+			&& space->modelDepthHack == 0.0f
+			&& !R_ShouldDisableEntityCullingForLevelshot()
+			&& R_CullLocalBox( tri.bounds, space->modelMatrix, 5, tr.viewDef->frustum ) ) {
 		return;
 	}
 
@@ -665,88 +742,105 @@ void idRenderModelDecal::AddDecalDrawSurf( viewEntity_t *space ) {
 
 	memcpy( vertexAndColorData, tri.verts, vertexBytes );
 
-	memset( vertLifeSpan, 0, tri.numVerts * sizeof( vertLifeSpan[0] ) );
-	for ( int indexBase = 0; indexBase < tri.numIndexes; indexBase += 3 ) {
-		float life = renderTime - indexStartTime[indexBase];
-		if ( life > maxTimeFloat ) {
-			continue;
-		}
-		if ( life < 0.0f ) {
-			life = 0.0f;
-		}
-		life /= maxTimeFloat;
-		vertLifeSpan[tri.indexes[indexBase + 0]] = life;
-		vertLifeSpan[tri.indexes[indexBase + 1]] = life;
-		vertLifeSpan[tri.indexes[indexBase + 2]] = life;
-	}
-
 	tr.pc.c_numDecalIndexes += tri.numIndexes;
 
 	if ( numStages > 0 && tri.numVerts > 0 ) {
-		const int numRegisters = ( material->GetNumRegisters() > EXP_REG_NUM_PREDEFINED ) ? material->GetNumRegisters() : EXP_REG_NUM_PREDEFINED;
-		float *regs = (float *)_alloca16( numRegisters * sizeof( regs[0] ) );
-		float shaderParms[MAX_ENTITY_SHADER_PARMS];
-
-		memset( stageColors, 0, totalColorBytes );
-		memset( shaderParms, 0, sizeof( shaderParms ) );
-		shaderParms[SHADERPARM_RED] = 1.0f;
-		shaderParms[SHADERPARM_GREEN] = 1.0f;
-		shaderParms[SHADERPARM_BLUE] = 1.0f;
-		shaderParms[SHADERPARM_ALPHA] = 1.0f;
-		shaderParms[SHADERPARM_BRIGHTNESS] = 1.0f;
-
-		for ( int stage = 0; stage < numStages; stage++ ) {
-			const shaderStage_t *pStage = material->GetStage( stage );
-			byte *stageColor = stageColors + stage * decalColorStride;
-
-			// consecutive triangles of one impact share identical
-			// (life, spawn time) pairs and the register interpreter is
-			// deterministic, so only re-evaluate when the pair changes -
-			// decal-heavy firefights otherwise re-interpret the same
-			// expression ops hundreds of times per frame per decal model
-			float lastLife = -1.0f;		// vertLifeSpan is always in [0, 1]
-			float lastStartTime = 0.0f;
-
+		const bool cacheHit = r_decalColorCache.GetBool()
+			&& cachedColorsValid
+			&& cachedColorTime == tr.viewDef->renderView.time
+			&& cachedColorShaderTime == tr.frameShaderTime
+			&& cachedColorStages == numStages;
+		if ( cacheHit ) {
+			memcpy( stageColors, cachedStageColors, totalColorBytes );
+		} else {
+			memset( vertLifeSpan, 0, tri.numVerts * sizeof( vertLifeSpan[0] ) );
 			for ( int indexBase = 0; indexBase < tri.numIndexes; indexBase += 3 ) {
-				const glIndex_t triVertIndex0 = tri.indexes[indexBase + 0];
-				const glIndex_t triVertIndex1 = tri.indexes[indexBase + 1];
-				const glIndex_t triVertIndex2 = tri.indexes[indexBase + 2];
+				float life = renderTime - indexStartTime[indexBase];
+				if ( life > maxTimeFloat ) {
+					continue;
+				}
+				if ( life < 0.0f ) {
+					life = 0.0f;
+				}
+				life /= maxTimeFloat;
+				vertLifeSpan[tri.indexes[indexBase + 0]] = life;
+				vertLifeSpan[tri.indexes[indexBase + 1]] = life;
+				vertLifeSpan[tri.indexes[indexBase + 2]] = life;
+			}
 
-				// DecalLife / DecalSpawn map to parm4 / parm5 and are evaluated per
-				// triangle before the stage colors are baked into the draw surf.
-				shaderParms[4] = vertLifeSpan[triVertIndex0];
-				shaderParms[5] = indexStartTime[indexBase];
-				if ( shaderParms[4] != lastLife || shaderParms[5] != lastStartTime ) {
-					material->EvaluateStageRegisters( stage, regs, shaderParms, tr.frameShaderTime );
-					lastLife = shaderParms[4];
-					lastStartTime = shaderParms[5];
-				}
+			const int numRegisters = ( material->GetNumRegisters() > EXP_REG_NUM_PREDEFINED ) ? material->GetNumRegisters() : EXP_REG_NUM_PREDEFINED;
+			float *regs = (float *)_alloca16( numRegisters * sizeof( regs[0] ) );
+			float shaderParms[MAX_ENTITY_SHADER_PARMS];
 
-				const float deltaTime = renderTime - indexStartTime[indexBase];
-				float fadeFraction = 0.0f;
-				if ( fadeTime > 0 && deltaTime > stayTime ) {
-					fadeFraction = ( deltaTime - stayTime ) / (float)fadeTime;
+			memset( stageColors, 0, totalColorBytes );
+			memset( shaderParms, 0, sizeof( shaderParms ) );
+			shaderParms[SHADERPARM_RED] = 1.0f;
+			shaderParms[SHADERPARM_GREEN] = 1.0f;
+			shaderParms[SHADERPARM_BLUE] = 1.0f;
+			shaderParms[SHADERPARM_ALPHA] = 1.0f;
+			shaderParms[SHADERPARM_BRIGHTNESS] = 1.0f;
+
+			for ( int stage = 0; stage < numStages; stage++ ) {
+				const shaderStage_t *pStage = material->GetStage( stage );
+				byte *stageColor = stageColors + stage * decalColorStride;
+
+				// consecutive triangles of one impact share identical
+				// (life, spawn time) pairs and the register interpreter is
+				// deterministic, so only re-evaluate when the pair changes -
+				// decal-heavy firefights otherwise re-interpret the same
+				// expression ops hundreds of times per frame per decal model
+				float lastLife = -1.0f;		// vertLifeSpan is always in [0, 1]
+				float lastStartTime = 0.0f;
+
+				for ( int indexBase = 0; indexBase < tri.numIndexes; indexBase += 3 ) {
+					const glIndex_t triVertIndex0 = tri.indexes[indexBase + 0];
+					const glIndex_t triVertIndex1 = tri.indexes[indexBase + 1];
+					const glIndex_t triVertIndex2 = tri.indexes[indexBase + 2];
+
+					// DecalLife / DecalSpawn map to parm4 / parm5 and are evaluated per
+					// triangle before the stage colors are baked into the draw surf.
+					shaderParms[4] = vertLifeSpan[triVertIndex0];
+					shaderParms[5] = indexStartTime[indexBase];
+					if ( shaderParms[4] != lastLife || shaderParms[5] != lastStartTime ) {
+						material->EvaluateStageRegisters( stage, regs, shaderParms, tr.frameShaderTime );
+						lastLife = shaderParms[4];
+						lastStartTime = shaderParms[5];
+					}
+
+					// Doom 3 fades a decal from its decalInfo start colour to its end
+					// colour over fadeTime once stayTime has passed.
+					const float deltaTime = renderTime - indexStartTime[indexBase];
+					float fadeFraction = 0.0f;
+					if ( fadeTime > 0 && deltaTime > stayTime ) {
+						fadeFraction = ( deltaTime - stayTime ) / (float)fadeTime;
+					}
+					fadeFraction = idMath::ClampFloat( 0.0f, 1.0f, fadeFraction );
+					const float colorScale0 = vertDepthFade[triVertIndex0] * 255.0f;
+					const float colorScale1 = vertDepthFade[triVertIndex1] * 255.0f;
+					const float colorScale2 = vertDepthFade[triVertIndex2] * 255.0f;
+					for ( int k = 0; k < 4; k++ ) {
+						const float decalColor = decalInfo.start[k] + ( decalInfo.end[k] - decalInfo.start[k] ) * fadeFraction;
+						const float regValue = regs[pStage->color.registers[k]] * decalColor;
+						stageColor[triVertIndex0 * 4 + k] = (byte)idMath::ClampInt( 0, 255, idMath::FtoiFast( regValue * colorScale0 ) );
+						stageColor[triVertIndex1 * 4 + k] = (byte)idMath::ClampInt( 0, 255, idMath::FtoiFast( regValue * colorScale1 ) );
+						stageColor[triVertIndex2 * 4 + k] = (byte)idMath::ClampInt( 0, 255, idMath::FtoiFast( regValue * colorScale2 ) );
+					}
 				}
-				fadeFraction = idMath::ClampFloat( 0.0f, 1.0f, fadeFraction );
-				const float colorScale = vertDepthFade[triVertIndex0] * 255.0f;
-				for ( int k = 0; k < 4; k++ ) {
-					const float decalColor = decalInfo.start[k] + ( decalInfo.end[k] - decalInfo.start[k] ) * fadeFraction;
-					const int icolor = idMath::FtoiFast( regs[pStage->color.registers[k]] * decalColor * colorScale );
-					const byte colorByte = (byte)idMath::ClampInt( 0, 255, icolor );
-					stageColor[triVertIndex0 * 4 + k] = colorByte;
-					stageColor[triVertIndex1 * 4 + k] = colorByte;
-					stageColor[triVertIndex2 * 4 + k] = colorByte;
-				}
+			}
+
+			if ( numStages <= MAX_CACHED_COLOR_STAGES ) {
+				memcpy( cachedStageColors, stageColors, totalColorBytes );
+				cachedColorTime = tr.viewDef->renderView.time;
+				cachedColorShaderTime = tr.frameShaderTime;
+				cachedColorStages = numStages;
+				cachedColorsValid = true;
 			}
 		}
 
 		// Keep the first stage color in the uploaded vertices as a fallback path
 		// without mutating the persistent decal mesh.
 		for ( int v = 0; v < tri.numVerts; v++ ) {
-			const byte *vertexColor = stageColors + v * 4;
-			for ( int k = 0; k < 4; k++ ) {
-				uploadedVerts[v].color[k] = vertexColor[k];
-			}
+			memcpy( uploadedVerts[v].color, stageColors + v * 4, 4 );
 		}
 	}
 
@@ -755,6 +849,8 @@ void idRenderModelDecal::AddDecalDrawSurf( viewEntity_t *space ) {
 	// be able to reorganize the index list
 	srfTriangles_t *newTri = (srfTriangles_t *)R_FrameAlloc( sizeof( *newTri ) );
 	*newTri = tri;
+	newTri->indexes = (glIndex_t *)R_FrameAlloc( tri.numIndexes * sizeof( newTri->indexes[0] ) );
+	SIMDProcessor->Memcpy( newTri->indexes, tri.indexes, tri.numIndexes * sizeof( newTri->indexes[0] ) );
 	newTri->gpuSkinningJointPaletteAlloc = NULL;
 	newTri->numGpuSkinningJointPaletteAllocJoints = 0;
 	newTri->previousPositions = NULL;
@@ -765,15 +861,27 @@ void idRenderModelDecal::AddDecalDrawSurf( viewEntity_t *space ) {
 	// Snapshot the vertices plus any per-stage color blocks into one transient
 	// upload so the draw surf matches Quake 4's frame-temp decal submission.
 	newTri->ambientCache = vertexCache.AllocFrameTemp( vertexAndColorData, totalAmbientBytes );
+	if ( newTri->ambientCache == NULL ) {
+		return;
+	}
+#ifdef OPEND3_RENDERER_VK_MODULE
+	// Vulkan uploads newTri->indexes directly into its per-frame index ring and
+	// ignores indexCache whenever indexes != NULL, so skip the redundant temp copy.
+	newTri->indexCache = NULL;
+#else
+	newTri->indexCache = vertexCache.AllocFrameTemp( newTri->indexes, newTri->numIndexes * sizeof( newTri->indexes[0] ), true );
+#endif
 
 	// create the drawsurf
+	const int surfIndex = tr.viewDef->numDrawSurfs;
 	R_AddDrawSurf( newTri, space, &space->entityDef->parms, material, space->scissorRect );
-
-	drawSurf_t *drawSurf = tr.viewDef->drawSurfs[tr.viewDef->numDrawSurfs - 1];
-	drawSurf->decalColorCache = ( totalColorBytes > 0 ) ? newTri->ambientCache : NULL;
-	drawSurf->decalColorOffset = ( totalColorBytes > 0 ) ? vertexBytes : 0;
-	drawSurf->decalColorStride = decalColorStride;
-	drawSurf->decalColorStageCount = numStages;
+	if ( surfIndex < tr.viewDef->numDrawSurfs && tr.viewDef->drawSurfs[surfIndex]->geo == newTri ) {
+		drawSurf_t *drawSurf = tr.viewDef->drawSurfs[surfIndex];
+		drawSurf->decalColorCache = ( totalColorBytes > 0 ) ? newTri->ambientCache : NULL;
+		drawSurf->decalColorOffset = ( totalColorBytes > 0 ) ? vertexBytes : 0;
+		drawSurf->decalColorStride = decalColorStride;
+		drawSurf->decalColorStageCount = numStages;
+	}
 }
 
 /*
@@ -801,6 +909,8 @@ bool idRenderModelDecal::ReadFromDemoFile( idDemoFile *f ) {
 	tri.indexes = indexes;
 	material = NULL;
 	compacted = false;
+	boundsValid = false;
+	cachedColorsValid = false;
 
 	if ( f == NULL || f->ReadInt( numDecals ) != sizeof( numDecals ) ) {
 		return R_RejectDecalDemo( f, "truncated decal count" );
@@ -812,6 +922,25 @@ bool idRenderModelDecal::ReadFromDemoFile( idDemoFile *f ) {
 	if ( numDecals == 0 ) {
 		return true;
 	}
+
+	struct ScopedDecalDemoCleanup {
+		idRenderModelDecal *root;
+		bool succeeded;
+		~ScopedDecalDemoCleanup() {
+			if ( !succeeded && root != NULL ) {
+				while ( root->nextDecal != NULL ) {
+					idRenderModelDecal *next = root->nextDecal->nextDecal;
+					idRenderModelDecal::Free( root->nextDecal );
+					root->nextDecal = next;
+				}
+				root->material = NULL;
+				root->tri.numVerts = 0;
+				root->tri.numIndexes = 0;
+				root->boundsValid = false;
+				root->cachedColorsValid = false;
+			}
+		}
+	} cleanupGuard = { this, false };
 
 	decal = this;
 	for ( int decalIndex = 0; decalIndex < numDecals; decalIndex++ ) {
@@ -865,11 +994,14 @@ bool idRenderModelDecal::ReadFromDemoFile( idDemoFile *f ) {
 			decal->indexStartTime[index] = (float)storedStartTime;
 		}
 
+		decal->boundsValid = false;
+		decal->cachedColorsValid = false;
 		if ( decalIndex + 1 < numDecals ) {
 			decal->nextDecal = idRenderModelDecal::Alloc();
 			decal = decal->nextDecal;
 		}
 	}
+	cleanupGuard.succeeded = true;
 	return true;
 }
 

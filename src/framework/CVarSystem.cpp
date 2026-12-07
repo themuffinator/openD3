@@ -273,6 +273,8 @@ void idInternalCVar::Update( const idCVar *cvar ) {
 		Mem_Free( valueStrings );
 		valueStrings = CopyValueStrings( cvar->GetValueStrings() );
 		valueCompletion = cvar->GetValueCompletion();
+		const int priorArchiveFlag = flags & CVAR_ARCHIVE;
+		flags |= cvar->GetFlags();
 		UpdateValue();
 		// The value is the one the user already set, so a cvar the
 		// configuration already archives has nothing new to write. Flag
@@ -280,10 +282,10 @@ void idInternalCVar::Update( const idCVar *cvar ) {
 		// a "set" value meets a CVAR_ARCHIVE declaration. Flagging it for
 		// every archived cvar of a module loaded after the config rewrote
 		// the config file on every launch.
-		cvarSystem->SetModifiedFlags( cvar->GetFlags() & ~( flags & CVAR_ARCHIVE ) );
+		cvarSystem->SetModifiedFlags( cvar->GetFlags() & ~priorArchiveFlag );
+	} else {
+		flags |= cvar->GetFlags();
 	}
-
-	flags |= cvar->GetFlags();
 
 	UpdateCheat();
 
@@ -325,7 +327,7 @@ void idInternalCVar::UpdateValue( void ) {
 				clamped = true;
 			}
 		}
-		if ( clamped || !idStr::IsNumeric( value ) || idStr::FindChar( value, '.' ) ) {
+		if ( clamped || !idStr::IsNumeric( value ) || idStr::FindChar( value, '.' ) != -1 ) {
 			valueString = idStr( integerValue );
 			value = valueString.c_str();
 		}
@@ -559,12 +561,14 @@ public:
 	void					RegisterInternal( idCVar *cvar );
 	idInternalCVar *		FindInternal( const char *name ) const;
 	void					SetInternal( const char *name, const char *value, int flags );
+	void					TrackPrivateCVar( idInternalCVar *cvar );
 
 private:
 	friend class idCVarCompletionSnapshot;
 
 	bool					initialized;
 	idList<idInternalCVar*>	cvars;
+	idList<idInternalCVar*>	privateCVars;
 	idHashIndex				cvarHash;
 	int						modifiedFlags;
 							// use a static dictionary to MoveCVarsToDict can be used from game
@@ -608,17 +612,28 @@ const char *CreateColumn( const char *text, int columnWidth, const char *indent,
 	string.Clear();
 	for ( lastLine = i = 0; text[i] != '\0'; i++ ) {
 		if ( i - lastLine >= columnWidth || text[i] == '\n' ) {
-			while( i > 0 && text[i] > ' ' && text[i] != '/' && text[i] != ',' && text[i] != '\\' ) {
+			const int breakLimit = i;
+			while ( i > lastLine && text[i] > ' ' && text[i] != '/' && text[i] != ',' && text[i] != '\\' ) {
 				i--;
 			}
-			while( lastLine < i ) {
+			if ( i == lastLine && text[i] != '\n' ) {
+				// Single word exceeds columnWidth; hard-break so we make forward progress.
+				i = breakLimit;
+				while ( lastLine < i ) {
+					string.Append( text[lastLine++] );
+				}
+				string.Append( indent );
+				i--;
+				continue;
+			}
+			while ( lastLine < i ) {
 				string.Append( text[lastLine++] );
 			}
 			string.Append( indent );
 			lastLine++;
 		}
 	}
-	while( lastLine < i ) {
+	while ( lastLine < i ) {
 		string.Append( text[lastLine++] );
 	}
 	return string.c_str();
@@ -630,6 +645,9 @@ idCVarSystemLocal::FindInternal
 ============
 */
 idInternalCVar *idCVarSystemLocal::FindInternal( const char *name ) const {
+	if ( name == NULL || name[0] == '\0' ) {
+		return NULL;
+	}
 	int hash = cvarHash.GenerateKey( name, false );
 	for ( int i = cvarHash.First( hash ); i != -1; i = cvarHash.Next( i ) ) {
 		if ( cvars[i]->nameString.Icmp( name ) == 0 ) {
@@ -641,6 +659,17 @@ idInternalCVar *idCVarSystemLocal::FindInternal( const char *name ) const {
 
 /*
 ============
+idCVarSystemLocal::TrackPrivateCVar
+============
+*/
+void idCVarSystemLocal::TrackPrivateCVar( idInternalCVar *cvar ) {
+	if ( cvar != NULL && ( cvar->GetFlags() & CVAR_PRIVATE ) != 0 ) {
+		privateCVars.AddUnique( cvar );
+	}
+}
+
+/*
+============
 idCVarSystemLocal::SetInternal
 ============
 */
@@ -648,16 +677,27 @@ void idCVarSystemLocal::SetInternal( const char *name, const char *value, int fl
 	int hash;
 	idInternalCVar *internal;
 
+	if ( name == NULL || name[0] == '\0' ) {
+		return;
+	}
+
 	internal = FindInternal( name );
 
 	if ( internal ) {
-		internal->InternalSetString( value );
+		const int addedFlags = ( flags & ~CVAR_STATIC ) & ~internal->flags;
 		internal->flags |= flags & ~CVAR_STATIC;
+		TrackPrivateCVar( internal );
+		internal->InternalSetString( value );
+		if ( addedFlags & CVAR_ARCHIVE ) {
+			SetModifiedFlags( CVAR_ARCHIVE );
+		}
 		internal->UpdateCheat();
 	} else {
 		internal = new idInternalCVar( name, value, flags );
 		hash = cvarHash.GenerateKey( internal->nameString.c_str(), false );
 		cvarHash.Add( hash, cvars.Append( internal ) );
+		TrackPrivateCVar( internal );
+		SetModifiedFlags( internal->GetFlags() );
 	}
 }
 
@@ -699,6 +739,7 @@ idCVarSystemLocal::Shutdown
 ============
 */
 void idCVarSystemLocal::Shutdown( void ) {
+	privateCVars.Clear();
 	cvars.DeleteContents( true );
 	cvarHash.Free();
 	moveCVarsToDict.Clear();
@@ -723,6 +764,10 @@ void idCVarSystemLocal::Register( idCVar *cvar ) {
 	int hash;
 	idInternalCVar *internal;
 
+	if ( cvar == NULL ) {
+		return;
+	}
+
 	cvar->SetInternalVar( cvar );
 
 	internal = FindInternal( cvar->GetName() );
@@ -735,6 +780,7 @@ void idCVarSystemLocal::Register( idCVar *cvar ) {
 		cvarHash.Add( hash, cvars.Append( internal ) );
 	}
 
+	TrackPrivateCVar( internal );
 	cvar->SetInternalVar( internal );
 }
 
@@ -853,25 +899,31 @@ bool idCVarSystemLocal::CommandContainsPrivateCVar( const char *commandText ) co
 	if ( idPrivateCommand::NamesAdminPassword( commandText ) ) {
 		return true;
 	}
-	for ( int index = 0; index < cvars.Num(); ++index ) {
-		const idInternalCVar *cvar = cvars[ index ];
-		if ( !( cvar->GetFlags() & CVAR_PRIVATE ) ) {
-			continue;
-		}
+	const int numPrivate = privateCVars.Num();
+	if ( numPrivate == 0 ) {
+		return false;
+	}
+	for ( int index = 0; index < numPrivate; ++index ) {
+		const idInternalCVar *cvar = privateCVars[ index ];
 		if ( idPrivateCommand::ContainsBoundedCaseInsensitiveToken(
 			commandText, cvar->GetName() ) ) {
 			return true;
 		}
 	}
 
+	// Only '$' expansion can introduce a private CVar name that is not already
+	// present as a bounded token in commandText.
+	if ( strchr( commandText, '$' ) == NULL ) {
+		return false;
+	}
+
 	idCmdArgs expandedArgs;
 	expandedArgs.TokenizeString( commandText, false );
 	bool containsPrivateCVar = false;
 	for ( int argIndex = 0; argIndex < expandedArgs.Argc() && !containsPrivateCVar; ++argIndex ) {
-		for ( int cvarIndex = 0; cvarIndex < cvars.Num(); ++cvarIndex ) {
-			const idInternalCVar *cvar = cvars[ cvarIndex ];
-			if ( ( cvar->GetFlags() & CVAR_PRIVATE ) &&
-				 idPrivateCommand::ContainsBoundedCaseInsensitiveToken(
+		for ( int cvarIndex = 0; cvarIndex < numPrivate; ++cvarIndex ) {
+			const idInternalCVar *cvar = privateCVars[ cvarIndex ];
+			if ( idPrivateCommand::ContainsBoundedCaseInsensitiveToken(
 					expandedArgs.Argv( argIndex ), cvar->GetName() ) ) {
 				containsPrivateCVar = true;
 				break;
@@ -948,14 +1000,9 @@ void idCVarSystemLocal::ArgCompletion( const char *cmdString, void(*callback)( c
 		++cmdName;
 	}
 
-	for( int i = 0; i < cvars.Num(); i++ ) {
-		if ( !cvars[i]->valueCompletion ) {
-			continue;
-		}
-		if ( idStr::Icmp( cmdName, cvars[i]->nameString.c_str() ) == 0 ) {
-			cvars[i]->valueCompletion( args, callback );
-			break;
-		}
+	idInternalCVar *internal = FindInternal( cmdName );
+	if ( internal != NULL && internal->valueCompletion != NULL ) {
+		internal->valueCompletion( args, callback );
 	}
 }
 
@@ -1170,11 +1217,26 @@ idCVarSystemLocal::Set_f
 ============
 */
 void idCVarSystemLocal::Set_f( const idCmdArgs &args ) {
-	const char *str;
+	if ( args.Argc() < 2 || !args.Argv( 1 )[ 0 ] ) {
+		common->Printf( "usage: set <variable> <value>\n" );
+		return;
+	}
 
-	str = args.Args( 2, args.Argc() - 1 );
-	localCVarSystem.SetCVarString( args.Argv(1), str );
-	idInternalCVar *cvar = localCVarSystem.FindInternal( args.Argv( 1 ) );
+	const char *name = args.Argv( 1 );
+	const char *str = args.Args( 2, args.Argc() - 1 );
+	idInternalCVar *cvar = localCVarSystem.FindInternal( name );
+	if ( cvar != NULL ) {
+		// Enforce CVAR_ROM / CVAR_INIT / CVAR_CHEAT / CVAR_NETWORKSYNC on console/script set,
+		// while allowing harmless no-op re-assignments (e.g., startup config or re-run +set).
+		const bool unchanged = ( cvar->GetFlags() & CVAR_CASE_SENSITIVE ) ?
+			idStr::Cmp( cvar->GetString(), str ) == 0 : idStr::Icmp( cvar->GetString(), str ) == 0;
+		if ( !unchanged ) {
+			cvar->Set( str, false, false );
+		}
+	} else {
+		localCVarSystem.SetCVarString( name, str );
+		cvar = localCVarSystem.FindInternal( name );
+	}
 	if ( cvar != NULL && ( cvar->GetFlags() & CVAR_PRIVATE ) ) {
 		idCmdArgs::ClearArgsScratch();
 	}
@@ -1189,11 +1251,16 @@ void idCVarSystemLocal::SetS_f( const idCmdArgs &args ) {
 	idInternalCVar *cvar;
 
 	Set_f( args );
+	if ( args.Argc() < 2 || !args.Argv( 1 )[ 0 ] ) {
+		return;
+	}
 	cvar = localCVarSystem.FindInternal( args.Argv( 1 ) );
 	if ( !cvar ) {
 		return;
 	}
-	cvar->flags |= CVAR_SERVERINFO | CVAR_ARCHIVE;
+	if ( !( cvar->GetFlags() & CVAR_STATIC ) ) {
+		cvar->flags |= CVAR_SERVERINFO | CVAR_ARCHIVE;
+	}
 }
 
 /*
@@ -1205,11 +1272,16 @@ void idCVarSystemLocal::SetU_f( const idCmdArgs &args ) {
 	idInternalCVar *cvar;
 
 	Set_f( args );
+	if ( args.Argc() < 2 || !args.Argv( 1 )[ 0 ] ) {
+		return;
+	}
 	cvar = localCVarSystem.FindInternal( args.Argv( 1 ) );
 	if ( !cvar ) {
 		return;
 	}
-	cvar->flags |= CVAR_USERINFO | CVAR_ARCHIVE;
+	if ( !( cvar->GetFlags() & CVAR_STATIC ) ) {
+		cvar->flags |= CVAR_USERINFO | CVAR_ARCHIVE;
+	}
 }
 
 /*
@@ -1221,11 +1293,16 @@ void idCVarSystemLocal::SetT_f( const idCmdArgs &args ) {
 	idInternalCVar *cvar;
 
 	Set_f( args );
+	if ( args.Argc() < 2 || !args.Argv( 1 )[ 0 ] ) {
+		return;
+	}
 	cvar = localCVarSystem.FindInternal( args.Argv( 1 ) );
 	if ( !cvar ) {
 		return;
 	}
-	cvar->flags |= CVAR_TOOL;
+	if ( !( cvar->GetFlags() & CVAR_STATIC ) ) {
+		cvar->flags |= CVAR_TOOL;
+	}
 }
 
 /*
@@ -1237,6 +1314,9 @@ void idCVarSystemLocal::SetA_f( const idCmdArgs &args ) {
 	idInternalCVar *cvar;
 
 	Set_f( args );
+	if ( args.Argc() < 2 || !args.Argv( 1 )[ 0 ] ) {
+		return;
+	}
 	cvar = localCVarSystem.FindInternal( args.Argv( 1 ) );
 	if ( !cvar ) {
 		return;
@@ -1470,6 +1550,7 @@ void idCVarSystemLocal::Restart_f( const idCmdArgs &args ) {
 		// throw out any variables the user created
 		if ( !( cvar->flags & CVAR_STATIC ) ) {
 			hash = localCVarSystem.cvarHash.GenerateKey( cvar->nameString, false );
+			localCVarSystem.privateCVars.Remove( cvar );
 			delete cvar;
 			localCVarSystem.cvars.RemoveIndex( i );
 			localCVarSystem.cvarHash.RemoveIndex( hash, i );

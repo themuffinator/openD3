@@ -45,6 +45,7 @@ struct retainedUIView_t {
 
 	std::unique_ptr<opend3::ui::Runtime> runtime;
 	std::string source, path;
+	std::shared_ptr<const std::string> sharedSource;
 	retainedUIViewCallback_t callback = nullptr;
 	void* owner = nullptr;
 	bool canonical = true, failed = false;
@@ -144,7 +145,9 @@ void RefreshInterfaceVariant() {
 #if defined(USE_SDL3)
 	Sys_SDL_InterfaceSignals(signals);
 #endif
-	const char* profile = cvarSystem->GetCVarString("com_platformProfile");
+	static idCVar* cvPlatformProfile = nullptr;
+	if (!cvPlatformProfile) cvPlatformProfile = cvarSystem->Find("com_platformProfile");
+	const char* profile = cvPlatformProfile ? cvPlatformProfile->GetString() : cvarSystem->GetCVarString("com_platformProfile");
 	signals.steamDeck = signals.steamDeck || idStr::Icmp(profile, "steamdeck") == 0;
 	signals.couch = idStr::Icmp(profile, "couch") == 0;
 	signals.vrActive = vrSystem != NULL && vrSystem->IsActive();
@@ -230,9 +233,12 @@ public:
 		std::vector<std::pair<std::uint64_t,const HostMesh*>> active;
 		for (const auto& [id,mesh]:meshes) if (frame>=mesh.lastFrame && frame-mesh.lastFrame<=2) active.push_back({id,&mesh});
 		std::sort(active.begin(),active.end(),[](const auto& a,const auto& b){return a.second->vertices.size()>b.second->vertices.size();});
-		for (const auto& [id,mesh]:active) common->Printf("Retained mesh %llu: verts=%u revision=%llu stable=%u tiles=%u material=%s\n",
-			static_cast<unsigned long long>(id),unsigned(mesh->vertices.size()),static_cast<unsigned long long>(mesh->revision),
-			mesh->stableFrames,unsigned(mesh->rasterTiles.size()),Material(mesh->handle)->GetName());
+		for (const auto& [id,mesh]:active) {
+			const auto* mat = Material(mesh->handle);
+			common->Printf("Retained mesh %llu: verts=%u revision=%llu stable=%u tiles=%u material=%s\n",
+				static_cast<unsigned long long>(id),unsigned(mesh->vertices.size()),static_cast<unsigned long long>(mesh->revision),
+				mesh->stableFrames,unsigned(mesh->rasterTiles.size()),mat ? mat->GetName() : "<none>");
+		}
 		unsigned used=0,waiting=0;
 		for (const auto& page:atlasPages) used+=page.references>0;
 		for (const auto& batch:rasterBatches) waiting+=unsigned(batch->jobs.size());
@@ -371,7 +377,7 @@ public:
 			if (error.empty()) error="The model preview renderer is unavailable";
 			return false;
 		}
-		if (session->writeDemo) { error="Model preview output is unavailable while recording a renderer demo"; return false; }
+		if (session && session->writeDemo) { error="Model preview output is unavailable while recording a renderer demo"; return false; }
 		const auto frame=RenderFrame();
 		CollectModels();
 		unsigned slot=ModelCapacity;
@@ -501,8 +507,8 @@ public:
 		return true;
 	}
 	std::uintptr_t MultiplyMaterial() override {
-		const idMaterial* material = declManager->FindMaterial("_retainedMultiply");
-		return material != NULL && material->GetState() != DS_DEFAULTED ? reinterpret_cast<std::uintptr_t>(material) : 0;
+		const idMaterial* material = MultiplyMaterialDecl();
+		return material != NULL ? reinterpret_cast<std::uintptr_t>(material) : 0;
 	}
 	void Draw(const std::vector<opend3::ui::Vertex>& vertices, const std::vector<int>& indices, std::uintptr_t handle) override {
 		const idMaterial* material = Material(handle);
@@ -529,7 +535,7 @@ public:
 		// together, and a page that is never shown takes no atlas space.
 		cached.warmed=warming;
 		cached.lastFrame=frame;
-		if (RetainedAtlasActive() && rasterNewMeshes && (!handle || idStr::Icmp(material->GetName(),"_retainedMultiply")==0) &&
+		if (RetainedAtlasActive() && rasterNewMeshes && (!handle || material == MultiplyMaterialDecl()) &&
 			!cached.rasterTried && cached.stableFrames>=2 && vertices.size()>=64) {
 			cached.rasterTried=true;
 			QueueRaster(mesh,cached,vertices,indices);
@@ -617,18 +623,22 @@ public:
 		return true;
 	}
 	void CompositeLayer(std::uint32_t source, std::uint32_t destination, float opacity, const opend3::ui::Bounds& clip) override {
+		if (!source || source > layers.size()) return;
 		DrawLayer(layers[source-1].material,destination,opacity,clip);
 	}
 	bool CanCompositeMaskedLayer() const override { return ui_retainedSourceCache.GetBool() && !RetainedRecordingRenderDemo(); }
 	void CompositeMaskedLayer(std::uint32_t source, const std::vector<opend3::ui::Vertex>& mask,
 		const std::vector<int>& indices, float opacity) override {
-		std::vector<opend3::ui::Vertex> vertices; vertices.reserve(mask.size());
+		if (!source || source > layers.size() || viewportWidth <= 0 || viewportHeight <= 0) return;
+		scratchLayerVertices.clear();
+		scratchLayerVertices.reserve(mask.size());
+		const float invWidth = 1.f / viewportWidth, invHeight = 1.f / viewportHeight;
 		for (const auto& v:mask) {
 			const float alpha=v.a*opacity;
-			vertices.push_back({v.x,v.y,v.x/viewportWidth,1-v.y/viewportHeight,alpha,alpha,alpha,alpha});
+			scratchLayerVertices.push_back({v.x,v.y,v.x*invWidth,1.f-v.y*invHeight,alpha,alpha,alpha,alpha});
 		}
 		BindTarget(nullptr);
-		Draw(vertices,indices,reinterpret_cast<std::uintptr_t>(layers[source-1].material));
+		Draw(scratchLayerVertices,indices,reinterpret_cast<std::uintptr_t>(layers[source-1].material));
 	}
 	bool CanDrawLinearMask() const override {
 		if (!ui_retainedLinearMasks.GetBool()) return false;
@@ -638,7 +648,7 @@ public:
 	}
 	void DrawLinearMask(std::uint32_t source, const opend3::ui::LinearMask& mask,
 		const opend3::ui::Bounds& clip, float opacity) override {
-		if (clip.width<=0 || clip.height<=0) return;
+		if (source > layers.size() || viewportWidth<=0 || viewportHeight<=0 || clip.width<=0 || clip.height<=0) return;
 		float left=viewportWidth,top=viewportHeight,right=0,bottom=0;
 		for (const auto& point:mask.points) {
 			left=Min(left,float(std::floor(point.x))); top=Min(top,float(std::floor(point.y)));
@@ -649,6 +659,7 @@ public:
 		if (left>=right || top>=bottom) return;
 		const idMaterial*& material=source ? layers[source-1].linearMaskMaterial : linearMaskMaterial;
 		if (!material) material=declManager->FindMaterial(va("_retainedLinearMask/%u",source));
+		if (!material || material->GetState()==DS_DEFAULTED) return;
 		if (source) BindTarget(nullptr);
 		const float xs[4]={left,right,right,left},ys[4]={top,top,bottom,bottom};
 		idDrawVert vertices[4];
@@ -668,22 +679,27 @@ public:
 		renderSystem->SetColor4(1,1,1,1);
 	}
 	void MaskLayer(std::uint32_t mask, std::uint32_t destination, const opend3::ui::Bounds& clip) override {
+		if (!mask || mask > layers.size()) return;
 		DrawLayer(layers[mask-1].maskMaterial,destination,1,clip);
 	}
 	void DrawLayer(const idMaterial* material, std::uint32_t destination, float opacity, const opend3::ui::Bounds& clip) {
+		if (!material || destination > layers.size() || viewportWidth <= 0 || viewportHeight <= 0) return;
 		BindTarget(destination ? layers[destination-1].target : nullptr);
 		const float x0 = clip.x, y0 = clip.y, x1 = x0+clip.width, y1 = y0+clip.height;
+		const float invWidth = 1.f / viewportWidth, invHeight = 1.f / viewportHeight;
 		// Render textures keep GL row order on every backend: the Vulkan
 		// executor records them lower-origin and marks those writes canonical,
 		// and flips any image written the other way when a GUI stage samples it.
 		// Sampling a layer as top-origin there mirrors it onto empty rows.
 		auto vertex = [&](float x, float y) -> opend3::ui::Vertex {
-			return {x,y,x/viewportWidth,1-y/viewportHeight,opacity,opacity,opacity,opacity};
+			return {x,y,x*invWidth,1.f-y*invHeight,opacity,opacity,opacity,opacity};
 		};
-		Draw({vertex(x0,y0),vertex(x1,y0),vertex(x1,y1),vertex(x0,y1)}, {0,1,2,0,2,3},
-			reinterpret_cast<std::uintptr_t>(material));
+		scratchLayerVertices.assign({vertex(x0,y0),vertex(x1,y0),vertex(x1,y1),vertex(x0,y1)});
+		static const std::vector<int> quadIndices{0,1,2,0,2,3};
+		Draw(scratchLayerVertices, quadIndices, reinterpret_cast<std::uintptr_t>(material));
 	}
 	void EndLayer(std::uint32_t restore) override {
+		if (restore > layers.size()) return;
 		BindTarget(restore ? layers[restore-1].target : nullptr);
 	}
 	// Soft focus (REN-016): the base surface behind a modal, blurred by two
@@ -851,6 +867,7 @@ public:
 		if (reducedBlurScratch && reducedBlurResult && reducedBlurWidth==viewportWidth && reducedBlurHeight==viewportHeight) return true;
 		renderSystem->DestroyRenderTexture(reducedBlurScratch); reducedBlurScratch=nullptr;
 		renderSystem->DestroyRenderTexture(reducedBlurResult); reducedBlurResult=nullptr;
+		reducedBlurWidth=reducedBlurHeight=0;
 		idImageOpts options;
 		options.width=(viewportWidth+1)/2; options.height=viewportHeight;
 		options.format=FMT_RGBA8; options.numLevels=1; options.isPersistant=true;
@@ -858,11 +875,18 @@ public:
 		if (!scratch || !(reducedBlurScratch=renderSystem->CreateRenderTexture(scratch,nullptr))) return false;
 		options.height=(viewportHeight+1)/2;
 		idImage* result=renderSystem->CreateImage("_retainedReducedBlurResult",&options,TF_LINEAR);
-		if (!result || !(reducedBlurResult=renderSystem->CreateRenderTexture(result,nullptr))) return false;
+		if (!result || !(reducedBlurResult=renderSystem->CreateRenderTexture(result,nullptr))) {
+			renderSystem->DestroyRenderTexture(reducedBlurScratch); reducedBlurScratch=nullptr;
+			return false;
+		}
 		reducedBlurMaterial=declManager->FindMaterial("_retainedBlur/reducedScratch");
 		reducedBlurResolve=declManager->FindMaterial("_retainedBlur/reducedResult");
 		if (!reducedBlurMaterial || reducedBlurMaterial->GetState()==DS_DEFAULTED ||
-			!reducedBlurResolve || reducedBlurResolve->GetState()==DS_DEFAULTED) return false;
+			!reducedBlurResolve || reducedBlurResolve->GetState()==DS_DEFAULTED) {
+			renderSystem->DestroyRenderTexture(reducedBlurScratch); reducedBlurScratch=nullptr;
+			renderSystem->DestroyRenderTexture(reducedBlurResult); reducedBlurResult=nullptr;
+			return false;
+		}
 		reducedBlurWidth=viewportWidth; reducedBlurHeight=viewportHeight;
 		return true;
 	}
@@ -955,6 +979,7 @@ public:
 		if (renderSystem) renderSystem->ResetRetainedFontCache();
 		scalableFaces.clear(); fontFallbackReported = false;
 		fonts.clear();
+		solidMaterial = multiplyMaterial = nullptr;
 		ClearLayers();
 	}
 	void ClearLayers() {
@@ -974,6 +999,7 @@ public:
 		reducedBlurScratch=reducedBlurResult=nullptr;
 		reducedBlurMaterial=reducedBlurResolve=nullptr;
 		reducedBlurWidth=reducedBlurHeight=0;
+		boundTarget=nullptr;
 	}
 	int viewportWidth = 1280, viewportHeight = 720;
 	// The view's origin in the window and the window's size, which the
@@ -1371,11 +1397,28 @@ private:
 	}
 	HostMesh scratchMesh;
 	std::unordered_map<std::uint64_t,HostMesh> meshes;
+	mutable const idMaterial* solidMaterial = nullptr;
+	mutable const idMaterial* multiplyMaterial = nullptr;
+	const idMaterial* SolidMaterialDecl() const {
+		if (!solidMaterial && declManager) solidMaterial = declManager->FindMaterial("_retainedSolid");
+		return solidMaterial;
+	}
+	const idMaterial* MultiplyMaterialDecl() const {
+		if (!multiplyMaterial && declManager) {
+			const idMaterial* material = declManager->FindMaterial("_retainedMultiply");
+			if (material != NULL && material->GetState() != DS_DEFAULTED) multiplyMaterial = material;
+		}
+		return multiplyMaterial;
+	}
 	const idMaterial* Material(std::uintptr_t handle) const {
-		return handle ? reinterpret_cast<const idMaterial*>(handle) : declManager->FindMaterial("_retainedSolid");
+		return handle ? reinterpret_cast<const idMaterial*>(handle) : SolidMaterialDecl();
 	}
 	void Convert(const std::vector<opend3::ui::Vertex>& vertices, const std::vector<int>& indices, const idMaterial* material,
 		std::uintptr_t handle, HostMesh& mesh) const {
+		if (!material || viewportWidth <= 0 || viewportHeight <= 0) {
+			mesh.vertices.clear(); mesh.indices.clear(); mesh.chunks.clear();
+			return;
+		}
 		// Untextured vectors use premultiplied blending all the way to
 		// the target. Current engine font images store straight coverage;
 		// their uniform text tint is unpremultiplied at this boundary.
@@ -1387,7 +1430,7 @@ private:
 		const bool additiveImage = handle && idStr::Icmpn(material->GetName(),"_retainedAdd/",13) == 0;
 		const bool straightImage = handle && idStr::Icmpn(material->GetName(),"_retainedLayer/",15) != 0 &&
 			idStr::Icmpn(material->GetName(),"_retainedGenerated/",19) != 0 &&
-			idStr::Icmp(material->GetName(),"_retainedMultiply") != 0 && !additiveImage;
+			material != MultiplyMaterialDecl() && !additiveImage;
 		const float sx = 640.f / viewportWidth, sy = 480.f / viewportHeight;
 		mesh.vertices.resize(vertices.size());
 		for (size_t i = 0; i < vertices.size(); ++i) {
@@ -1524,13 +1567,17 @@ private:
 			idStr path = va("fonts/%s/%s", cvarSystem->GetCVarString("sys_lang"),key.c_str());
 			if (!renderSystem->RegisterFont(path.c_str(),*font)) {
 				path = va("fonts/english/%s",key.c_str());
-				if (!renderSystem->RegisterFont(path.c_str(),*font)) return NULL;
+				if (!renderSystem->RegisterFont(path.c_str(),*font)) {
+					fonts.emplace(key,nullptr);
+					return NULL;
+				}
 			}
 			found = fonts.emplace(key,std::move(font)).first;
 		}
-		return &found->second->fontInfoLarge;
+		return found->second ? &found->second->fontInfoLarge : NULL;
 	}
 	std::map<std::string,std::unique_ptr<fontInfoEx_t>> fonts;
+	std::vector<opend3::ui::Vertex> scratchLayerVertices;
 };
 
 EngineHost host;
@@ -1554,6 +1601,10 @@ std::string savedCheckpoint;
 int restartGeneration = -1, languageGeneration = -1;
 retainedUIView_t* initializationView = nullptr;
 bool initializationEntered = false; // onEnter ran: the first frame is on screen.
+// A game start already shows the view: one built again (a game-module reload
+// tore the interface down) comes back as it was, not through its entrance
+// from black. Survives RetainedUI_Shutdown; the session sets and clears it.
+bool initializationContinues = false;
 std::uint64_t languageRevision = 0, loadedLanguageRevision = (std::numeric_limits<std::uint64_t>::max)();
 const std::chrono::steady_clock::time_point epoch = std::chrono::steady_clock::now();
 struct ProfileSample { opend3::ui::RuntimeStatistics statistics; double engineMilliseconds; };
@@ -1834,7 +1885,7 @@ bool LoadViewDocument(retainedUIView_t& view, const std::string& source, const s
     TouchEdit(view);
 	diagnostics.clear();
 	if (canonical ? !view.runtime->LoadDocument(source,path,diagnostics) : !view.runtime->LoadMarkup(source,path)) return false;
-	view.source = source; view.path = path; view.canonical = canonical; view.failed = false;
+	view.source = source; view.sharedSource.reset(); view.path = path; view.canonical = canonical; view.failed = false;
 	return true;
 }
 void ReportViewDiagnostics(const std::string& path, const std::vector<opend3::ui::Diagnostic>& diagnostics) {
@@ -1905,6 +1956,7 @@ bool RefreshResources() {
 	// Capture every document before any callbacks, shutdown or shared resource
 	// mutation. One failed instance must not prevent healthy peers rebuilding.
 	for (auto* view : views) {
+		if (view->edit && view->edit->destroyPending) continue;
 		SavedView entry{view,view->runtime->IsLoaded()};
 		std::string error;
 		if (entry.loaded && view->canonical && !view->runtime->SaveSnapshot(entry.snapshot,error,savedTime)) {
@@ -1937,7 +1989,7 @@ bool RefreshResources() {
 			entry.document.reset();
 		}
 		// from source after a language change, and when the parsed model would not load
-		if (!entry.reloaded) entry.reloaded = entry.valid && LoadViewDocument(view,view.source,view.path,view.canonical,diagnostics);
+		if (!entry.reloaded) entry.reloaded = entry.valid && LoadViewDocument(view,view.sharedSource ? *view.sharedSource : view.source,view.path,view.canonical,diagnostics);
 		if (!diagnostics.empty()) ReportViewDiagnostics(view.path,diagnostics);
 	}
 	const int refreshLoadedMsec = refreshClock();
@@ -2152,16 +2204,18 @@ bool RetainedUI_LoadView(retainedUIView_t* view, const std::string& source, cons
 }
 bool RetainedUI_LoadParsedView(retainedUIView_t* view, const opend3::ui::Document& document, const std::string& path,
 	std::vector<opend3::ui::Diagnostic>& diagnostics) {
+	EditCall call;
 	diagnostics.clear();
 	if (!RegisteredView(view) || !RefreshResources() || !RegisteredView(view) || view->edit->destroyPending) {
 		diagnostics.push_back({"","Retained view is unavailable during resource lifecycle changes"}); return false;
 	}
 	TouchEdit(*view);
 	if (!view->runtime->LoadDocument(document,path,diagnostics)) return false;
-	view->source = document.Source(); view->path = path; view->canonical = true; view->failed = false;
+	view->source.clear(); view->sharedSource = document.SharedSource(); view->path = path; view->canonical = true; view->failed = false;
 	return true;
 }
 bool RetainedUI_PrepareView(retainedUIView_t* view) {
+	EditCall call;
 	return RegisteredView(view) && RefreshResources() && RegisteredView(view) && !view->edit->destroyPending && !view->failed && view->runtime->IsLoaded();
 }
 
@@ -2298,6 +2352,7 @@ void RetainedUI_EndInitialization() {
 bool RetainedUI_HasInitializationView() {
 	return initializationView != nullptr && !initializationView->failed;
 }
+void RetainedUI_SetInitializationContinues(bool continues) { initializationContinues = continues; }
 bool RetainedUI_CanUpdateInitialization() {
 	return std::this_thread::get_id() == editThread && !editCallDepth && !editWorkDepth &&
 		!resourcesRefreshing && !editDraining && initializationView && !initializationView->failed &&
@@ -2306,6 +2361,8 @@ bool RetainedUI_CanUpdateInitialization() {
 }
 bool RetainedUI_DrawInitialization(const char* message) {
 	if (!cvarSystem->GetCVarBool("ui_retained")) { RetainedUI_EndInitialization(); return false; }
+	if (!renderSystem) return false;
+	const char* text = message ? message : "";
 	static int failedGeneration = -1;
 	const int generation = renderSystem->GetVideoRestartCount();
 	if (failedGeneration == generation) return false;
@@ -2322,10 +2379,13 @@ bool RetainedUI_DrawInitialization(const char* message) {
 		fileSystem->FreeFile(bytes);
 		if (!loaded) { ReportViewDiagnostics(path,diagnostics); RetainedUI_EndInitialization(); failedGeneration = generation; return false; }
 		opend3::ui::Runtime::EventEffects effects; std::string error;
-		if (!initializationView->runtime->RunEvent("onInit",PresentationTime(),effects,error)) {
+		// Continuing, its timelines start two seconds back, past the 1.3 s
+		// entrance and its veil, and onEnter does not replay it.
+		const double enterAt = initializationContinues ? (std::max)(0.0,PresentationTime()-2.0) : PresentationTime();
+		if (!initializationView->runtime->RunEvent("onInit",enterAt,effects,error)) {
 			RetainedUI_EndInitialization(); return false;
 		}
-		initializationEntered = false;
+		initializationEntered = initializationContinues;
 	} else if (!initializationEntered) {
 		// The first frame pays document and geometry creation behind the
 		// entrance's veiled opening pose. Restart the entrance once that frame
@@ -2339,21 +2399,21 @@ bool RetainedUI_DrawInitialization(const char* message) {
 	std::string error;
 	const auto& previous = initializationView->runtime->GetState();
 	const auto oldMessage = previous.find("message");
-	const bool changed = oldMessage == previous.end() || oldMessage->second != opend3::ui::StateValue(std::string(message));
+	const bool changed = oldMessage == previous.end() || oldMessage->second != opend3::ui::StateValue(std::string(text));
 	if (changed) {
 		int step = 0;
 		for (int i=0; i<6; ++i) {
 #if defined( OPEND3 )
 			// Doom 3's start-up messages, #str_04346 (sound) to #str_04351 (menus).
-			if (!idStr::Icmp(message,common->GetLanguageDict()->GetString(va("#str_%05d",4346+i)))) step=i+1;
+			if (!idStr::Icmp(text,common->GetLanguageDict()->GetString(va("#str_%05d",4346+i)))) step=i+1;
 #else
-			if (!idStr::Icmp(message,common->GetLanguageDict()->GetString(va("#str_%d",104346+i)))) step=i+1;
+			if (!idStr::Icmp(text,common->GetLanguageDict()->GetString(va("#str_%d",104346+i)))) step=i+1;
 #endif
 		}
-		if (!initializationView->runtime->SetState({{"message",std::string(message)}, {"step",double(step)}},error,PresentationTime())) return false;
+		if (!initializationView->runtime->SetState({{"message",std::string(text)}, {"step",double(step)}},error,PresentationTime())) return false;
 		opend3::ui::Runtime::EventEffects effects;
 		if (!initializationView->runtime->RunEvent("stepChanged",PresentationTime(),effects,error)) return false;
-		if (ui_retainedTrace.GetBool()) common->Printf("RETAINED_INITIALIZATION step=%d message=%s\n",step,message);
+		if (ui_retainedTrace.GetBool()) common->Printf("RETAINED_INITIALIZATION step=%d message=%s\n",step,text);
 	}
 	// openD3: a document that declares a `clock` is told how many seconds it
 	// has been on screen, to turn its own scene by (Doom 3's start-up planet).
@@ -2595,6 +2655,7 @@ void RetainedUI_FrameInput() {
 	input.Advance(PresentationTime()); ApplyInput();
 }
 bool RetainedUI_ProcessEvent(const sysEvent_s* event) {
+	if (!event) return false;
     EditCall call;
 	const bool transport = event->evType == SE_RETAINED_UI;
 	// Refresh before checking transport generation, so input queued for a
@@ -2692,6 +2753,7 @@ void RetainedUI_PrecacheModelWorlds() {}
 bool RetainedUI_DrawInitialization(const char*) { return false; }
 bool RetainedUI_CanUpdateInitialization() { return false; }
 bool RetainedUI_HasInitializationView() { return false; }
+void RetainedUI_SetInitializationContinues(bool) {}
 void RetainedUI_EndInitialization() {}
 void RetainedUI_Init() {}
 void RetainedUI_Shutdown() {}

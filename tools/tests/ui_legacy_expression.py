@@ -25,6 +25,7 @@ SUPPORT=r'''
 #include <array>
 #include <cassert>
 #include <cctype>
+#include <cmath>
 #include <cstdint>
 #include <cstdarg>
 #include <cstdio>
@@ -52,14 +53,16 @@ static const char* va(const char*,const char* s){return s;}
 constexpr int TT_NUMBER=3,TT_NAME=4,TT_PUNCTUATION=5,TT_INTEGER=1,TT_FLOAT=2;
 struct idToken:idStr {int type=TT_NAME,subtype=0,line=1;idToken()=default;idToken(const char* s,int t=TT_NAME,int l=1):idStr(s),type(t),subtype(t==TT_NUMBER?TT_FLOAT:0),line(l){} double GetFloatValue()const{return std::atof(c_str());}};
 struct idParser {
- std::vector<idToken> tokens;size_t at=0;int warnings=0;explicit idParser(std::initializer_list<idToken> t):tokens(t){}
+ std::vector<idToken> tokens;size_t at=0;int warnings=0,errors=0;explicit idParser(std::initializer_list<idToken> t):tokens(t){}
+ // GUI sources parse with LEXFL_NOFATALERRORS: an error is reported and parsing continues.
+ void Error(const char*,...){++errors;}
  bool ReadToken(idToken* t){if(at==tokens.size())return false;*t=tokens[at++];return true;}
  void UnreadToken(const idToken*){Check(at>0,"unread owned token");--at;}
  void ExpectTokenString(const char* s){idToken t;Check(ReadToken(&t)&&t==s,"expected token");}
  void Warning(const char*,...){++warnings;}
  void ParseRestOfLine(idStr& out){out.value.clear();while(at<tokens.size()&&tokens[at].line==tokens[at-1].line){if(!out.value.empty())out+=" ";out+=tokens[at++].c_str();}}
 };
-template<class T>struct idList:std::vector<T>{int Num()const{return int(this->size());}int Append(T v){int n=Num();this->push_back(v);return n;}};
+template<class T>struct idList:std::vector<T>{int Num()const{return int(this->size());}int Append(T v){int n=Num();this->push_back(v);return n;}T* Ptr(){return this->data();}const T* Ptr()const{return this->data();}};
 struct idWindow;
 struct idDict{std::map<std::string,float> values;float GetFloat(const char* key)const{auto i=values.find(key);return i==values.end()?0:i->second;}void SetFloat(const char* key,float value){values[key]=value;}};
 struct idWinVar {idDict* guiDict=nullptr;idStr name;int initializations=0;virtual ~idWinVar()=default;virtual float x()const{return 0;}virtual void Init(const char*,idWindow*);void SetGuiInfo(idDict* gd,const char* n){guiDict=gd;SetName(n);}virtual void Set(const char*){}const char* GetName()const{return name.c_str();}void SetName(const char* n){name=n;}};
@@ -160,7 +163,7 @@ def main():
     out=Path(tempfile.mkdtemp(prefix='legacy-alpha-',dir=ROOT/'.tmp'));sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
     deps=[ROOT/f for f in ['src/ui/Window.cpp','src/ui/Window.h','src/ui/RegExp.cpp','src/ui/Winvar.cpp','src/ui/Winvar.h','src/framework/DeclManager.cpp','tools/tests/ui_legacy_expression.py']];before={str(p):sha(p) for p in deps};source=build_source();cases=[('positive',source,None)]
     if args.mutations:
-        edits=[('null-is-one','registers[op->c] = 0.0f;','registers[op->c] = 1.0f;'),('missing-is-constant','return emit(a, b, WOP_TYPE_VAR);\n\t}\n\n}', 'delete []p; return ExpressionConstant(0);\n\t}\n\n}'),('skip-fixup','if (ops[i].b == -2)', 'if (false)'),('fixup-rebinds','ops[i].b = -1;', 'ops[i].b = -2;'),('drop-table','if ( table ) {','if ( false ) {'),('lose-custom-tail','if (remainder.Length()) {','if (false) {'),('skip-immediate-init','var->Init(token, this);','/* omitted immediate variable initialization */'),('reinit-late-fixup','idWinVar *var = GetWinVarByName(p, true);','idWinVar *var = GetWinVarByName(p, true); if(var) var->Init(p,this);'),('vec4-reads-pointer','static_cast<const idVec4 &>( *var )','((idVec4&)var)')]
+        edits=[('null-is-one','if ( !op->a ) {\n\t\t\t\tregisters[op->c] = 0.0f;','if ( !op->a ) {\n\t\t\t\tregisters[op->c] = 1.0f;'),('missing-is-constant','return emit(a, b, WOP_TYPE_VAR);\n\t}\n\n}', 'delete []p; return ExpressionConstant(0);\n\t}\n\n}'),('skip-fixup','if (ops[i].b == -2)', 'if (false)'),('fixup-rebinds','ops[i].b = -1;', 'ops[i].b = -2;'),('drop-table','if ( table ) {','if ( false ) {'),('lose-custom-tail','if (remainder.Length()) {','if (false) {'),('skip-immediate-init','var->Init(token, this);','/* omitted immediate variable initialization */'),('reinit-late-fixup','idWinVar *var = GetWinVarByName(p, true);','idWinVar *var = GetWinVarByName(p, true); if(var) var->Init(p,this);'),('vec4-reads-pointer','static_cast<const idVec4 &>( *var )','((idVec4&)var)')]
         for name,old,new in edits:assert source.count(old)==1,(name,source.count(old));cases.append((name,source.replace(old,new),True))
     compiler=args.compiler or shutil.which('clang++') or shutil.which('g++');assert compiler,'C++ compiler unavailable';records=[];env=dict(os.environ,TEMP=str(out),TMP=str(out),TMPDIR=str(out))
     expected={'null-is-one':'unbound post-fixup evaluates zero','missing-is-constant':'missing name is deferred, not constant','skip-fixup':'fixup stores null pointer and completed marker','fixup-rebinds':'fixup stores null pointer and completed marker','drop-table':'decl table takes precedence over local variable','lose-custom-tail':'native rest-of-line custom value preserved','skip-immediate-init':'native immediate float Init differs from late fixup without Init','reinit-late-fixup':'native immediate float Init differs from late fixup without Init','vec4-reads-pointer':"vec4 component read returns the variable's component"}

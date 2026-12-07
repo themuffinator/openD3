@@ -95,7 +95,8 @@ static bool R_GeometryResources_BuildSingleDrawPacket(
 }
 
 static bool R_GeometryResources_RunRecordSelfTest( void ) {
-	idScenePacketFrame packetFrame;
+	const std::unique_ptr<idScenePacketFrame> packetFrameStorage( new idScenePacketFrame );
+	idScenePacketFrame &packetFrame = *packetFrameStorage;
 	drawSurf_t drawSurf;
 	srfTriangles_t geometry;
 	viewEntity_t viewEntity;
@@ -135,7 +136,8 @@ static bool R_GeometryResources_RunRecordSelfTest( void ) {
 }
 
 static bool R_GeometryResources_RunCategorySelfTest( void ) {
-	idScenePacketFrame packetFrame;
+	const std::unique_ptr<idScenePacketFrame> packetFrameStorage( new idScenePacketFrame );
+	idScenePacketFrame &packetFrame = *packetFrameStorage;
 	drawSurf_t drawSurf;
 	srfTriangles_t geometry;
 	viewEntity_t viewEntity;
@@ -180,7 +182,8 @@ static bool R_GeometryResources_RunCategorySelfTest( void ) {
 }
 
 static bool R_GeometryResources_RunOverflowSelfTest( void ) {
-	idScenePacketFrame packetFrame;
+	const std::unique_ptr<idScenePacketFrame> packetFrameStorage( new idScenePacketFrame );
+	idScenePacketFrame &packetFrame = *packetFrameStorage;
 	viewEntity_t viewEntity;
 	viewDef_t viewDef;
 	memset( &viewEntity, 0, sizeof( viewEntity ) );
@@ -199,10 +202,8 @@ static bool R_GeometryResources_RunOverflowSelfTest( void ) {
 	// the geometry records.
 	static_assert( SCENE_PACKET_MAX_GEOMETRY_RECORDS >= SCENE_PACKET_MAX_DRAWS,
 		"every draw packet must be able to carry its own geometry record" );
-	static srfTriangles_t geometries[SCENE_PACKET_MAX_DRAWS + 1];
-	static drawSurf_t drawSurfs[SCENE_PACKET_MAX_DRAWS + 1];
-	memset( geometries, 0, sizeof( geometries ) );
-	memset( drawSurfs, 0, sizeof( drawSurfs ) );
+	std::unique_ptr<srfTriangles_t[]> geometries( new srfTriangles_t[SCENE_PACKET_MAX_DRAWS + 1]() );
+	std::unique_ptr<drawSurf_t[]> drawSurfs( new drawSurf_t[SCENE_PACKET_MAX_DRAWS + 1]() );
 	for ( int i = 0; i < SCENE_PACKET_MAX_DRAWS + 1; ++i ) {
 		geometries[i].numVerts = 3;
 		geometries[i].numIndexes = 3;

@@ -93,12 +93,13 @@ enum glShadowEnable_t {
 	GLSHADOW_STENCIL_TEST,
 	GLSHADOW_CULL_FACE,
 	GLSHADOW_DEPTH_TEST,
+	GLSHADOW_SAMPLE_ALPHA_TO_COVERAGE,
 	GLSHADOW_NUM_ENABLES
 };
 
 // the attribute group that saves each enable besides GL_ENABLE_BIT
 static const GLbitfield glShadowEnableGroups[GLSHADOW_NUM_ENABLES] = {
-	GL_COLOR_BUFFER_BIT, GL_SCISSOR_BIT, GL_STENCIL_BUFFER_BIT, GL_POLYGON_BIT, GL_DEPTH_BUFFER_BIT
+	GL_COLOR_BUFFER_BIT, GL_SCISSOR_BIT, GL_STENCIL_BUFFER_BIT, GL_POLYGON_BIT, GL_DEPTH_BUFFER_BIT, GL_MULTISAMPLE_BIT
 };
 
 struct glShadowState_t {
@@ -154,12 +155,13 @@ static ID_INLINE void R_GLShadow_FollowContext( void ) {
 
 static ID_INLINE int R_GLShadow_EnableIndex( const GLenum cap ) {
 	switch ( cap ) {
-		case GL_BLEND:			return GLSHADOW_BLEND;
-		case GL_SCISSOR_TEST:	return GLSHADOW_SCISSOR_TEST;
-		case GL_STENCIL_TEST:	return GLSHADOW_STENCIL_TEST;
-		case GL_CULL_FACE:		return GLSHADOW_CULL_FACE;
-		case GL_DEPTH_TEST:		return GLSHADOW_DEPTH_TEST;
-		default:				return -1;
+		case GL_BLEND:						return GLSHADOW_BLEND;
+		case GL_SCISSOR_TEST:				return GLSHADOW_SCISSOR_TEST;
+		case GL_STENCIL_TEST:				return GLSHADOW_STENCIL_TEST;
+		case GL_CULL_FACE:					return GLSHADOW_CULL_FACE;
+		case GL_DEPTH_TEST:					return GLSHADOW_DEPTH_TEST;
+		case GL_SAMPLE_ALPHA_TO_COVERAGE:	return GLSHADOW_SAMPLE_ALPHA_TO_COVERAGE;
+		default:							return -1;
 	}
 }
 
@@ -435,6 +437,10 @@ void R_GLShadow_EndFrame( void ) {
 	}
 	glShadow.frames = glShadow.answered = glShadow.asked = glShadow.numSites = 0;
 }
+
+bool R_GLShadow_QueriesEnabled( void ) {
+	return r_glStateQueries.GetInteger() != 0;
+}
 #endif /* OPEND3_RENDERER_GL_MODULE */
 
 /*
@@ -452,18 +458,21 @@ void RB_SetDefaultGLState( void ) {
 	RB_LogComment( "--- R_SetDefaultGLState ---\n" );
 
 	glClearDepth( 1.0f );
-	glColor4f (1,1,1,1);
+	if ( glConfig.backendCaps.hasFixedFunctionCompatibility ) {
+		glColor4f (1,1,1,1);
 
-	// the vertex array is always enabled
-	glEnableClientState( GL_VERTEX_ARRAY );
-	glEnableClientState( GL_TEXTURE_COORD_ARRAY );
-	glDisableClientState( GL_COLOR_ARRAY );
+		// the vertex array is always enabled
+		glEnableClientState( GL_VERTEX_ARRAY );
+		glEnableClientState( GL_TEXTURE_COORD_ARRAY );
+		glDisableClientState( GL_COLOR_ARRAY );
+	}
 
 	//
 	// make sure our GL state vector is set correctly
 	//
 	memset( &backEnd.glState, 0, sizeof( backEnd.glState ) );
 	backEnd.glState.forceGlState = true;
+	backEnd.glState.faceCulling = -1;
 	idVertexCache::InvalidateBufferBindings();
 
 	glColorMask( 1, 1, 1, 1 );
@@ -484,7 +493,9 @@ void RB_SetDefaultGLState( void ) {
 	glDepthFunc( GL_ALWAYS );
  
 	glCullFace( GL_FRONT_AND_BACK );
-	glShadeModel( GL_SMOOTH );
+	if ( glConfig.backendCaps.hasFixedFunctionCompatibility ) {
+		glShadeModel( GL_SMOOTH );
+	}
 
 	if ( r_useScissor.GetBool() ) {
 		glScissor( 0, 0, glConfig.vidWidth, glConfig.vidHeight );
@@ -493,6 +504,9 @@ void RB_SetDefaultGLState( void ) {
 	for ( i = maxStateUnits - 1 ; i >= 0 ; i-- ) {
 		GL_SelectTexture( i );
 
+		if ( !glConfig.backendCaps.hasFixedFunctionCompatibility ) {
+			continue;
+		}
 		// object linear texgen is our default
 		glTexGenf( GL_S, GL_TEXTURE_GEN_MODE, GL_OBJECT_LINEAR );
 		glTexGenf( GL_T, GL_TEXTURE_GEN_MODE, GL_OBJECT_LINEAR );
@@ -500,9 +514,6 @@ void RB_SetDefaultGLState( void ) {
 		glTexGenf( GL_Q, GL_TEXTURE_GEN_MODE, GL_OBJECT_LINEAR );
 
 		GL_TexEnv( GL_MODULATE );
-		if ( !glConfig.backendCaps.hasFixedFunctionCompatibility ) {
-			continue;
-		}
 		glDisable( GL_TEXTURE_2D );
 		if ( glConfig.texture3DAvailable ) {
 			glDisable( GL_TEXTURE_3D );
@@ -573,6 +584,63 @@ void R_SetDrawInteraction( const shaderStage_t *surfaceStage, const float *surfa
 	}
 }
 
+static float RB_CalcFovForAspect( float fovX, float width, float height ) {
+	const float clampedFovX = idMath::ClampFloat( 0.75f, 179.0f, fovX );
+	const float safeWidth = Max( width, 1.0f );
+	const float safeHeight = Max( height, 1.0f );
+	const float x = safeWidth / idMath::Tan( DEG2RAD( clampedFovX ) * 0.5f );
+	return RAD2DEG( idMath::ATan( safeHeight / Max( x, idMath::FLOAT_EPSILON ) ) ) * 2.0f;
+}
+
+/*
+===============
+R_GetDepthHackProjectionMatrix
+
+Copies the view projection and applies the depth-hack transforms
+(modelDepthHack takes precedence; the weapon hack applies the optional
+cl_gunfov override before squashing depth). Single home for this math: the
+fixed-function depth-hack loads, the packed-MD5R env-param path, the modern
+submit plan and the OpenGL ES D3 passes all delegate here so the variants
+cannot diverge. openD3: defined here rather than in tr_render.cpp because the
+OpenGL ES module builds this file but not tr_render.cpp.
+===============
+*/
+void R_GetDepthHackProjectionMatrix( const viewDef_t *viewDef, bool weaponDepthHack, float modelDepthHack, float matrix[16] ) {
+	memcpy( matrix, viewDef->projectionMatrix, sizeof( float ) * 16 );
+
+	if ( modelDepthHack != 0.0f ) {
+		matrix[14] -= modelDepthHack;
+		return;
+	}
+	if ( !weaponDepthHack ) {
+		return;
+	}
+
+	// a VR eye's off-axis projection is the eye's; a symmetric gun FOV would tear it
+	const float weaponFovOverride = cl_gunfov.GetFloat();
+	if ( weaponFovOverride > 0.0f && !viewDef->renderView.asymmetricFov ) {
+		const float viewportWidth = static_cast<float>( Max( 1, viewDef->viewport.x2 - viewDef->viewport.x1 + 1 ) );
+		const float viewportHeight = static_cast<float>( Max( 1, viewDef->viewport.y2 - viewDef->viewport.y1 + 1 ) );
+
+		float weaponFovX = idMath::ClampFloat( 30.0f, 160.0f, weaponFovOverride );
+		float weaponFovY = 0.0f;
+		if ( cl_gunfov_adjust.GetBool() ) {
+			weaponFovY = RB_CalcFovForAspect( weaponFovX, 4.0f, 3.0f );
+			weaponFovX = RB_CalcFovForAspect( weaponFovY, viewportHeight, viewportWidth );
+		} else {
+			weaponFovY = RB_CalcFovForAspect( weaponFovX, viewportWidth, viewportHeight );
+		}
+
+		weaponFovX = idMath::ClampFloat( 1.0f, 179.0f, weaponFovX );
+		weaponFovY = idMath::ClampFloat( 1.0f, 179.0f, weaponFovY );
+
+		matrix[0] = 1.0f / idMath::Tan( DEG2RAD( weaponFovX ) * 0.5f );
+		matrix[5] = 1.0f / idMath::Tan( DEG2RAD( weaponFovY ) * 0.5f );
+	}
+
+	matrix[14] *= 0.25f;
+}
+
 /*
 ====================
 RB_LogComment
@@ -618,7 +686,9 @@ void GL_SelectTexture( int unit ) {
 	}
 
 	glActiveTextureARB( GL_TEXTURE0_ARB + unit );
-	glClientActiveTextureARB( GL_TEXTURE0_ARB + unit );
+	if ( glConfig.backendCaps.hasFixedFunctionCompatibility && glClientActiveTextureARB != NULL ) {
+		glClientActiveTextureARB( GL_TEXTURE0_ARB + unit );
+	}
 	RB_LogComment( "glActiveTextureARB( %i );\nglClientActiveTextureARB( %i );\n", unit, unit );
 
 	backEnd.glState.currenttmu = unit;
@@ -641,18 +711,19 @@ void GL_Cull( int cullType ) {
 	if ( cullType == CT_TWO_SIDED ) {
 		glDisable( GL_CULL_FACE );
 	} else  {
-		if ( backEnd.glState.faceCulling == CT_TWO_SIDED ) {
+		if ( backEnd.glState.faceCulling == CT_TWO_SIDED || backEnd.glState.faceCulling < 0 ) {
 			glEnable( GL_CULL_FACE );
 		}
 
+		const bool isMirror = ( backEnd.viewDef != NULL && backEnd.viewDef->isMirror );
 		if ( cullType == CT_BACK_SIDED ) {
-			if ( backEnd.viewDef->isMirror ) {
+			if ( isMirror ) {
 				glCullFace( GL_FRONT );
 			} else {
 				glCullFace( GL_BACK );
 			}
 		} else {
-			if ( backEnd.viewDef->isMirror ) {
+			if ( isMirror ) {
 				glCullFace( GL_BACK );
 			} else {
 				glCullFace( GL_FRONT );
@@ -688,6 +759,9 @@ GL_TexEnv
 ====================
 */
 void GL_TexEnv( int env ) {
+	if ( !glConfig.backendCaps.hasFixedFunctionCompatibility ) {
+		return;
+	}
 	tmu_t	*tmu;
 
 	tmu = &backEnd.glState.tmu[backEnd.glState.currenttmu];
@@ -899,7 +973,7 @@ void GL_State( int stateBits ) {
 	//
 	// Backends without fixed-function alpha test evaluate the same state bits
 	// in the fragment shader instead (gles_d3: R_GLESD3_AlphaTestReference).
-	if ( ( diff & GLS_ATEST_BITS ) && glConfig.backendCaps.profile != RENDERER_CONTEXT_PROFILE_ES ) {
+	if ( ( diff & GLS_ATEST_BITS ) && glConfig.backendCaps.hasFixedFunctionCompatibility ) {
 		switch ( stateBits & GLS_ATEST_BITS ) {
 		case 0:
 			glDisable( GL_ALPHA_TEST );
@@ -1118,14 +1192,16 @@ const void	RB_SwapBuffers( const void *data ) {
 
 	RB_LogComment( "***************** RB_SwapBuffers *****************\n\n\n" );
 
-	if ( !r_frontBuffer.GetBool() ) {
+	if ( !r_frontBuffer.GetBool() || tr.vrFrame.active ) {
 		const unsigned long long begin = R_RendererMetrics_CpuClock();
 		// a VR frame finishes its own targets, copies them into the headset's
 		// swapchain images and leaves only the mirror in the window
 		if ( !RB_VR_PresentFrame() ) {
-			RB_ApplyResolutionScaleToBackBuffer();
-			RB_ApplyCRTToBackBuffer();
-			RB_ApplyColorMappingsToBackBuffer();
+			if ( !r_frontBuffer.GetBool() ) {
+				RB_ApplyResolutionScaleToBackBuffer();
+				RB_ApplyCRTToBackBuffer();
+				RB_ApplyColorMappingsToBackBuffer();
+			}
 		}
 #if defined( OPEND3_RENDERER_GL_MODULE )
 		else {
@@ -1272,12 +1348,30 @@ static void RB_ResolveMSAA(const void* data) {
 	}
 
 	// Resolve all of the render targets.
-	const int colorImageCount = cmd->msaaRenderTexture->GetNumColorImages();
+	const int colorImageCount = Min( cmd->msaaRenderTexture->GetNumColorImages(), cmd->destRenderTexture->GetNumColorImages() );
 	for (int i = 0; i < colorImageCount; i++)
 	{
 		glReadBuffer(GL_COLOR_ATTACHMENT0 + i);
 		glDrawBuffer(GL_COLOR_ATTACHMENT0 + i);
-		glBlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+		bool resolvedHDR = false;
+#if defined( OPEND3_RENDERER_GL_MODULE )
+		extern bool R_GL_ResolveHDRMSAATexture( GLuint srcTexture, int srcSamples, int srcX, int srcY, int width, int height );
+		idImage *srcColor = cmd->msaaRenderTexture->GetColorImage( i );
+		const idImage *dstColor = cmd->destRenderTexture->GetColorImage( i );
+		if ( glConfig.backendCaps.hasFixedFunctionCompatibility
+				&& srcColor != NULL && dstColor != NULL
+				&& srcColor->GetOpts().numMSAASamples > 1
+				&& dstColor->GetOpts().numMSAASamples <= 1
+				&& srcColor->GetOpts().format == FMT_RGBA16F ) {
+			resolvedHDR = R_GL_ResolveHDRMSAATexture(
+				srcColor->GetDeviceHandle(),
+				srcColor->GetOpts().numMSAASamples,
+				0, 0, width, height );
+		}
+#endif
+		if ( !resolvedHDR ) {
+			glBlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+		}
 	}
 
 	// Reading the error flag is a state query: a driver that queues its commands
@@ -1317,8 +1411,10 @@ static void RB_ResolveMSAA(const void* data) {
 		}
 	}
 
-	glReadBuffer(GL_COLOR_ATTACHMENT0);
-	glDrawBuffer(GL_COLOR_ATTACHMENT0);
+	if ( colorImageCount > 0 ) {
+		glReadBuffer(GL_COLOR_ATTACHMENT0);
+		glDrawBuffer(GL_COLOR_ATTACHMENT0);
+	}
 
 	if ( resolveScissorWasEnabled ) {
 		glEnable( GL_SCISSOR_TEST );
@@ -1355,18 +1451,23 @@ static void RB_ClearRenderTarget(const void* data) {
 		glDepthMask( GL_TRUE );
 	}
 
-	if (cmd->clearDepth) {
-		glStencilMask(0xff);
+	GLbitfield clearMask = 0;
+	if ( cmd->clearDepth ) {
+		glStencilMask( 0xff );
 		// some cards may have 7 bit stencil buffers, so don't assume this
 		// should be 128
 		glClearStencil( R_SafeStencilClearValue() );
-		glClearDepth(cmd->clearDepthValue);
-		glClear(GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+		glClearDepth( cmd->clearDepthValue );
+		clearMask |= GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT;
 	}
 
-	if (cmd->clearColor) {
-		glClearColor(cmd->clearColorValue[0], cmd->clearColorValue[1], cmd->clearColorValue[2], cmd->clearColorValue[3]);
-		glClear(GL_COLOR_BUFFER_BIT);
+	if ( cmd->clearColor ) {
+		glClearColor( cmd->clearColorValue[0], cmd->clearColorValue[1], cmd->clearColorValue[2], cmd->clearColorValue[3] );
+		clearMask |= GL_COLOR_BUFFER_BIT;
+	}
+
+	if ( clearMask != 0 ) {
+		glClear( clearMask );
 	}
 
 	glClearDepth(1.0f);

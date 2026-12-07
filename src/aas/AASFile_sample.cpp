@@ -31,6 +31,15 @@ If you have questions concerning this license or the applicable additional terms
 
 #include "AASFile.h"
 #include "AASFile_local.h"
+#include <cmath>
+
+static ID_INLINE bool AAS_Vec3Finite( const idVec3 &v ) {
+	return std::isfinite( v.x ) && std::isfinite( v.y ) && std::isfinite( v.z );
+}
+
+static ID_INLINE bool AAS_SignedIndexValid( int index, int count ) {
+	return count > 0 && index > -count && index < count;
+}
 
 
 //===============================================================
@@ -46,7 +55,10 @@ idAASFileLocal::EdgeCenter
 */
 idVec3 idAASFileLocal::EdgeCenter( int edgeNum ) const {
 	const aasEdge_t *edge;
-	edge = &edges[edgeNum];
+	if ( !AAS_SignedIndexValid( edgeNum, edges.Num() ) ) {
+		return vec3_origin;
+	}
+	edge = &edges[ abs( edgeNum ) ];
 	return ( vertices[edge->vertexNum[0]] + vertices[edge->vertexNum[1]] ) * 0.5f;
 }
 
@@ -63,7 +75,10 @@ idVec3 idAASFileLocal::FaceCenter( int faceNum ) const {
 
 	center = vec3_origin;
 
-	face = &faces[faceNum];
+	if ( !AAS_SignedIndexValid( faceNum, faces.Num() ) ) {
+		return center;
+	}
+	face = &faces[ abs( faceNum ) ];
 	if ( face->numEdges > 0 ) {
 		for ( i = 0; i < face->numEdges; i++ ) {
 			edgeNum = edgeIndex[ face->firstEdge + i ];
@@ -81,19 +96,38 @@ idAASFileLocal::AreaCenter
 ================
 */
 idVec3 idAASFileLocal::AreaCenter( int areaNum ) const {
-	int i, faceNum;
+	int i, faceNum, numValidFaces;
 	const aasArea_t *area;
 	idVec3 center;
 
 	center = vec3_origin;
+	numValidFaces = 0;
 
+	if ( areaNum < 0 || areaNum >= areas.Num() ) {
+		return center;
+	}
 	area = &areas[areaNum];
 	if ( area->numFaces > 0 ) {
 		for ( i = 0; i < area->numFaces; i++ ) {
 			faceNum = faceIndex[area->firstFace + i];
-			center += FaceCenter( abs(faceNum) );
+			if ( faces[ abs(faceNum) ].numEdges > 0 ) {
+				center += FaceCenter( abs(faceNum) );
+				numValidFaces++;
+			}
 		}
-		center /= area->numFaces;
+		if ( numValidFaces > 0 ) {
+			center /= numValidFaces;
+		} else {
+			int numReach = 0;
+			for ( const idReachability *reach = area->reach; reach; reach = reach->next ) {
+				center += reach->start;
+				numReach++;
+			}
+			if ( numReach > 0 ) {
+				center /= numReach;
+			}
+			PushPointIntoAreaNum( areaNum, center );
+		}
 	}
 	return center;
 }
@@ -110,6 +144,9 @@ idVec3 idAASFileLocal::AreaReachableGoal( int areaNum ) const {
 	idVec3 start, end;
 	aasTrace_t trace;
 
+	if ( areaNum < 0 || areaNum >= areas.Num() ) {
+		return vec3_origin;
+	}
 	area = &areas[areaNum];
 
 	if ( !(area->flags & (AREA_REACHABLE_WALK|AREA_REACHABLE_FLY)) || (area->flags & AREA_LIQUID) ) {
@@ -121,15 +158,17 @@ idVec3 idAASFileLocal::AreaReachableGoal( int areaNum ) const {
 	numFaces = 0;
 	for ( i = 0; i < area->numFaces; i++ ) {
 		faceNum = faceIndex[area->firstFace + i];
-		if ( !(faces[abs(faceNum)].flags & FACE_FLOOR) ) {
+		const aasFace_t &face = faces[abs(faceNum)];
+		if ( !(face.flags & FACE_FLOOR) || face.numEdges <= 0 ) {
 			continue;
 		}
 		center += FaceCenter( abs(faceNum) );
 		numFaces++;
 	}
-	if ( numFaces > 0 ) {
-		center /= numFaces;
+	if ( numFaces == 0 ) {
+		return AreaCenter( areaNum );
 	}
+	center /= numFaces;
 	center[2] += 1.0f;
 	end = center;
 	end[2] -= 1024;
@@ -147,6 +186,10 @@ idBounds idAASFileLocal::EdgeBounds( int edgeNum ) const {
 	const aasEdge_t *edge;
 	idBounds bounds;
 
+	if ( !AAS_SignedIndexValid( edgeNum, edges.Num() ) ) {
+		bounds.Clear();
+		return bounds;
+	}
 	edge = &edges[ abs( edgeNum ) ];
 	bounds[0] = bounds[1] = vertices[ edge->vertexNum[0] ];
 	bounds += vertices[ edge->vertexNum[1] ];
@@ -164,8 +207,11 @@ idBounds idAASFileLocal::FaceBounds( int faceNum ) const {
 	const aasEdge_t *edge;
 	idBounds bounds;
 
-	face = &faces[faceNum];
 	bounds.Clear();
+	if ( !AAS_SignedIndexValid( faceNum, faces.Num() ) ) {
+		return bounds;
+	}
+	face = &faces[ abs( faceNum ) ];
 
 	for ( i = 0; i < face->numEdges; i++ ) {
 		edgeNum = edgeIndex[ face->firstEdge + i ];
@@ -185,8 +231,11 @@ idBounds idAASFileLocal::AreaBounds( int areaNum ) const {
 	const aasArea_t *area;
 	idBounds bounds;
 
-	area = &areas[areaNum];
 	bounds.Clear();
+	if ( areaNum < 0 || areaNum >= areas.Num() ) {
+		return bounds;
+	}
+	area = &areas[areaNum];
 
 	for ( i = 0; i < area->numFaces; i++ ) {
 		faceNum = faceIndex[area->firstFace + i];
@@ -204,8 +253,16 @@ int idAASFileLocal::PointAreaNum( const idVec3 &origin ) const {
 	int nodeNum;
 	const aasNode_t *node;
 
+	if ( nodes.Num() <= 1 || !AAS_Vec3Finite( origin ) ) {
+		return 0;
+	}
+
 	nodeNum = 1;
+	int remaining = MAX_AAS_TREE_DEPTH;
 	do {
+		if ( nodeNum >= nodes.Num() || remaining-- <= 0 ) {
+			return 0;
+		}
 		node = &nodes[nodeNum];
 		if ( planeList[node->planeNum].Side( origin ) == PLANESIDE_BACK ) {
 			nodeNum = node->children[1];
@@ -252,7 +309,7 @@ int idAASFileLocal::PointReachableAreaNum( const idVec3 &origin, const idBounds 
 		end[2] += 32.0f;
 		Trace( trace, start, end );
 		if ( trace.numAreas >= 1 ) {
-			if ( ( areas[0].flags & areaFlags ) && ( ( areas[0].travelFlags & excludeTravelFlags ) == 0 ) ) {
+			if ( ( areas[areaList[0]].flags & areaFlags ) && ( ( areas[areaList[0]].travelFlags & excludeTravelFlags ) == 0 ) ) {
 				return areaList[0];
 			}
 			start = pointList[0];
@@ -326,7 +383,9 @@ idAASFileLocal::BoundsReachableAreaNum
 ============
 */
 int idAASFileLocal::BoundsReachableAreaNum( const idBounds &bounds, const int areaFlags, const int excludeTravelFlags ) const {
-
+	if ( nodes.Num() <= 1 || !AAS_Vec3Finite( bounds[0] ) || !AAS_Vec3Finite( bounds[1] ) ) {
+		return 0;
+	}
 	return BoundsReachableAreaNum_r( 1, bounds, areaFlags, excludeTravelFlags );
 }
 
@@ -336,23 +395,36 @@ idAASFileLocal::PushPointIntoAreaNum
 ============
 */
 void idAASFileLocal::PushPointIntoAreaNum( int areaNum, idVec3 &point ) const {
-	int i, faceNum;
+	int i, pass, faceNum;
 	const aasArea_t *area;
 	const aasFace_t *face;
 
+	if ( areaNum < 0 || areaNum >= areas.Num() ) {
+		return;
+	}
 	area = &areas[areaNum];
 
-	// push the point to the right side of all area face planes
-	for ( i = 0; i < area->numFaces; i++ ) {
-		faceNum = faceIndex[area->firstFace + i];
-		face = &faces[abs( faceNum )];
+	// push the point to the right side of all area face planes; iterate a few
+	// passes so acute face corners converge inside the convex volume
+	for ( pass = 0; pass < 24; pass++ ) {
+		bool adjusted = false;
+		for ( i = 0; i < area->numFaces; i++ ) {
+			faceNum = faceIndex[area->firstFace + i];
+			face = &faces[abs( faceNum )];
 
-		const idPlane &plane = planeList[face->planeNum ^ INTSIGNBITSET( faceNum )];
-		float dist = plane.Distance( point );
+			const idPlane &plane = planeList[face->planeNum ^ INTSIGNBITSET( faceNum )];
+			float dist = plane.Distance( point );
 
-		// project the point onto the face plane if it is on the wrong side
-		if ( dist < 0.0f ) {
-			point -= dist * plane.Normal();
+			// project the point onto the face plane if it is on the wrong side
+			if ( dist < 0.0f ) {
+				point -= dist * plane.Normal();
+				if ( dist < -0.01f ) {
+					adjusted = true;
+				}
+			}
+		}
+		if ( !adjusted ) {
+			break;
 		}
 	}
 }
@@ -384,6 +456,13 @@ bool idAASFileLocal::Trace( aasTrace_t &trace, const idVec3 &start, const idVec3
 	trace.numAreas = 0;
 	trace.lastAreaNum = 0;
 	trace.blockingAreaNum = 0;
+
+	if ( nodes.Num() <= 1 || !AAS_Vec3Finite( start ) || !AAS_Vec3Finite( end ) ) {
+		trace.fraction = 0.0f;
+		trace.endpos = start;
+		trace.planeNum = 0;
+		return false;
+	}
 
 	tstack_p = tracestack;
 	tstack_p->start = start;
@@ -424,15 +503,18 @@ bool idAASFileLocal::Trace( aasTrace_t &trace, const idVec3 &start, const idVec3
 				} else {
 					v1 = end - start;
 					v2 = tstack_p->start - start;
-					trace.fraction = v2.Length() / v1.Length();
+					const float v1Len = v1.Length();
+					trace.fraction = ( v1Len > 0.0f ) ? ( v2.Length() / v1Len ) : 0.0f;
 				}
 				trace.endpos = tstack_p->start;
 				trace.blockingAreaNum = -nodeNum;
 				trace.planeNum = tstack_p->planeNum;
 				// always take the plane with normal facing towards the trace start
-				plane = &planeList[trace.planeNum];
-				if ( v1 * plane->Normal() > 0.0f ) {
-					trace.planeNum ^= 1;
+				if ( trace.planeNum >= 0 && ( trace.planeNum | 1 ) < planeList.Num() ) {
+					plane = &planeList[trace.planeNum];
+					if ( v1 * plane->Normal() > 0.0f ) {
+						trace.planeNum ^= 1;
+					}
 				}
 				return true;
 			}
@@ -457,15 +539,18 @@ bool idAASFileLocal::Trace( aasTrace_t &trace, const idVec3 &start, const idVec3
 			} else {
 				v1 = end - start;
 				v2 = tstack_p->start - start;
-				trace.fraction = v2.Length() / v1.Length();
+				const float v1Len = v1.Length();
+				trace.fraction = ( v1Len > 0.0f ) ? ( v2.Length() / v1Len ) : 0.0f;
 			}
 			trace.endpos = tstack_p->start;
 			trace.blockingAreaNum = 0;	// hit solid leaf
 			trace.planeNum = tstack_p->planeNum;
 			// always take the plane with normal facing towards the trace start
-			plane = &planeList[trace.planeNum];
-			if ( v1 * plane->Normal() > 0.0f ) {
-				trace.planeNum ^= 1;
+			if ( trace.planeNum >= 0 && ( trace.planeNum | 1 ) < planeList.Num() ) {
+				plane = &planeList[trace.planeNum];
+				if ( v1 * plane->Normal() > 0.0f ) {
+					trace.planeNum ^= 1;
+				}
 			}
 			if ( !trace.lastAreaNum && trace.getOutOfSolid ) {
 				continue;
@@ -511,14 +596,21 @@ bool idAASFileLocal::Trace( aasTrace_t &trace, const idVec3 &start, const idVec3
 		}
 		// go down the tree both at the front and back of the node
 		else {
+			if ( tstack_p + 2 > &tracestack[MAX_AAS_TREE_DEPTH] ) {
+				common->Error("idAASFileLocal::Trace: stack overflow\n" );
+				return false;
+			}
 			tmpPlaneNum = tstack_p->planeNum;
 			// calculate the hit point with the node plane
 			// put the cross point TRACEPLANE_EPSILON on the near side
-			if (front < 0) {
-				frac = (front + TRACEPLANE_EPSILON) / ( front - back );
+			const double denom = front - back;
+			if ( denom == 0.0 || !std::isfinite( denom ) ) {
+				frac = 0.5;
+			} else if (front < 0) {
+				frac = (front + TRACEPLANE_EPSILON) / denom;
 			}
 			else {
-				frac = (front - TRACEPLANE_EPSILON) / ( front - back );
+				frac = (front - TRACEPLANE_EPSILON) / denom;
 			}
 
 			if (frac < 0) {
@@ -538,10 +630,6 @@ bool idAASFileLocal::Trace( aasTrace_t &trace, const idVec3 &start, const idVec3
 			tstack_p->planeNum = node->planeNum;
 			tstack_p->nodeNum = node->children[!side];
 			tstack_p++;
-			if ( tstack_p >= &tracestack[MAX_AAS_TREE_DEPTH] ) {
-				common->Error("idAASFileLocal::Trace: stack overflow\n" );
-				return false;
-			}
 			// now put the part near the start of the line on the stack so we will
 			// continue with that part first.
 			tstack_p->start = cur_start;
@@ -549,10 +637,6 @@ bool idAASFileLocal::Trace( aasTrace_t &trace, const idVec3 &start, const idVec3
 			tstack_p->planeNum = tmpPlaneNum;
 			tstack_p->nodeNum = node->children[side];
 			tstack_p++;
-			if ( tstack_p >= &tracestack[MAX_AAS_TREE_DEPTH] ) {
-				common->Error("idAASFileLocal::Trace: stack overflow\n" );
-				return false;
-			}
 		}
 	}
 	return false;
@@ -564,6 +648,9 @@ idAASLocal::AreaContentsTravelFlags
 ============
 */
 int idAASFileLocal::AreaContentsTravelFlags( int areaNum ) const {
+	if ( areaNum < 0 || areaNum >= areas.Num() ) {
+		return TFL_AIR;
+	}
 	if ( areas[areaNum].contents & AREACONTENTS_WATER ) {
 		return TFL_WATER;
 	}
@@ -585,6 +672,10 @@ void idAASFileLocal::MaxTreeDepth_r( int nodeNum, int &depth, int &maxDepth ) co
 	depth++;
 	if ( depth > maxDepth ) {
 		maxDepth = depth;
+	}
+	if ( depth > MAX_AAS_TREE_DEPTH ) {
+		depth--;
+		return;
 	}
 
 	node = &nodes[nodeNum];

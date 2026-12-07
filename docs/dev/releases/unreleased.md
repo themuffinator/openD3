@@ -168,3 +168,12 @@ is limited to what the [rebase record](../doom3-rebase.md#verified) covers. See
   and the generated VS Code launch configurations no longer pass
   `ui_retained 0`, and a retained launch no longer warns at every map that
   upstream's retained HUD documents are missing.
+- Merge openQ4 through `c9723740e`: opt-in Vulkan hardware ray tracing
+  (`r_rayTracing`) and MD5 mesh refinement (`r_md5Subdivision`), neither
+  tried on Doom 3 yet; PBR, MSAA, SSAO and volumetric fixes; level memory
+  released on disconnect and map change; and hardening and optimisation
+  rounds across the engine. Quake 4's Horde, multiplayer Create Server and
+  Preferences menus, match polish, announcer and Score Plums stay out, and
+  the network protocol stays 2.42. Upstream's new AAS validation refused
+  every Doom 3 navigation file; it now accepts them. The shadow-map and depth
+  of field shaders that the previous sync missed are merged.

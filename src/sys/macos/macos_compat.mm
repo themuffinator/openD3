@@ -266,6 +266,9 @@ void Sys_AsyncThread( void ) {
 		}
 
 		usleep( 1000 );
+		if ( Sys_IsCurrentThreadStopRequested() ) {
+			return;
+		}
 
 		const int previousTicNumber = com_ticNumber;
 		common->Async();
@@ -926,18 +929,16 @@ Sys_ClockTicksPerSecond
 ===============
 */
 double Sys_ClockTicksPerSecond( void ) {
-	static double ticksPerSecond = 0.0;
-	if ( ticksPerSecond == 0.0 ) {
+	static const double ticksPerSecond = []() {
 		mach_timebase_info_data_t timebase;
 		timebase.numer = 0;
 		timebase.denom = 0;
 		if ( mach_timebase_info( &timebase ) == KERN_SUCCESS && timebase.numer != 0 && timebase.denom != 0 ) {
 			const double nsPerTick = (double)timebase.numer / (double)timebase.denom;
-			ticksPerSecond = 1000000000.0 / nsPerTick;
-		} else {
-			ticksPerSecond = 1000000000.0;
+			return 1000000000.0 / nsPerTick;
 		}
-	}
+		return 1000000000.0;
+	}();
 	return ticksPerSecond;
 }
 

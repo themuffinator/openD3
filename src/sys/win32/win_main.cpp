@@ -30,6 +30,7 @@ If you have questions concerning this license or the applicable additional terms
 
 
 #include "../../framework/NativeInputDispatch.h"
+#include <atomic>
 #include <intrin.h>
 #include <errno.h>
 #include <float.h>
@@ -647,14 +648,78 @@ void Sys_GetExeLaunchMemoryStatus(sysMemoryStats_t& stats) {
 Sys_Createthread
 ==================
 */
+static xthreadInfo *g_winStopOwners[MAX_THREADS] = {};
+static std::atomic<bool> g_winStopFlags[MAX_THREADS];
+static thread_local const std::atomic<bool> *tl_winCurrentThreadStop = NULL;
+
+struct winThreadStart_t {
+	xthread_t				function;
+	void					*parms;
+	const std::atomic<bool>	*stopFlag;
+};
+
+static DWORD WINAPI Win_ThreadTrampoline(LPVOID arg) {
+	ULONG stackGuarantee = 64 * 1024;
+	SetThreadStackGuarantee(&stackGuarantee);
+	winThreadStart_t *start = static_cast<winThreadStart_t *>(arg);
+	xthread_t fn = start != NULL ? start->function : NULL;
+	void *parms = start != NULL ? start->parms : NULL;
+	tl_winCurrentThreadStop = start != NULL ? start->stopFlag : NULL;
+	delete start;
+	const DWORD ret = fn != NULL ? static_cast<DWORD>(fn(parms)) : 0;
+	tl_winCurrentThreadStop = NULL;
+	return ret;
+}
+
 void Sys_CreateThread(xthread_t function, void* parms, xthreadPriority priority, xthreadInfo& info, const char* name, xthreadInfo* threads[MAX_THREADS], int* thread_count) {
+	info.threadHandle = 0;
+	info.threadId = 0;
+	info.stopRequested = false;
+	info.name = name;
+
+	if (function == NULL || threads == NULL || thread_count == NULL) {
+		common->Warning("Sys_CreateThread: invalid arguments for %s\n", name ? name : "unnamed");
+		return;
+	}
+
+	int stopSlot = -1;
+	Sys_EnterCriticalSection();
+	if (*thread_count >= MAX_THREADS) {
+		Sys_LeaveCriticalSection();
+		common->Warning("Sys_CreateThread: MAX_THREADS (%d) reached for %s\n", MAX_THREADS, name ? name : "unnamed");
+		return;
+	}
+	for (int i = 0; i < MAX_THREADS; ++i) {
+		if (g_winStopOwners[i] == NULL || g_winStopOwners[i] == &info) {
+			stopSlot = i;
+			g_winStopOwners[i] = &info;
+			g_winStopFlags[i].store(false, std::memory_order_release);
+			break;
+		}
+	}
+	Sys_LeaveCriticalSection();
+
+	const std::atomic<bool> *stopFlag = stopSlot >= 0 ? &g_winStopFlags[stopSlot] : NULL;
+	winThreadStart_t *start = new winThreadStart_t{ function, parms, stopFlag };
 	DWORD threadId = 0;
 	HANDLE temp = CreateThread(NULL,	// LPSECURITY_ATTRIBUTES lpsa,
 		0,		// DWORD cbStack,
-		(LPTHREAD_START_ROUTINE)function,	// LPTHREAD_START_ROUTINE lpStartAddr,
-		parms,	// LPVOID lpvThreadParm,
-		0,		//   DWORD fdwCreate,
+		Win_ThreadTrampoline,	// LPTHREAD_START_ROUTINE lpStartAddr,
+		start,	// LPVOID lpvThreadParm,
+		CREATE_SUSPENDED,		//   DWORD fdwCreate,
 		&threadId);
+	if (temp == NULL) {
+		delete start;
+		if (stopSlot >= 0) {
+			Sys_EnterCriticalSection();
+			if (g_winStopOwners[stopSlot] == &info) {
+				g_winStopOwners[stopSlot] = NULL;
+			}
+			Sys_LeaveCriticalSection();
+		}
+		common->Warning("Sys_CreateThread: CreateThread failed (%lu)\n", GetLastError());
+		return;
+	}
 	info.threadHandle = reinterpret_cast<uintptr_t>(temp);
 	info.threadId = static_cast<uint32_t>( threadId );
 	info.stopRequested = false;
@@ -677,9 +742,18 @@ void Sys_CreateThread(xthread_t function, void* parms, xthreadPriority priority,
 		Sys_LeaveCriticalSection();
 	}
 	else {
+		if (stopSlot >= 0 && g_winStopOwners[stopSlot] == &info) {
+			g_winStopOwners[stopSlot] = NULL;
+		}
 		Sys_LeaveCriticalSection();
-		common->DPrintf("WARNING: MAX_THREADS reached\n");
+		TerminateThread(temp, 0);
+		CloseHandle(temp);
+		info.threadHandle = 0;
+		info.threadId = 0;
+		common->Warning("Sys_CreateThread: MAX_THREADS reached\n");
+		return;
 	}
+	ResumeThread(temp);
 }
 
 /*
@@ -689,6 +763,12 @@ Sys_RemoveThreadInfo
 */
 static void Sys_RemoveThreadInfo( xthreadInfo& info ) {
 	Sys_EnterCriticalSection();
+	for ( int i = 0; i < MAX_THREADS; ++i ) {
+		if ( g_winStopOwners[i] == &info ) {
+			g_winStopOwners[i] = NULL;
+			g_winStopFlags[i].store( false, std::memory_order_release );
+		}
+	}
 	for( int i = 0 ; i < g_thread_count ; i++ ) {
 		if ( &info == g_threads[ i ] ) {
 			g_threads[ i ] = NULL;
@@ -710,9 +790,19 @@ Sys_RequestThreadStop
 ==================
 */
 void Sys_RequestThreadStop( xthreadInfo& info ) {
+	Sys_EnterCriticalSection();
 	info.stopRequested = true;
-	if ( win32.backgroundDownloadSemaphore ) {
-		Sys_TriggerEvent();
+	for ( int i = 0; i < MAX_THREADS; ++i ) {
+		if ( g_winStopOwners[i] == &info ) {
+			g_winStopFlags[i].store( true, std::memory_order_release );
+			break;
+		}
+	}
+	Sys_LeaveCriticalSection();
+	for ( int i = 0; i < MAX_TRIGGER_EVENTS; i++ ) {
+		if ( win32.triggerEvents[i] != NULL ) {
+			SetEvent( win32.triggerEvents[i] );
+		}
 	}
 }
 
@@ -722,7 +812,10 @@ Sys_IsThreadStopRequested
 ==================
 */
 bool Sys_IsThreadStopRequested( const xthreadInfo& info ) {
-	return info.stopRequested;
+	Sys_EnterCriticalSection();
+	const bool stopRequested = info.stopRequested;
+	Sys_LeaveCriticalSection();
+	return stopRequested;
 }
 
 /*
@@ -731,6 +824,9 @@ Sys_IsCurrentThreadStopRequested
 ==================
 */
 bool Sys_IsCurrentThreadStopRequested( void ) {
+	if ( tl_winCurrentThreadStop != NULL ) {
+		return tl_winCurrentThreadStop->load( std::memory_order_acquire );
+	}
 	const DWORD id = GetCurrentThreadId();
 	bool stopRequested = false;
 
@@ -752,12 +848,14 @@ Sys_DestroyThread
 */
 void Sys_DestroyThread(xthreadInfo& info) {
 	Sys_RequestThreadStop( info );
-	WaitForSingleObject(reinterpret_cast<HANDLE>(info.threadHandle), INFINITE);
-	CloseHandle(reinterpret_cast<HANDLE>(info.threadHandle));
-	info.threadHandle = 0;
+	if ( info.threadHandle != 0 ) {
+		WaitForSingleObject(reinterpret_cast<HANDLE>(info.threadHandle), INFINITE);
+		CloseHandle(reinterpret_cast<HANDLE>(info.threadHandle));
+		info.threadHandle = 0;
+	}
+	Sys_RemoveThreadInfo( info );
 	info.threadId = 0;
 	info.stopRequested = false;
-	Sys_RemoveThreadInfo( info );
 }
 
 /*
@@ -820,18 +918,37 @@ void Sys_LeaveCriticalSection(int index) {
 	LeaveCriticalSection(&win32.criticalSections[index]);
 }
 
+static HANDLE Sys_EnsureTriggerEvent(int index) {
+	if (index < 0 || index >= MAX_TRIGGER_EVENTS) {
+		return NULL;
+	}
+	HANDLE h = win32.triggerEvents[index];
+	if (!h) {
+		HANDLE created = CreateEvent(NULL, FALSE, FALSE, NULL);
+		if (created) {
+			HANDLE prev = InterlockedCompareExchangePointer(&win32.triggerEvents[index], created, NULL);
+			if (prev != NULL) {
+				CloseHandle(created);
+				h = prev;
+			} else {
+				h = created;
+			}
+		}
+	}
+	return h;
+}
+
 /*
 ==================
 Sys_WaitForEvent
 ==================
 */
 void Sys_WaitForEvent(int index) {
-	assert(index == 0);
-	if (!win32.backgroundDownloadSemaphore) {
-		win32.backgroundDownloadSemaphore = CreateEvent(NULL, TRUE, FALSE, NULL);
+	assert(index >= 0 && index < MAX_TRIGGER_EVENTS);
+	HANDLE h = Sys_EnsureTriggerEvent(index);
+	if (h) {
+		WaitForSingleObject(h, INFINITE);
 	}
-	WaitForSingleObject(win32.backgroundDownloadSemaphore, INFINITE);
-	ResetEvent(win32.backgroundDownloadSemaphore);
 }
 
 /*
@@ -840,8 +957,11 @@ Sys_TriggerEvent
 ==================
 */
 void Sys_TriggerEvent(int index) {
-	assert(index == 0);
-	SetEvent(win32.backgroundDownloadSemaphore);
+	assert(index >= 0 && index < MAX_TRIGGER_EVENTS);
+	HANDLE h = Sys_EnsureTriggerEvent(index);
+	if (h) {
+		SetEvent(h);
+	}
 }
 
 
@@ -1026,8 +1146,15 @@ static void Sys_CreateParentDirectories( const char *filePath ) {
 		return;
 	}
 	*lastSeparator = '\0';
-	for ( char *p = dir + 2; *p != '\0'; p++ ) {
-		if ( *p == '\\' && p[-1] != ':' ) {
+	if ( dir[0] == '\0' ) {
+		return;
+	}
+	char *start = ( dir[0] != '\0' && dir[1] == ':' ) ? ( dir + 2 ) : dir;
+	if ( *start == '\\' ) {
+		start++;
+	}
+	for ( char *p = start; *p != '\0'; p++ ) {
+		if ( *p == '\\' && p > dir && p[-1] != ':' ) {
 			*p = '\0';
 			CreateDirectoryA( dir, NULL );
 			*p = '\\';
@@ -1075,6 +1202,51 @@ static void Sys_WriteFatalRecord( const char *message ) {
 	}
 }
 
+static std::atomic<bool> win_stoppingAsyncThread(false);
+
+static void Sys_StopAsyncThread(void) {
+	if (win_stoppingAsyncThread.exchange(true, std::memory_order_acq_rel)) {
+		return;
+	}
+	if (threadInfo.threadHandle != 0) {
+		if (GetCurrentThreadId() != threadInfo.threadId) {
+			Sys_DestroyThread(threadInfo);
+		} else {
+			Sys_RequestThreadStop(threadInfo);
+		}
+	}
+	if (hTimer != NULL) {
+		CancelWaitableTimer(hTimer);
+		CloseHandle(hTimer);
+		hTimer = NULL;
+	}
+	win_stoppingAsyncThread.store(false, std::memory_order_release);
+}
+
+static bool Sys_IsNonInteractiveErrorEnvironment(void) {
+#if defined(ID_DEDICATED)
+	return true;
+#else
+	if (!Sys_HasConsoleWindow()) {
+		return true;
+	}
+	const char *ciEnv = getenv("CI");
+	if (ciEnv != NULL && ciEnv[0] != '\0') {
+		return true;
+	}
+	HWINSTA station = GetProcessWindowStation();
+	if (station != NULL) {
+		USEROBJECTFLAGS flags = {};
+		DWORD needed = 0;
+		if (GetUserObjectInformationA(station, UOI_FLAGS, &flags, sizeof(flags), &needed) &&
+			(flags.dwFlags & WSF_VISIBLE) == 0) {
+			return true;
+		}
+	}
+	return false;
+#endif
+}
+
 /*
 =============
 Sys_Error
@@ -1100,15 +1272,13 @@ void Sys_Error(const char* error, ...) {
         (void)TerminateProcess(GetCurrentProcess(), 1);
         __fastfail(FAST_FAIL_FATAL_APP_EXIT);
     }
-	MSG        msg;
+
+	Sys_StopAsyncThread();
 
 	Conbuf_AppendText(text);
 	Conbuf_AppendText("\n");
 
 	Sys_WriteFatalRecord(text);
-
-	Win_SetErrorText(text);
-	Sys_ShowConsole(1, true);
 
 	timeEndPeriod(1);
 
@@ -1117,7 +1287,7 @@ void Sys_Error(const char* error, ...) {
 	// Common::Shutdown may already have torn down the renderer path.
 	// Avoid forcing GL shutdown when there is no active GL context.
 #ifndef OPEND3_RENDERER_MODULE_ONLY
-	if ( renderSystem->IsOpenGLRunning() ) {
+	if ( renderSystem != NULL && renderSystem->IsOpenGLRunning() ) {
 		GLimp_Shutdown();
 	}
 #else
@@ -1125,10 +1295,26 @@ void Sys_Error(const char* error, ...) {
 	// fatal-exit path and the OS reclaims the context with the process
 #endif
 
+	if (Sys_IsNonInteractiveErrorEnvironment()) {
+		DWORD written = 0;
+		const DWORD msgLen = static_cast<DWORD>(strlen(text));
+		if (msgLen > 0) {
+			(void)WriteFile(GetStdHandle(STD_ERROR_HANDLE), text, msgLen, &written, NULL);
+			(void)WriteFile(GetStdHandle(STD_ERROR_HANDLE), "\r\n", 2, &written, NULL);
+		}
+		Sys_DestroyConsole();
+		ExitProcess(1);
+	}
+
+	Win_SetErrorText(text);
+	Sys_ShowConsole(1, true);
+
+	MSG msg;
 	// wait for the user to quit
-	while (1) {
-		if (!GetMessage(&msg, NULL, 0, 0)) {
-			common->Quit();
+	for (;;) {
+		const BOOL gm = GetMessage(&msg, NULL, 0, 0);
+		if (gm <= 0) {
+			break;
 		}
 		TranslateMessage(&msg);
 		DispatchMessage(&msg);
@@ -1136,7 +1322,7 @@ void Sys_Error(const char* error, ...) {
 
 	Sys_DestroyConsole();
 
-	exit(1);
+	ExitProcess(1);
 }
 
 /*
@@ -1145,6 +1331,7 @@ Sys_Quit
 ==============
 */
 void Sys_Quit(void) {
+	Sys_StopAsyncThread();
 	timeEndPeriod(1);
 	Sys_ShutdownInput();
 	Sys_DestroyConsole();
@@ -1266,12 +1453,14 @@ Sys_Cwd
 ==============
 */
 const char* Sys_Cwd(void) {
-	static char cwd[MAX_OSPATH];
-
-	_getcwd(cwd, sizeof(cwd) - 1);
-	cwd[MAX_OSPATH - 1] = 0;
-
-	return cwd;
+	static idStr cwd;
+	cwd.Clear();
+	char* dynamicCwd = _getcwd(NULL, 0);
+	if (dynamicCwd != NULL) {
+		cwd = dynamicCwd;
+		free(dynamicCwd);
+	}
+	return cwd.c_str();
 }
 
 /*
@@ -1361,9 +1550,27 @@ Sys_EXEPath
 ==============
 */
 const char* Sys_EXEPath(void) {
-	static char exe[MAX_OSPATH];
-	GetModuleFileName(NULL, exe, sizeof(exe) - 1);
-	return exe;
+	static idStr exe;
+	exe.Clear();
+	idList<char> buffer;
+	int capacity = MAX_PATH;
+	for (;;) {
+		buffer.SetNum(capacity, false);
+		const DWORD copied = GetModuleFileNameA(NULL, buffer.Ptr(), static_cast<DWORD>(capacity));
+		if (copied == 0) {
+			break;
+		}
+		if (copied < static_cast<DWORD>(capacity - 1)) {
+			buffer[static_cast<int>(copied)] = '\0';
+			exe = buffer.Ptr();
+			break;
+		}
+		if (capacity >= 32768) {
+			break;
+		}
+		capacity *= 2;
+	}
+	return exe.c_str();
 }
 
 /*
@@ -1432,6 +1639,9 @@ int Sys_ListFiles(const char* directory, const char* extension, idStrList& list)
 
 	do {
 		if (flag ^ (findinfo.attrib & _A_SUBDIR)) {
+			if (flag == 0 && (strcmp(findinfo.name, ".") == 0 || strcmp(findinfo.name, "..") == 0)) {
+				continue;
+			}
 			list.Append(findinfo.name);
 		}
 	} while (_findnext(findhandle, &findinfo) != -1);
@@ -1450,13 +1660,42 @@ Sys_GetClipboardData
 */
 char* Sys_GetClipboardData(void) {
 	char* data = NULL;
-	char* cliptext;
 
 	if (OpenClipboard(NULL) != 0) {
-		HANDLE hClipboardData;
-
-		if ((hClipboardData = GetClipboardData(CF_TEXT)) != 0) {
-			if ((cliptext = (char*)GlobalLock(hClipboardData)) != 0) {
+		HANDLE hClipboardData = GetClipboardData(CF_UNICODETEXT);
+		if (hClipboardData != NULL) {
+			const wchar_t* wideText = static_cast<const wchar_t*>(GlobalLock(hClipboardData));
+			if (wideText != NULL) {
+				const SIZE_T clipBytes = GlobalSize(hClipboardData);
+				const SIZE_T maxWChars = clipBytes / sizeof(wchar_t);
+				SIZE_T wideLen = 0;
+				while (wideLen < maxWChars && wideText[wideLen] != L'\0') {
+					wideLen++;
+				}
+				if (wideLen > 0 && wideLen <= static_cast<SIZE_T>(idMath::INT_MAX / 4)) {
+					const int utf8Bytes = WideCharToMultiByte(CP_UTF8, 0, wideText, static_cast<int>(wideLen), NULL, 0, NULL, NULL);
+					if (utf8Bytes > 0 && utf8Bytes < idMath::INT_MAX) {
+						data = static_cast<char*>(Mem_Alloc(utf8Bytes + 1));
+						if (data != NULL) {
+							const int written = WideCharToMultiByte(CP_UTF8, 0, wideText, static_cast<int>(wideLen), data, utf8Bytes, NULL, NULL);
+							if (written >= 0 && written <= utf8Bytes) {
+								data[written] = '\0';
+							} else {
+								data[0] = '\0';
+							}
+						}
+					}
+				} else if (wideLen == 0) {
+					data = static_cast<char*>(Mem_Alloc(1));
+					if (data != NULL) {
+						data[0] = '\0';
+					}
+				}
+				GlobalUnlock(hClipboardData);
+			}
+		} else if ((hClipboardData = GetClipboardData(CF_TEXT)) != NULL) {
+			const char* cliptext = static_cast<const char*>(GlobalLock(hClipboardData));
+			if (cliptext != NULL) {
 				const SIZE_T clipSize = GlobalSize(hClipboardData);
 				SIZE_T textLength = 0;
 
@@ -1464,20 +1703,21 @@ char* Sys_GetClipboardData(void) {
 					while (textLength < clipSize && cliptext[textLength] != '\0') {
 						textLength++;
 					}
-					data = (char*)Mem_Alloc((int)textLength + 1);
-					if (textLength > 0) {
-						memcpy(data, cliptext, textLength);
+					data = static_cast<char*>(Mem_Alloc(static_cast<int>(textLength) + 1));
+					if (data != NULL) {
+						if (textLength > 0) {
+							memcpy(data, cliptext, textLength);
+						}
+						data[textLength] = '\0';
 					}
-					data[textLength] = '\0';
 				}
 				GlobalUnlock(hClipboardData);
-
-				if (data != NULL) {
-					strtok(data, "\n\r\b");
-				}
 			}
 		}
 		CloseClipboard();
+	}
+	if (data != NULL) {
+		data[strcspn(data, "\n\r\b")] = '\0';
 	}
 	return data;
 }
@@ -1488,46 +1728,43 @@ Sys_SetClipboardData
 ================
 */
 void Sys_SetClipboardData(const char* string) {
-	HGLOBAL HMem;
-	char* PMem;
-	size_t stringLength;
-
 	if ( string == NULL ) {
 		return;
 	}
 
-	stringLength = strlen(string) + 1;
-	if ( stringLength > static_cast<size_t>(idMath::INT_MAX) ) {
+	const size_t utf8Len = strlen(string);
+	if ( utf8Len >= static_cast<size_t>(idMath::INT_MAX / 2) ) {
 		return;
 	}
 
-	// allocate memory block
-	HMem = (char*)::GlobalAlloc(GMEM_MOVEABLE | GMEM_DDESHARE, stringLength);
+	const int wideChars = MultiByteToWideChar(CP_UTF8, 0, string, static_cast<int>(utf8Len) + 1, NULL, 0);
+	if ( wideChars <= 0 ) {
+		return;
+	}
+
+	HGLOBAL HMem = ::GlobalAlloc(GMEM_MOVEABLE | GMEM_DDESHARE, static_cast<SIZE_T>(wideChars) * sizeof(wchar_t));
 	if (HMem == NULL) {
 		return;
 	}
-	// lock allocated memory and obtain a pointer
-	PMem = (char*)::GlobalLock(HMem);
+	wchar_t* PMem = static_cast<wchar_t*>(::GlobalLock(HMem));
 	if (PMem == NULL) {
 		::GlobalFree(HMem);
 		return;
 	}
-	// copy text into allocated memory block
-	memcpy(PMem, string, stringLength);
-	// unlock allocated memory
+	const int converted = MultiByteToWideChar(CP_UTF8, 0, string, static_cast<int>(utf8Len) + 1, PMem, wideChars);
 	::GlobalUnlock(HMem);
-	// open Clipboard
+	if (converted <= 0) {
+		::GlobalFree(HMem);
+		return;
+	}
 	if (!OpenClipboard(0)) {
 		::GlobalFree(HMem);
 		return;
 	}
-	// remove current Clipboard contents
 	EmptyClipboard();
-	// supply the memory handle to the Clipboard
-	if (SetClipboardData(CF_TEXT, HMem) != NULL) {
-		HMem = 0;
+	if (SetClipboardData(CF_UNICODETEXT, HMem) != NULL) {
+		HMem = NULL;
 	}
-	// close Clipboard
 	CloseClipboard();
 	if (HMem != NULL) {
 		::GlobalFree(HMem);
@@ -1661,6 +1898,9 @@ void Sys_QueEvent(int time, sysEventType_t type, int value, int value2, int ptrL
 		if (eventOverflowDropped++ == 0) {
 			common->Printf("Sys_QueEvent: overflow, dropping the oldest events\n");
 		}
+		// The oldest event goes even when it is tracked, as in the pushed queue:
+		// the invalidation above makes the loss observable first, and a changed
+		// token requires the native owner to retire (EventQueueContinuity.h).
 		// we are discarding an event, but don't leak memory
 		Sys_DiscardQueuedEvent( *ev );
 		eventTail++;
@@ -1749,6 +1989,7 @@ This allows windows to be moved during renderbump
 =============
 */
 void Sys_PumpEvents(void) {
+	Conbuf_FlushPending();
     if (NativeInput_OwnsPump()) return; // Same owner also covers support windows.
 	MSG msg;
 
@@ -1757,18 +1998,16 @@ void Sys_PumpEvents(void) {
 #endif
 
 	// pump the message loop
-	while (PeekMessage(&msg, NULL, 0, 0, PM_NOREMOVE)) {
-		if (!GetMessage(&msg, NULL, 0, 0)) {
+	while (PeekMessage(&msg, NULL, 0, 0, PM_REMOVE)) {
+		if (msg.message == WM_QUIT) {
 			common->Quit();
+			return;
 		}
 
 		// save the msg time, because wndprocs don't have access to the timestamp
-		if (win32.sysMsgTime && win32.sysMsgTime > (int)msg.time) {
-			// don't ever let the event times run backwards	
-//			common->Printf( "Sys_PumpEvents: win32.sysMsgTime (%i) > msg.time (%i)\n", win32.sysMsgTime, msg.time );
-		}
-		else {
-			win32.sysMsgTime = msg.time;
+		if (win32.sysMsgTime == 0 ||
+			static_cast<int32_t>(static_cast<uint32_t>(msg.time) - static_cast<uint32_t>(win32.sysMsgTime)) >= 0) {
+			win32.sysMsgTime = static_cast<int>(msg.time);
 		}
 
 #ifdef ID_ALLOW_TOOLS
@@ -1788,13 +2027,17 @@ Sys_GenerateEvents
 ================
 */
 void Sys_GenerateEvents(void) {
-	static int entered = false;
+	static bool entered = false;
 	char* s;
 
 	if (entered) {
 		return;
 	}
-	entered = true;
+	struct winGenerateEventsGuard_t {
+		bool &flag;
+		explicit winGenerateEventsGuard_t(bool &inFlag) : flag(inFlag) { flag = true; }
+		~winGenerateEventsGuard_t() { flag = false; }
+	} reentrancyGuard(entered);
 
 	// pump the message loop
 	Sys_PumpEvents();
@@ -1818,8 +2061,6 @@ void Sys_GenerateEvents(void) {
 		}
 		Sys_QueEvent(0, SE_CONSOLE, 0, 0, len, b);
 	}
-
-	entered = false;
 }
 
 /*
@@ -1895,18 +2136,21 @@ void Sys_In_Restart_f(const idCmdArgs& args) {
 Sys_AsyncThread
 ==================
 */
-static void Sys_AsyncThread(void* parm) {
-	int		wakeNumber;
-	int		startTime;
+static unsigned int Sys_AsyncThread(void* parm) {
+	(void)parm;
+#if 0
+	int		startTime = Sys_Milliseconds();
+	int		wakeNumber = 0;
+#endif
 
-	startTime = Sys_Milliseconds();
-	wakeNumber = 0;
-
-	while (1) {
+	while (!Sys_IsCurrentThreadStopRequested()) {
 #ifdef WIN32	
 		// Wake frequently enough that common->Async can service the exact 60 Hz schedule.
-		int r = WaitForSingleObject(hTimer, 100);
-		if (r != WAIT_OBJECT_0) {
+		DWORD r = WaitForSingleObject(hTimer, 100);
+		if (Sys_IsCurrentThreadStopRequested()) {
+			break;
+		}
+		if (r != WAIT_OBJECT_0 && r != WAIT_TIMEOUT) {
 			OutputDebugString("idPacketServer::PacketServerInterrupt: bad wait return");
 		}
 #endif
@@ -1925,6 +2169,7 @@ static void Sys_AsyncThread(void* parm) {
 
 		common->Async();
 	}
+	return 0;
 }
 
 /*
@@ -1936,16 +2181,20 @@ Start the thread that will call idCommon::Async()
 */
 void Sys_StartAsyncThread(void) {
 	// Wake at a fine enough cadence that common->Async can hit the exact 60 Hz schedule.
-	hTimer = CreateWaitableTimer(NULL, false, NULL);
+	hTimer = CreateWaitableTimer(NULL, FALSE, NULL);
 	if (!hTimer) {
 		common->Error("idPacketServer::Spawn: CreateWaitableTimer failed");
 	}
 
 	LARGE_INTEGER	t;
 	t.HighPart = t.LowPart = 0;
-	SetWaitableTimer(hTimer, &t, 1, NULL, NULL, TRUE);
+	if (!SetWaitableTimer(hTimer, &t, 1, NULL, NULL, FALSE)) {
+		CloseHandle(hTimer);
+		hTimer = NULL;
+		common->Error("Sys_StartAsyncThread: SetWaitableTimer failed");
+	}
 
-	Sys_CreateThread((xthread_t)Sys_AsyncThread, NULL, THREAD_ABOVE_NORMAL, threadInfo, "Async", g_threads, &g_thread_count);
+	Sys_CreateThread(Sys_AsyncThread, NULL, THREAD_ABOVE_NORMAL, threadInfo, "Async", g_threads, &g_thread_count);
 
 #ifdef SET_THREAD_AFFINITY 
 	// give the async thread an affinity for the second cpu
@@ -1953,6 +2202,9 @@ void Sys_StartAsyncThread(void) {
 #endif
 
 	if (!threadInfo.threadHandle) {
+		CancelWaitableTimer(hTimer);
+		CloseHandle(hTimer);
+		hTimer = NULL;
 		common->Error("Sys_StartAsyncThread: failed");
 	}
 }
@@ -1969,10 +2221,15 @@ returns true if there is a copy of openD3 running already
 bool Sys_AlreadyRunning(void) {
 #ifndef DEBUG
 	if (!win32.win_allowMultipleInstances.GetBool()) {
-		win_instanceMutex = ::CreateMutex(NULL, FALSE, "openD3");
-		if (::GetLastError() == ERROR_ALREADY_EXISTS || ::GetLastError() == ERROR_ACCESS_DENIED) {
+		HANDLE existingMutex = ::CreateMutex(NULL, FALSE, "openD3");
+		const DWORD lastErr = ::GetLastError();
+		if (lastErr == ERROR_ALREADY_EXISTS || lastErr == ERROR_ACCESS_DENIED) {
+			if (existingMutex != NULL) {
+				::CloseHandle(existingMutex);
+			}
 			return true;
 		}
+		win_instanceMutex = existingMutex;
 	}
 #endif
 	return false;
@@ -2356,6 +2613,11 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 
 	for (int i = 0; i < MAX_CRITICAL_SECTIONS; i++) {
 		InitializeCriticalSection(&win32.criticalSections[i]);
+	}
+	for (int i = 0; i < MAX_TRIGGER_EVENTS; i++) {
+		if (!win32.triggerEvents[i]) {
+			win32.triggerEvents[i] = CreateEvent(NULL, FALSE, FALSE, NULL);
+		}
 	}
 
 	// get the initial time base

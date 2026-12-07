@@ -38,6 +38,7 @@ If you have questions concerning this license or the applicable additional terms
 #import <stdlib.h>
 #import <string.h>
 #import <sys/stat.h>
+#import <sys/wait.h>
 #import <unistd.h>
 #include "../sys_local.h"
 #include "../URLPolicy.h"
@@ -301,13 +302,44 @@ static bool OSX_StartProcessArgs( char *const argv[], bool dofork ) {
 	}
 
 	pid_t childPid = 0;
-	const int result = posix_spawn( &childPid, argv[0], NULL, NULL, argv, environment );
+	posix_spawnattr_t attr;
+	posix_spawnattr_t *attrPtr = NULL;
+	if ( posix_spawnattr_init( &attr ) == 0 ) {
+		short spawnFlags = 0;
+#if defined( POSIX_SPAWN_SETSID )
+		spawnFlags |= POSIX_SPAWN_SETSID;
+#endif
+#if defined( POSIX_SPAWN_CLOEXEC_DEFAULT )
+		spawnFlags |= POSIX_SPAWN_CLOEXEC_DEFAULT;
+#endif
+		if ( spawnFlags != 0 ) {
+			(void)posix_spawnattr_setflags( &attr, spawnFlags );
+		}
+		attrPtr = &attr;
+	}
+	const int result = posix_spawn( &childPid, argv[0], NULL, attrPtr, argv, environment );
+	if ( attrPtr != NULL ) {
+		posix_spawnattr_destroy( &attr );
+	}
 	free( environment );
 	if ( result != 0 ) {
 		common->Printf( "posix_spawn %s failed: %s\n", argv[0], strerror( result ) );
 		return false;
 	}
-	(void)childPid;
+	// Track only processes spawned by OSX_StartProcessArgs so we never reap
+	// unrelated child PIDs (such as updater tar subprocesses).
+	static pid_t spawnedPids[ 16 ] = {};
+	for ( int i = 0; i < 16; ++i ) {
+		if ( spawnedPids[ i ] > 0 && waitpid( spawnedPids[ i ], NULL, WNOHANG ) != 0 ) {
+			spawnedPids[ i ] = 0;
+		}
+	}
+	for ( int i = 0; i < 16; ++i ) {
+		if ( spawnedPids[ i ] == 0 ) {
+			spawnedPids[ i ] = childPid;
+			break;
+		}
+	}
 
 	return true;
 }
@@ -330,24 +362,28 @@ void idSysLocal::OpenURL( const char *url, bool doexit ) {
 		return;
 	}
 
-	NSString *urlString = [ NSString stringWithUTF8String: url ];
-	if ( urlString == nil ) {
-		common->Printf( "OpenURL rejected: URL is not valid UTF-8\n" );
-		return;
-	}
+	bool opened = false;
+	@autoreleasepool {
+		NSString *urlString = [ NSString stringWithUTF8String: url ];
+		if ( urlString == nil ) {
+			common->Printf( "OpenURL rejected: URL is not valid UTF-8\n" );
+			return;
+		}
 
-	NSURL *nsURL = [ NSURL URLWithString: urlString ];
-	if ( nsURL == nil || [ nsURL scheme ] == nil ) {
-		common->Printf( "OpenURL rejected: Foundation could not parse URL\n" );
-		return;
-	}
-	if ( !OSX_IsAllowedURL( nsURL ) ) {
-		common->Printf( "OpenURL rejected: Foundation did not preserve the required HTTP(S) host\n" );
-		return;
-	}
+		NSURL *nsURL = [ NSURL URLWithString: urlString ];
+		if ( nsURL == nil || [ nsURL scheme ] == nil ) {
+			common->Printf( "OpenURL rejected: Foundation could not parse URL\n" );
+			return;
+		}
+		if ( !OSX_IsAllowedURL( nsURL ) ) {
+			common->Printf( "OpenURL rejected: Foundation did not preserve the required HTTP(S) host\n" );
+			return;
+		}
 
-	common->Printf( "Open URL: %s\n", url );
-	if ( ![[ NSWorkspace sharedWorkspace ] openURL: nsURL ] ) {
+		common->Printf( "Open URL: %s\n", url );
+		opened = ( [[ NSWorkspace sharedWorkspace ] openURL: nsURL ] != NO );
+	}
+	if ( !opened ) {
 		common->Printf( "OpenURL failed after validation\n" );
 		return;
 	}
@@ -404,19 +440,21 @@ const char* OSX_GetLocalizedString( const char* key )
 		return localizedString.c_str();
 	}
 
-	NSString *lookupKey = [ NSString stringWithUTF8String: key ];
-	if ( lookupKey == nil ) {
-		localizedString = key;
-		return localizedString.c_str();
-	}
+	@autoreleasepool {
+		NSString *lookupKey = [ NSString stringWithUTF8String: key ];
+		if ( lookupKey == nil ) {
+			localizedString = key;
+			return localizedString.c_str();
+		}
 
-	// With an empty fallback value, Foundation returns the key itself when
-	// the lookup misses (and the guard below additionally maps any empty
-	// result to the key), so missing translations surface as the raw key
-	// name instead of the literal "No translation" as a key-binding label.
-	NSString *string = [ [ NSBundle mainBundle ] localizedStringForKey:lookupKey
-													 value:@"" table:nil];
-	const char *localizedText = string != nil ? [string UTF8String] : NULL;
-	localizedString = ( localizedText != NULL && localizedText[0] != '\0' ) ? localizedText : key;
+		// With an empty fallback value, Foundation returns the key itself when
+		// the lookup misses (and the guard below additionally maps any empty
+		// result to the key), so missing translations surface as the raw key
+		// name instead of the literal "No translation" as a key-binding label.
+		NSString *string = [ [ NSBundle mainBundle ] localizedStringForKey:lookupKey
+														 value:@"" table:nil];
+		const char *localizedText = string != nil ? [string UTF8String] : NULL;
+		localizedString = ( localizedText != NULL && localizedText[0] != '\0' ) ? localizedText : key;
+	}
 	return localizedString.c_str();
 }

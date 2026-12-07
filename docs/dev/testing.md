@@ -101,7 +101,7 @@ fixture from the engine's own source and run it.
 
 **Core library, file system, build and repository** (43): `base64_input_safety.py`, `clang_tidy_input_safety.py`, `cmdargs_append_contract.py`, `console_completion_contract.py`, `console_input_contract.py`, `decl_checksum_stability_contract.py`, `docs_link_integrity.py`, `durable_file.py` (`--mutations`), `fatal_error_startup_safety.py`, `filesystem_case_segments.py`, `filesystem_duplicate_pak_contract.py`, `filesystem_find_file_contract.py`, `filesystem_length_probe_contract.py`, `filesystem_mod_manifest.py`, `filesystem_write_qpath_safety.py`, `idstr_input_safety.py`, `idstr_last_color_code.py`, `in_game_difficulty_restart.py`, `lexer_input_safety.py`, `lexer_peek_contract.py`, `log_write_failure.py`, `module_only_render_geo_lifecycle.py`, `opend3_filesystem_policy.py`, `opend3_pure_pack.py`, `opend3_runtime_branding.py`, `opend3_tool_branding.py`, `openurl_security.py`, `packaging_safety.py`, `parallel_job_system.py`, `parser_include_paths_contract.py`, `performance_preset_check.py`, `pinned_archive_headers.py`, `preprocessor_macro_safety.py`, `pure_image_cache_eviction_contract.py`, `pure_level_load_cache_contract.py`, `release_tooling_safety.py`, `repository_path_portability.py`, `source_charset_integrity.py`, `suite_inventory.py`, `update_manifest_tool.py`, `validation_hardening.py`, `vscode_fast_build.py`, `wrap_sources.py`.
 
-### Native suite (209 tests)
+### Native suite (218 tests)
 
 Configured with `-Dbuild_native_tests=true` and run by `meson test`; the `push`
 and `pr` profiles build it in their own directory. Each test builds engine
@@ -119,8 +119,10 @@ probe-atlas cores and its frame and render-thread contracts, sound reverb,
 dialogue, output recovery, memory trimming and capture, voice packets, the
 updater core and its helper, OpenXR's lifecycle and maths, the Android
 host's path and lifecycle fixtures, the material compiler, the ARB
-translator, the level editor's document and authoring code, and the Python
-checks that drive a native fixture. Of upstream's suite, the tests of its
+translator, the level editor's document and authoring code, the console's
+retained presentation, MD5 mesh refinement, the case-recovery listing cache,
+touch on world screens, Vulkan window reconciliation, and the Python checks
+that drive a native fixture. Of upstream's suite, the tests of its
 game library and of its Quake 4 retained documents (screens, HUDs, scopes,
 SYSTEM rows) are gone; see "Retired".
 
@@ -142,13 +144,16 @@ These are not in the passing set and not retired:
 
 - `android_build.py`: roadmap PLAT-03: adapted to openD3, and fails on two defects in the Android host: `PackageStorage.java` requires `pak1.pk4`, which openD3 does not ship, and `LauncherActivity.java` calls `openD3Activity.headsetBuild()`, which upstream's Quest change added and the renamed activity lacks
 - `campaign_runtime.py`: the campaign run of roadmap PLAY-01 (closed; see "Verified" in the rebase record): one launch plays all 27 maps in about 22 minutes with a window parked off the desktop, so it is run by hand, not by a profile
+- `console_presentation_contract.py`: roadmap MENU-01: it imports upstream's `tools/ui/retained_keyboard.py`, which builds on `retained_mp_menus.py` and reads Quake 4's `src/game/MultiplayerGame.h`; `baseod3` ships no `guis/console.rui` (upstream's `tools/ui/retained_console.py` writes Quake 4's) and no on-screen keyboard, so the console stays classic. The native `ConsolePresentationTest.cpp` still runs
 - `content_pack_release_tests.py`: roadmap PLAT-04: tests the release packager, installer and update archives, which still expect upstream's `pak1.pk4` light-grid pack and GitHub release workflow
 - `material_constant_registers_contract.py`: an engine inconsistency: the material parser (from openPREY) makes `fragmentPrograms` varying and adds Prey's `scopeView`, `spiritWalk`, `shuttleView`, `parm12` and `distance` registers, while the runtime self-test (from openQ4) expects `fragmentPrograms` folded to a constant, as id's Doom 3 does
 - `performance_cvar_defaults.py`: roadmap GFX-03: checks the performance baselines (`docs/dev/performance-cvar-defaults.json`), which are to be declared for Doom 3
 - `performance_suite.py`: roadmap GFX-03: it drives its scenarios with upstream's `g_autoExecAfterMapLoad` and `benchmarkViewSweep`, and its baselines name Quake 4 maps
 - `renderer_budget_contract.py`: roadmap GFX-03: the per-map renderer budgets, which name Quake 4 maps until Doom 3 budgets are declared
 - `renderer_gles_symbol_closure.py`: roadmap PLAT-03: the OpenGL ES module calls `R_ARBProgramUsesInteractionInputs` and `R_LoadARBProgramsForStartup`, which live only in `draw_arb2.cpp`, excluded from that module; openPREY's `gles_Backend.cpp` has stubs that openD3's lacks
-- `renderer_vulkan_shadow_compatibility.py`: a merge gap: the `d8aacfccc` sync did not bring upstream's shadow-map shader changes into `content/baseod3/pak0/glprogs` (`dof.fs` and `dof.vs` are missing, `shadow_interaction.*` and `shadow_point_interaction.fs` are stale), which need a three-way merge with openD3's stock-specular site
+- `renderer_md5_refinement.py`: roadmap GFX-07: the runtime qualification of upstream's `r_md5Subdivision`, which drives Quake 4 maps (`mp/q4dm1`, `game/mcc_landing`)
+- `renderer_vulkan_ray_tracing.py`: roadmap GFX-07: the baseline and qualification runs of upstream's Vulkan `r_rayTracing`, by hand with `baseline` or `qualify`; its scenes are Quake 4 maps (`mp/q4dm1`, `game/airdefense1`, `game/mcc_landing` and others)
+- `renderer_vulkan_shadow_compatibility.py`: roadmap GFX-03: it imports `renderer_gameplay_benchmark.py`, retired by QA-02 because its scenes were Prey and Quake 4 maps. The shader gap it was first held for closed with the `dd7c826e5` sync
 - `server_browser_contract.py`: a Game Browser defect: `ServerScan.cpp` filters on Quake 4's game types ("DM", "Arena CTF" and so on; id's list is Deathmatch, Tourney, Team DM, Last Man, CTF) and labels them with 16 Quake 4 string ids that no Doom 3 or openD3 table defines
 - `tools/validation/renderer_budget_contract.py`: roadmap GFX-03: the per-map renderer budgets, which name Quake 4 maps until Doom 3 budgets are declared
 - `tools/validation/renderer_per_map_budgets.json`: roadmap GFX-03: the per-map renderer budgets, which name Quake 4 maps until Doom 3 budgets are declared

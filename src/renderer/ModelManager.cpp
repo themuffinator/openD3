@@ -31,6 +31,7 @@ If you have questions concerning this license or the applicable additional terms
 
 #include "Model_local.h"
 #include "tr_local.h"	// just for R_FreeWorldInteractions and R_CreateWorldInteractions
+#include <algorithm>
 
 
 class idRenderModelManagerLocal : public idRenderModelManager {
@@ -57,9 +58,13 @@ public:
 
 	virtual	void			PrintMemInfo( MemInfo_t *mi );
 
+	void					ReloadMD5ModelsForRefinement();
+	void					PrintMd5RefinementStatus( bool verbose ) const;
+
 private:
 	idList<idRenderModel*>	models;
 	idHashIndex				hash;
+	idHashIndex				ptrHash;
 	idRenderModel *			defaultModel;
 	idRenderModel *			beamModel;
 	idRenderModel *			coneBeamModel;
@@ -328,6 +333,9 @@ idRenderModelManagerLocal::WritePrecacheCommands
 =================
 */
 void idRenderModelManagerLocal::WritePrecacheCommands( idFile *f ) {
+	if ( f == NULL ) {
+		return;
+	}
 	for ( int i = 0 ; i < models.Num() ; i++ ) {
 		idRenderModel	*model = models[i];
 
@@ -388,6 +396,11 @@ void idRenderModelManagerLocal::Init() {
 	AddModel( sprite );
 }
 
+static ID_INLINE int R_ModelPointerHashKey( const idRenderModel *model ) {
+	const uintptr_t bits = reinterpret_cast<uintptr_t>( model ) >> 4;
+	return static_cast<int>( bits ^ ( bits >> 16 ) );
+}
+
 /*
 =================
 idRenderModelManagerLocal::Shutdown
@@ -396,6 +409,13 @@ idRenderModelManagerLocal::Shutdown
 void idRenderModelManagerLocal::Shutdown() {
 	models.DeleteContents( true );
 	hash.Free();
+	ptrHash.Free();
+	defaultModel = NULL;
+	beamModel = NULL;
+	coneBeamModel = NULL;
+	spriteModel = NULL;
+	trailModel = NULL;
+	insideLevelLoad = false;
 }
 
 /*
@@ -560,7 +580,12 @@ void idRenderModelManagerLocal::FreeModel( idRenderModel *model ) {
 		return;
 	}
 
+	// openD3: a model freed mid-map (a shattered func_fracture, an effect's
+	// model, an editor preview) may still be drawn by the frame the render
+	// thread is running; wait for it, as the image and world paths do
+	R_RenderThread_Sync( "free model" );
 	R_CheckForEntityDefsUsingModel( model );
+	RemoveModel( model );
 
 	delete model;
 }
@@ -593,7 +618,13 @@ bool idRenderModelManagerLocal::ContainsModel( const idRenderModel *model ) cons
 		return false;
 	}
 
-	return models.FindIndex( const_cast<idRenderModel *>( model ) ) >= 0;
+	const int key = R_ModelPointerHashKey( model );
+	for ( int i = ptrHash.First( key ); i != -1; i = ptrHash.Next( i ) ) {
+		if ( models[i] == model ) {
+			return true;
+		}
+	}
+	return false;
 }
 
 /*
@@ -611,7 +642,12 @@ idRenderModelManagerLocal::AddModel
 =================
 */
 void idRenderModelManagerLocal::AddModel( idRenderModel *model ) {
-	hash.Add( hash.GenerateKey( model->Name(), false ), models.Append( model ) );
+	if ( model == NULL ) {
+		return;
+	}
+	const int index = models.Append( model );
+	hash.Add( hash.GenerateKey( model->Name(), false ), index );
+	ptrHash.Add( R_ModelPointerHashKey( model ), index );
 }
 
 /*
@@ -620,8 +656,22 @@ idRenderModelManagerLocal::RemoveModel
 =================
 */
 void idRenderModelManagerLocal::RemoveModel( idRenderModel *model ) {
-	int index = models.FindIndex( model );
+	if ( model == NULL ) {
+		return;
+	}
+	const int ptrKey = R_ModelPointerHashKey( model );
+	int index = -1;
+	for ( int i = ptrHash.First( ptrKey ); i != -1; i = ptrHash.Next( i ) ) {
+		if ( models[i] == model ) {
+			index = i;
+			break;
+		}
+	}
+	if ( index < 0 ) {
+		return;
+	}
 	hash.RemoveIndex( hash.GenerateKey( model->Name(), false ), index );
+	ptrHash.RemoveIndex( ptrKey, index );
 	models.RemoveIndex( index );
 }
 
@@ -814,49 +864,173 @@ idRenderModelManagerLocal::PrintMemInfo
 =================
 */
 void idRenderModelManagerLocal::PrintMemInfo( MemInfo_t *mi ) {
-	int i, j, totalMem = 0;
-	int *sortIndex;
+	int totalMem = 0;
 	idFile *f;
+
+	if ( mi == NULL ) {
+		return;
+	}
 
 	f = fileSystem->OpenFileWrite( mi->filebase + "_models.txt" );
 	if ( !f ) {
 		return;
 	}
 
-	// sort first
-	sortIndex = new int[ localModelManager.models.Num()];
+	const int numModels = localModelManager.models.Num();
+	idList<int> sortIndex;
+	idList<int> modelMem;
+	sortIndex.SetNum( numModels );
+	modelMem.SetNum( numModels );
 
-	for ( i = 0; i <  localModelManager.models.Num(); i++ ) {
+	for ( int i = 0; i < numModels; i++ ) {
 		sortIndex[i] = i;
+		idRenderModel *model = localModelManager.models[i];
+		modelMem[i] = ( model != NULL && model->IsLoaded() ) ? model->Memory() : 0;
 	}
 
-	for ( i = 0; i <  localModelManager.models.Num() - 1; i++ ) {
-		for ( j = i + 1; j <  localModelManager.models.Num(); j++ ) {
-			if (  localModelManager.models[sortIndex[i]]->Memory() <  localModelManager.models[sortIndex[j]]->Memory() ) {
-				int temp = sortIndex[i];
-				sortIndex[i] = sortIndex[j];
-				sortIndex[j] = temp;
-			}
-		}
+	if ( numModels > 1 ) {
+		std::sort( sortIndex.Ptr(), sortIndex.Ptr() + numModels, [&modelMem]( int a, int b ) {
+			return modelMem[a] > modelMem[b];
+		} );
 	}
 
 	// print next
-	for ( int i = 0 ; i < localModelManager.models.Num() ; i++ ) {
-		idRenderModel	*model = localModelManager.models[sortIndex[i]];
-		int mem;
-
-		if ( !model->IsLoaded() ) {
+	for ( int i = 0 ; i < numModels ; i++ ) {
+		const int idx = sortIndex[i];
+		idRenderModel *model = localModelManager.models[idx];
+		if ( model == NULL || !model->IsLoaded() ) {
 			continue;
 		}
 
-		mem = model->Memory();
+		const int mem = modelMem[idx];
 		totalMem += mem;
 		f->Printf( "%s %s\n", idStr::FormatNumber( mem ).c_str(), model->Name() );
 	}
 
-	delete[] sortIndex;
 	mi->modelAssetsTotal = totalMem;
 
 	f->Printf( "\nTotal model bytes allocated: %s\n", idStr::FormatNumber( totalMem ).c_str() );
 	fileSystem->CloseFile( f );
+}
+
+/*
+=================
+idRenderModelManagerLocal::ReloadMD5ModelsForRefinement
+=================
+*/
+void idRenderModelManagerLocal::ReloadMD5ModelsForRefinement() {
+	const bool isDedicatedServer = ( cvarSystem->GetCVarInteger( "net_serverDedicated" ) != 0 );
+	const int targetLevel = isDedicatedServer ? 0 : idMath::ClampInt( 0, 2, r_md5Subdivision.GetInteger() );
+	const int targetScope = ( r_md5SubdivisionScope.GetInteger() != 0 ) ? 1 : 0;
+	const float targetCreaseAngle = idMath::ClampFloat( 5.0f, 180.0f, r_md5SubdivisionCreaseAngle.GetFloat() );
+	const float targetStrength = idMath::ClampFloat( 0.0f, 1.0f, r_md5SubdivisionStrength.GetFloat() );
+
+	int reloadedCount = 0;
+	for ( int i = 1; i < models.Num(); ++i ) {
+		idRenderModel *model = models[i];
+		if ( model == NULL || !model->IsLoaded() || !model->IsReloadable() ) {
+			continue;
+		}
+		idRenderModelMD5 *md5Model = dynamic_cast<idRenderModelMD5 *>( model );
+		if ( md5Model == NULL || !md5Model->NeedsRefinementReload( targetLevel, targetScope, targetCreaseAngle, targetStrength ) ) {
+			continue;
+		}
+		if ( reloadedCount == 0 ) {
+			R_RenderThread_Sync( "md5 refinement reload" );
+		}
+		R_CheckForEntityDefsUsingModel( md5Model );
+		md5Model->LoadModel();
+		++reloadedCount;
+	}
+
+	if ( reloadedCount > 0 ) {
+		R_ReCreateWorldReferences();
+	}
+}
+
+/*
+=================
+idRenderModelManagerLocal::PrintMd5RefinementStatus
+=================
+*/
+void idRenderModelManagerLocal::PrintMd5RefinementStatus( bool verbose ) const {
+	int loadedMd5Models = 0;
+	int refinedMd5Models = 0;
+	int totalRefinedMeshes = 0;
+	int totalPatchMeshes = 0;
+	int totalBaseVerts = 0;
+	int totalRefinedVerts = 0;
+	int totalBaseTris = 0;
+	int totalRefinedTris = 0;
+	float overallMaxDisp = 0.0f;
+
+	for ( int i = 1; i < models.Num(); ++i ) {
+		idRenderModel *model = models[i];
+		if ( model == NULL || !model->IsLoaded() ) {
+			continue;
+		}
+		const idRenderModelMD5 *md5Model = dynamic_cast<const idRenderModelMD5 *>( model );
+		if ( md5Model == NULL ) {
+			continue;
+		}
+		++loadedMd5Models;
+		int refinedMeshes = 0, patchMeshes = 0;
+		int baseVerts = 0, refinedVerts = 0;
+		int baseTris = 0, refinedTris = 0;
+		float maxDisp = 0.0f;
+		md5Model->AccumulateRefinementStats(
+			refinedMeshes, patchMeshes,
+			baseVerts, refinedVerts,
+			baseTris, refinedTris,
+			maxDisp );
+		if ( refinedMeshes > 0 ) {
+			++refinedMd5Models;
+			totalRefinedMeshes += refinedMeshes;
+			totalPatchMeshes += patchMeshes;
+			totalBaseVerts += baseVerts;
+			totalRefinedVerts += refinedVerts;
+			totalBaseTris += baseTris;
+			totalRefinedTris += refinedTris;
+			if ( maxDisp > overallMaxDisp ) {
+				overallMaxDisp = maxDisp;
+			}
+			if ( verbose ) {
+				common->Printf( "  %s: meshes=%d patches=%d verts=%d->%d tris=%d->%d maxDisp=%.3f\n",
+					md5Model->Name(), refinedMeshes, patchMeshes,
+					baseVerts, refinedVerts, baseTris, refinedTris, maxDisp );
+			}
+		}
+	}
+
+	const int level = r_md5Subdivision.GetInteger();
+	const char *modeName = level == 0 ? "off" : ( level == 1 ? "medium" : "high" );
+	common->Printf(
+		"MD5 character mesh refinement: level=%d (%s) scope=%s creaseAngle=%.1f strength=%.2f loadedMd5=%d refinedModels=%d refinedMeshes=%d patches=%d verts=%d->%d tris=%d->%d maxDisp=%.3f\n",
+		level,
+		modeName,
+		r_md5SubdivisionScope.GetInteger() == 0 ? "characters" : "all",
+		r_md5SubdivisionCreaseAngle.GetFloat(),
+		r_md5SubdivisionStrength.GetFloat(),
+		loadedMd5Models,
+		refinedMd5Models,
+		totalRefinedMeshes,
+		totalPatchMeshes,
+		totalBaseVerts,
+		totalRefinedVerts,
+		totalBaseTris,
+		totalRefinedTris,
+		overallMaxDisp );
+}
+
+void R_ReloadMD5ModelsForRefinement( void ) {
+	localModelManager.ReloadMD5ModelsForRefinement();
+}
+
+void R_Md5Refinement_PrintGfxInfo( void ) {
+	localModelManager.PrintMd5RefinementStatus( false );
+}
+
+void R_Md5Refinement_Status_f( const idCmdArgs &args ) {
+	const bool verbose = args.Argc() > 1 && idStr::Icmp( args.Argv( 1 ), "verbose" ) == 0;
+	localModelManager.PrintMd5RefinementStatus( verbose );
 }

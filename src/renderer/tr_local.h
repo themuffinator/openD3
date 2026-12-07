@@ -366,8 +366,8 @@ typedef struct viewEntity_s {
 	// ambient pass and every per-light R_LinkLightSurf evaluate identical
 	// inputs for the same (entity, material) pair within one view. Lives in
 	// cleared frame memory, so it dies with the view by construction.
-	const idMaterial *	shaderRegisterMemoMaterials[4];
-	const float *		shaderRegisterMemoRegs[4];
+	const idMaterial *	shaderRegisterMemoMaterials[16];
+	const float *		shaderRegisterMemoRegs[16];
 	int					numShaderRegisterMemos;
 
 	// openD3: a GUI drawn on a surface. Its model matrix maps the GUI's
@@ -523,6 +523,22 @@ typedef struct viewDef_s {
 	// crossing a closed door.  This is used to avoid drawing interactions
 	// when the light is behind a closed door.
 
+	bool *				visibleAreas;
+	// Snapshot of which portal areas were flooded for this view, preserved across
+	// later subviews and safe to read on the render thread.
+
+	// Vulkan ray-tracing beyond-view scene set snapshot (RT-02), NULL when r_rayTracing 0.
+	struct rtSceneSet_s *rtSceneSet;
+
+	// Latched per-view underwater post-process state so the render thread does
+	// not race with main-thread SetUnderwaterView() calls on tr.underwater*.
+	float				underwaterAmount;
+	idVec3				underwaterTint;
+	float				underwaterFogDistance;
+
+	// True if any surface added to this view has a subview material, letting
+	// R_GenerateSubViews skip scanning drawSurfs when none exist.
+	bool				hasSubviewSurfaces;
 } viewDef_t;
 
 
@@ -1180,6 +1196,7 @@ public:
 	int						tiledWindow[2];		// the window's size while a capture sets tiledViewport (BeginFrame)
 	int						tiledUIViewport[4];	// the window's UI viewport while a larger capture scales it (BeginFrame)
 	bool					tiledUIViewportSaved;
+	bool					suppressDesktopStereo;	// single-view captures (ref != NULL) render flat into the window
 
 	// determines which back end to use, and if vertex programs are in use
 	backEndName_t			backEndRenderer;
@@ -1296,6 +1313,7 @@ public:
 	// vrTargets (index 0 virtual screen, 1 and 2 the eyes).
 	renderVRFrame_t			vrFrame;
 	renderVRFrameResult_t	vrFrameResult;
+	bool					vrFrameBegun;			// true between BeginVRFrame and FinishVRFrame
 	int						vrFrontEndTarget;		// -1 virtual screen, 0/1 eye
 	int						vrWindowWidth;			// the real window, for the desktop mirror
 	int						vrWindowHeight;
@@ -1738,6 +1756,39 @@ extern idCVar r_shadowMapTexelBiasScale;	// texel-aware receiver bias scale
 extern idCVar r_shadowMapReceiverPlaneBias;	// 1 = add derivative receiver-plane depth bias for wider filters
 extern idCVar r_shadowMapFilterTaps;		// projected-light PCF tap budget
 extern idCVar r_shadowMapPointFilterTaps;	// point-light PCF tap budget
+
+// Vulkan ray tracing (RT-01..RT-07, docs/dev/vulkan-ray-tracing.md)
+extern idCVar r_rayTracing;					// 0 = off, 1 = hybrid, 2 = path traced
+extern idCVar r_rtShadows;					// Hybrid: ray-traced shadows (0 = raster fallback)
+extern idCVar r_rtAO;						// Hybrid: ray-traced ambient occlusion (0 = SSAO fallback)
+extern idCVar r_rtReflections;				// Hybrid: ray-traced reflections (0 = classic env/probe fallback)
+extern idCVar r_rtBounces;					// Path traced: maximum indirect bounces (1..6)
+extern idCVar r_rtSamplesPerPixel;			// Path traced: samples per pixel per frame (1..16)
+extern idCVar r_rtReSTIR;					// Path traced: ReSTIR-DI light importance sampling
+extern idCVar r_rtDenoise;					// SVGF spatiotemporal variance-guided denoiser
+extern idCVar r_rtUpscale;					// GPLv3 edge-directed spatial reconstruction + sharpening
+extern idCVar r_rtPrimaryRays;				// 0 = raster G-buffer primary visibility, 1 = traced primary rays
+extern idCVar r_rtReferenceAccumulate;		// Progressive converged multi-frame accumulation reference mode
+extern idCVar r_rtLightRadius;				// Soft-shadow emitter radius scale (0 = crisp point shadows)
+extern idCVar r_rtIndirectScale;			// Multiplier on calibrated indirect GI bounce energy
+extern idCVar r_rtEmissiveScale;			// Multiplier on calibrated emissive surface lighting
+extern idCVar r_rtSceneRadius;				// Beyond-view RT scene radius around camera
+extern idCVar r_rtMaxPortalDepth;			// Portal hops walked beyond camera area for RT scene set
+extern idCVar r_rtMemoryBudgetMB;			// Device memory budget in MiB for RT AS and buffers
+extern idCVar r_rtDeterministic;			// Deterministic per-frame RNG seeding for captures/demos
+extern idCVar r_rtDebug;					// RT debug view (0 off, 1..10 intermediate signals)
+extern idCVar r_rtForceFallback;			// Fault-injection drill: force RT unavailable and test fallback
+extern idCVar r_rayTracingAvailable;		// Read-only runtime flag: 1 when active Vulkan device supports RT
+extern idCVar r_rayTracingStatus;			// Read-only status code: ready, requires_vulkan, no_rt_extensions, fallback_active
+
+// Shape-preserving MD5 mesh refinement for animated characters (REN-14)
+extern idCVar r_md5Subdivision;				// 0 = off, 1 = medium (4x triangles), 2 = high (16x triangles)
+extern idCVar r_md5SubdivisionCreaseAngle;	// dihedral crease threshold in degrees
+extern idCVar r_md5SubdivisionStrength;		// Phong curvature strength (< 1 avoids bulging)
+extern idCVar r_md5SubdivisionScope;		// 0 = animated characters, 1 = all eligible MD5 models
+void R_ReloadMD5ModelsForRefinement( void );
+void R_Md5Refinement_PrintGfxInfo( void );
+void R_Md5Refinement_Status_f( const idCmdArgs &args );
 extern idCVar r_shadowMapFilterMode;	// projected-light filter mode
 extern idCVar r_shadowMapPointFilterMode;	// point-light filter mode
 extern idCVar r_shadowMapDistantFilterScale;	// filter-radius scale for parallel/global projected sources
@@ -1835,6 +1886,7 @@ extern idCVar r_useIndexBuffers;		// if 0, don't use ARB_vertex_buffer_object fo
 extern idCVar r_useEntityCallbacks;		// if 0, issue the callback immediately at update time, rather than defering
 extern idCVar r_lightAllBackFaces;		// light all the back faces, even when they would be shadowed
 extern idCVar r_useDepthBoundsTest;     // use depth bounds test to reduce shadow fill
+extern idCVar r_interactionDepthBounds; // use hardware depth bounds test on opaque light interactions
 
 extern idCVar r_skipPostProcess;		// skip all post-process renderings
 extern idCVar r_skipGlowOverlay;		// skip glow overlay material stages
@@ -1848,7 +1900,8 @@ extern idCVar r_skipRenderContext;		// NULL the rendering context during backend
 extern idCVar r_skipTranslucent;		// skip the translucent interaction rendering
 extern idCVar r_skipAmbient;			// bypasses all non-interaction drawing
 extern idCVar r_skipNewAmbient;			// bypasses all vertex/fragment program ambients
-extern idCVar r_forceAmbient;			// lifts the final scene toward a minimum brightness
+extern idCVar r_forceAmbient;			// level of the ambient light added over the whole map
+const idMaterial *R_ForcedAmbientLightMaterial( void );	// that light's generated shader (RenderWorld.cpp)
 extern idCVar r_useLightGrid;			// enable indirect diffuse from precomputed irradiance volumes
 extern idCVar r_lightGridIntensity;		// scales baked light-grid indirect diffuse contribution
 extern idCVar r_lightGridVisibilityFloor;	// minimum light-grid probe visibility after falloff
@@ -2361,6 +2414,8 @@ void R_ListRenderLightDefs_f( const idCmdArgs &args );
 void R_ListRenderEntityDefs_f( const idCmdArgs &args );
 
 bool R_IssueEntityDefCallback( idRenderEntityLocal *def );
+bool R_PushShadowOnlyDynamicModel( bool shadowOnly );
+void R_PopShadowOnlyDynamicModel( bool previous );
 idRenderModel *R_EntityDefDynamicModel( idRenderEntityLocal *def, bool collisionOnly = false );
 
 viewEntity_t *R_SetEntityDefViewEntity( idRenderEntityLocal *def );

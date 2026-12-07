@@ -122,6 +122,48 @@ static inline int openD3_SaveGameLayoutBuild( int version, int savedBuild, const
 	return savedBuild;
 }
 
+// The layout build of a payload this build wrote: at or after every build that
+// added a field, and after every GUI content revision.
+static const int OPEND3_SAVEGAME_CURRENT_LAYOUT = 0x7fffffff;
+
+/*
+====================
+openD3_SaveGameIsOwnUnnumberedPayload
+
+A source tree without git history (GitHub's "Download ZIP", an exported tree)
+builds as build 0, which is older than every save layout. A payload that carries
+this build's own unnumbered build and exact source snapshot was written by this
+build, with the current layout.
+====================
+*/
+static inline bool openD3_SaveGameIsOwnUnnumberedPayload( int savedBuild, const char *sourceHash, int sourceFileCount,
+		int currentBuild, const char *currentSourceHash, int currentSourceFileCount ) {
+	return currentBuild <= 0 && savedBuild == currentBuild &&
+		currentSourceFileCount >= 0 && sourceFileCount == currentSourceFileCount &&
+		sourceHash != NULL && currentSourceHash != NULL && idStr::Icmp( sourceHash, currentSourceHash ) == 0;
+}
+
+/*
+====================
+openD3_SaveGameReadLayoutBuild
+
+The layout build a payload is read as by a build numbered currentBuild with the
+given source snapshot. Every reader of a payload uses this one function: the
+engine preflight, which admits or refuses the save, and the game module's
+restore, which decodes the fields added within a format version. When only the
+preflight read an unnumbered build's own payload as current, it admitted a save
+that the game module then decoded as build 0, without the fields it carries.
+====================
+*/
+static inline int openD3_SaveGameReadLayoutBuild( int version, int savedBuild, const char *sourceHash, int sourceFileCount,
+		int currentBuild, const char *currentSourceHash, int currentSourceFileCount ) {
+	if ( openD3_SaveGameIsOwnUnnumberedPayload( savedBuild, sourceHash, sourceFileCount,
+			currentBuild, currentSourceHash, currentSourceFileCount ) ) {
+		return OPEND3_SAVEGAME_CURRENT_LAYOUT;
+	}
+	return openD3_SaveGameLayoutBuild( version, savedBuild, sourceHash, sourceFileCount );
+}
+
 /*
 ===============================================================================
 
@@ -249,8 +291,6 @@ struct openD3SaveGameRestore_t {
 	int					version;		// payload version; 0 for an unstamped payload
 };
 extern openD3SaveGameRestore_t openD3_saveGameRestore;
-
-static const int OPEND3_SAVEGAME_CURRENT_LAYOUT = 0x7fffffff;
 
 // The layout build of what `file` holds: the restored payload's, or current.
 static inline int openD3_SaveGameRestoreLayoutBuild( const idFile *file ) {

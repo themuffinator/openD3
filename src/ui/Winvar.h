@@ -318,6 +318,9 @@ class idWindow;
 class idWinVar {
 public:
 	idWinVar();
+	idWinVar( const idWinVar &other ) : guiDict( other.guiDict ), name( NULL ), eval( other.eval ) {
+		SetName( other.name );
+	}
 	virtual ~idWinVar();
 
 	void SetGuiInfo(idDict *gd, const char *_name);
@@ -331,16 +334,25 @@ public:
 		return ""; 
 	}
 	void SetName(const char *_name) { 
-		delete []name; 
-		name = NULL;
-		if (_name) {
-			name = new char[strlen(_name)+1]; 
-			strcpy(name, _name); 
+		if ( _name == name ) {
+			return;
 		}
+		char *newName = NULL;
+		if ( _name ) {
+			const size_t len = strlen( _name ) + 1;
+			newName = new char[len];
+			memcpy( newName, _name, len );
+		}
+		delete []name;
+		name = newName;
 	}
 
 	idWinVar &operator=( const idWinVar &other ) {
+		if ( this == &other ) {
+			return *this;
+		}
 		guiDict = other.guiDict;
+		eval = other.eval;
 		SetName(other.name);
 		return *this;
 	}
@@ -363,6 +375,7 @@ public:
 	virtual void ReadFromSaveGame( idFile *savefile ) = 0;
 
 	virtual float x( void ) const = 0;
+	virtual bool IsFloatPtr( void ) const { return false; }
 
 	void SetEval(bool b) {
 		eval = b;
@@ -416,7 +429,7 @@ public:
 	operator bool() const { return data; }
 
 	virtual void Set(const char *val) { 
-		data = ( atoi( val ) != 0 );
+		data = ( val != NULL && atoi( val ) != 0 );
 		if (guiDict) {
 			guiDict->SetBool(GetName(), data);
 		}
@@ -605,7 +618,7 @@ public:
 		return data;
 	}
 	virtual void Set(const char *val) {
-		data = atoi(val);;
+		data = ( val != NULL ) ? atoi(val) : 0;
 		if (guiDict) {
 			guiDict->SetInt(GetName(), data);
 		}
@@ -670,7 +683,7 @@ public:
 		return data;
 	}
 	virtual void Set(const char *val) {
-		data = atof(val);
+		data = static_cast<float>( val != NULL ? atof(val) : 0.0 );
 		if (guiDict) {
 			guiDict->SetFloat(GetName(), data);
 		}
@@ -777,7 +790,9 @@ public:
 		return ret;
 	}
 	virtual void Set(const char *val) {
-		if ( strchr ( val, ',' ) ) {
+		if ( val == NULL ) {
+			data.x = data.y = data.w = data.h = 0.0f;
+		} else if ( strchr ( val, ',' ) ) {
 			sscanf( val, "%f,%f,%f,%f", &data.x, &data.y, &data.w, &data.h );
 		} else {
 			sscanf( val, "%f %f %f %f", &data.x, &data.y, &data.w, &data.h );
@@ -859,7 +874,9 @@ public:
 		return data.y;
 	}
 	virtual void Set(const char *val) {
-		if ( strchr ( val, ',' ) ) {
+		if ( val == NULL ) {
+			data.Zero();
+		} else if ( strchr ( val, ',' ) ) {
 			sscanf( val, "%f,%f", &data.x, &data.y );
 		} else {
 		sscanf( val, "%f %f", &data.x, &data.y);
@@ -953,7 +970,9 @@ public:
 		return data.w;
 	}
 	virtual void Set(const char *val) {
-		if ( strchr ( val, ',' ) ) {
+		if ( val == NULL ) {
+			data.Zero();
+		} else if ( strchr ( val, ',' ) ) {
 			sscanf( val, "%f,%f,%f,%f", &data.x, &data.y, &data.z, &data.w );
 		} else {
 			sscanf( val, "%f %f %f %f", &data.x, &data.y, &data.z, &data.w);
@@ -1050,7 +1069,11 @@ public:
 	}
 
 	virtual void Set(const char *val) {
-		sscanf( val, "%f %f %f", &data.x, &data.y, &data.z);
+		if ( val == NULL ) {
+			data.Zero();
+		} else {
+			sscanf( val, "%f %f %f", &data.x, &data.y, &data.z);
+		}
 		if (guiDict) {
 			guiDict->SetVector(GetName(), data);
 		}
@@ -1167,8 +1190,12 @@ public:
 	virtual void Update() {
 		const char *s = GetName();
 		if ( guiDict && s[0] != '\0' ) {
-			data = guiDict->GetString( s );
-			if (mat) {
+			const char *next = guiDict->GetString( s );
+			const bool changed = ( data != next );
+			if ( changed ) {
+				data = next;
+			}
+			if ( mat && ( changed || ( *mat == NULL && data.Length() > 0 ) ) ) {
 				if ( data == "" ) {
 					(*mat) = NULL;
 				} else {
@@ -1255,6 +1282,10 @@ public:
 		}
 	}
 
+	virtual float x( void ) const {
+		return data[0] ? 1.0f : 0.0f;
+	}
+
 protected:
 	idStr data;
 	const idMaterial **mat;
@@ -1284,6 +1315,11 @@ public:
 	}
 
 	float& operator=(const float& other) {
+		if (!data) {
+			static float fallback = 0.0f;
+			fallback = other;
+			return fallback;
+		}
 		*data = other;
 		if (guiDict) {
 			guiDict->SetFloat(GetName(), *data);
@@ -1314,25 +1350,29 @@ public:
 	idWinVec4* GetOwnerVec4() const {
 		return ownerVec4;
 	}
+	virtual bool IsFloatPtr( void ) const { return true; }
 
 	virtual void Set(const char* val) {
-		*data = atof(val);
+		if (!data) {
+			return;
+		}
+		*data = val ? atof(val) : 0.0f;
 		if (guiDict) {
 			guiDict->SetFloat(GetName(), *data);
 		}
 	}
 	virtual void Update() {
 		const char* s = GetName();
-		if (guiDict && s[0] != '\0') {
+		if (data && guiDict && s[0] != '\0') {
 			*data = guiDict->GetFloat(s);
 		}
 	}
 	virtual const char* c_str() const {
-		return va("%f", *data);
+		return va("%f", data ? *data : 0.0f);
 	}
 	virtual void WriteToSaveGame(idFile* savefile) { }
 	virtual void ReadFromSaveGame(idFile* savefile) { }
-	virtual float x(void) const { return *data; };
+	virtual float x(void) const { return data ? *data : 0.0f; };
 protected:
 	float* data;
 	idWinVec4* ownerVec4;

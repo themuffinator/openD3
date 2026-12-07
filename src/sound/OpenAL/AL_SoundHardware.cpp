@@ -323,14 +323,28 @@ static opend3_alEffectf_t qalEffectf = NULL;
 static opend3_alEffectfv_t qalEffectfv = NULL;
 static opend3_alGetEffecti_t qalGetEffecti = NULL;
 
-static bool openD3_LoadHardwareEfxProcs() {
-	static bool initialized = false;
-	static bool available = false;
+static bool openD3_HardwareEfxProcsInitialized = false;
+static bool openD3_HardwareEfxProcsAvailable = false;
 
-	if ( initialized ) {
-		return available;
+static void openD3_ResetHardwareEfxProcs() {
+	openD3_HardwareEfxProcsInitialized = false;
+	openD3_HardwareEfxProcsAvailable = false;
+	qalGenEffects = NULL;
+	qalDeleteEffects = NULL;
+	qalEffecti = NULL;
+	qalGenAuxiliaryEffectSlots = NULL;
+	qalDeleteAuxiliaryEffectSlots = NULL;
+	qalAuxiliaryEffectSloti = NULL;
+	qalEffectf = NULL;
+	qalEffectfv = NULL;
+	qalGetEffecti = NULL;
+}
+
+static bool openD3_LoadHardwareEfxProcs() {
+	if ( openD3_HardwareEfxProcsInitialized ) {
+		return openD3_HardwareEfxProcsAvailable;
 	}
-	initialized = true;
+	openD3_HardwareEfxProcsInitialized = true;
 
 	qalGenEffects = reinterpret_cast<opend3_alGenEffects_t>( alGetProcAddress( "alGenEffects" ) );
 	qalDeleteEffects = reinterpret_cast<opend3_alDeleteEffects_t>( alGetProcAddress( "alDeleteEffects" ) );
@@ -342,7 +356,7 @@ static bool openD3_LoadHardwareEfxProcs() {
 	qalEffectfv = reinterpret_cast<opend3_alEffectfv_t>( alGetProcAddress( "alEffectfv" ) );
 	qalGetEffecti = reinterpret_cast<opend3_alGetEffecti_t>( alGetProcAddress( "alGetEffecti" ) );
 
-	available =
+	openD3_HardwareEfxProcsAvailable =
 		( qalGenEffects != NULL ) &&
 		( qalDeleteEffects != NULL ) &&
 		( qalEffecti != NULL ) &&
@@ -352,7 +366,7 @@ static bool openD3_LoadHardwareEfxProcs() {
 		( qalEffectf != NULL ) &&
 		( qalEffectfv != NULL ) &&
 		( qalGetEffecti != NULL );
-	return available;
+	return openD3_HardwareEfxProcsAvailable;
 }
 #endif
 
@@ -732,10 +746,10 @@ idSoundHardware_OpenAL::idSoundHardware_OpenAL()
 	lastDeviceCheckTime = 0;
 	lastPerfPrintTime = 0;
 	openedWithDefaultFallback = false;
-	openedHrtfMode = openD3_GetHrtfMode();
-	openedSpeakerCount = openD3_GetSpeakerCount();
 	// soundSystemLocal is built during static initialization, before cvars from
-	// other files exist; CaptureOpenedDeviceState records the real value
+	// other files exist; Init / CaptureOpenedDeviceState record the real values.
+	openedHrtfMode = OPEND3_OPENAL_HRTF_AUTO;
+	openedSpeakerCount = OPEND3_OPENAL_SPEAKERS_DEVICE;
 	openedOutputLimiter = true;
 	sourceRadiusAvailable = false;
 	directChannelsAvailable = false;
@@ -1181,10 +1195,6 @@ void idSoundHardware_OpenAL::UpdateOutputState()
 		NoteOutputChanged( "simulated interruption ended" );
 		return;
 	}
-	if( HasCenterChannelOutput() != outputCenterObserved )
-	{
-		NoteOutputChanged( outputCenterObserved ? "centre speaker lost" : "centre speaker available" );
-	}
 }
 
 /*
@@ -1313,10 +1323,16 @@ bool idSoundHardware_OpenAL::UpdateDeviceMonitoring() {
 		common->Printf( "OpenAL playback device event received: %s\n", eventNames.Length() > 0 ? eventNames.c_str() : "unknown" );
 	}
 
-	if( pendingDeviceEventFlags == 0 && lastDeviceCheckTime + 1000 > nowTime ) {
+	const int pollIntervalMsec = deviceEventsEnabled ? 5000 : 1000;
+	if( pendingDeviceEventFlags == 0 && ( nowTime - lastDeviceCheckTime ) < pollIntervalMsec ) {
 		return false;
 	}
 	lastDeviceCheckTime = nowTime;
+
+	if( HasCenterChannelOutput() != outputCenterObserved )
+	{
+		NoteOutputChanged( outputCenterObserved ? "centre speaker lost" : "centre speaker available" );
+	}
 
 	const idStr requestedDeviceName = NormalizeRequestedDeviceName( s_deviceName.GetString() );
 	if( requestedDeviceName.Icmp( openedRequestedDeviceName ) != 0 ) {
@@ -1375,7 +1391,7 @@ bool idSoundHardware_OpenAL::UpdateDeviceMonitoring() {
 	}
 
 #if defined( ALC_CONNECTED )
-	if( alcIsExtensionPresent( openalDevice, "ALC_EXT_disconnect" ) == AL_TRUE ) {
+	if( disconnectQueryAvailable ) {
 		ALCint connected = ALC_TRUE;
 		alcGetIntegerv( openalDevice, ALC_CONNECTED, 1, &connected );
 		if( CheckALCErrors( openalDevice ) == ALC_NO_ERROR && connected == ALC_FALSE ) {
@@ -1391,23 +1407,44 @@ bool idSoundHardware_OpenAL::UpdateDeviceMonitoring() {
 	}
 #endif
 
-	idStrList deviceNames;
-	idStr defaultDeviceName;
-	GetAvailablePlaybackDevices( deviceNames, defaultDeviceName );
-
-	if( openedWithDefaultFallback && DeviceListContains( deviceNames, openedRequestedDeviceName.c_str() ) ) {
-		common->Printf( "OpenAL requested device '%s' is available again.\n", openedRequestedDeviceName.c_str() );
-		if( TryReopenDevice( openedRequestedDeviceName.c_str(), "requested device became available" ) )
-		{
-			return false;
-		}
-		common->Printf( "OpenAL requested device return requires sound system restart.\n" );
-		soundSystemLocal.SetNeedsRestart();
-		return true;
+	if( !openedRequestedDeviceName.IsEmpty() && !openedWithDefaultFallback ) {
+		return false;
 	}
 
-	if( ( openedRequestedDeviceName.IsEmpty() || openedWithDefaultFallback ) && defaultDeviceName.Length() > 0 && defaultDeviceName.Icmp( openedDefaultDeviceName ) != 0 ) {
-		common->Printf( "OpenAL system default device changed from '%s' to '%s'.\n", openedDefaultDeviceName.c_str(), defaultDeviceName.c_str() );
+	if( openedWithDefaultFallback ) {
+		idStrList deviceNames;
+		idStr defaultDeviceName;
+		GetAvailablePlaybackDevices( deviceNames, defaultDeviceName );
+
+		if( DeviceListContains( deviceNames, openedRequestedDeviceName.c_str() ) ) {
+			common->Printf( "OpenAL requested device '%s' is available again.\n", openedRequestedDeviceName.c_str() );
+			if( TryReopenDevice( openedRequestedDeviceName.c_str(), "requested device became available" ) )
+			{
+				return false;
+			}
+			common->Printf( "OpenAL requested device return requires sound system restart.\n" );
+			soundSystemLocal.SetNeedsRestart();
+			return true;
+		}
+
+		if( defaultDeviceName.Length() > 0 && defaultDeviceName.Icmp( openedDefaultDeviceName ) != 0 ) {
+			common->Printf( "OpenAL system default device changed from '%s' to '%s'.\n", openedDefaultDeviceName.c_str(), defaultDeviceName.c_str() );
+			if( TryReopenDevice( openedRequestedDeviceName.c_str(), "system default device changed" ) )
+			{
+				return false;
+			}
+			common->Printf( "OpenAL default device change requires sound system restart.\n" );
+			soundSystemLocal.SetNeedsRestart();
+			return true;
+		}
+
+		return false;
+	}
+
+	const ALCchar* defaultDevice = alcGetString( NULL, openD3_GetDefaultPlaybackDeviceToken( NULL ) );
+	const char* defaultDeviceName = ( defaultDevice != NULL ) ? reinterpret_cast<const char*>( defaultDevice ) : "";
+	if( defaultDeviceName[0] != '\0' && openedDefaultDeviceName.Icmp( defaultDeviceName ) != 0 ) {
+		common->Printf( "OpenAL system default device changed from '%s' to '%s'.\n", openedDefaultDeviceName.c_str(), defaultDeviceName );
 		if( TryReopenDevice( openedRequestedDeviceName.c_str(), "system default device changed" ) )
 		{
 			return false;
@@ -1457,7 +1494,8 @@ void idSoundHardware_OpenAL::PrintALCInfo( ALCdevice* device )
 
 	if( device )
 	{
-		idLib::Printf( "OpenAL extensions: %s", alGetString( AL_EXTENSIONS ) );
+		const ALchar* extensions = alGetString( AL_EXTENSIONS );
+		idLib::Printf( "OpenAL extensions: %s", extensions != NULL ? extensions : "(none)" );
 
 		//idLib::Printf("ALC extensions:");
 		//printList(alcGetString(device, ALC_EXTENSIONS), ' ');
@@ -1467,10 +1505,14 @@ void idSoundHardware_OpenAL::PrintALCInfo( ALCdevice* device )
 
 void idSoundHardware_OpenAL::PrintALInfo()
 {
-	idLib::Printf( "OpenAL vendor string: %s\n", alGetString( AL_VENDOR ) );
-	idLib::Printf( "OpenAL renderer string: %s\n", alGetString( AL_RENDERER ) );
-	idLib::Printf( "OpenAL version string: %s\n", alGetString( AL_VERSION ) );
-	idLib::Printf( "OpenAL extensions: %s", alGetString( AL_EXTENSIONS ) );
+	const ALchar* vendor = alGetString( AL_VENDOR );
+	const ALchar* renderer = alGetString( AL_RENDERER );
+	const ALchar* version = alGetString( AL_VERSION );
+	const ALchar* extensions = alGetString( AL_EXTENSIONS );
+	idLib::Printf( "OpenAL vendor string: %s\n", vendor != NULL ? vendor : "(none)" );
+	idLib::Printf( "OpenAL renderer string: %s\n", renderer != NULL ? renderer : "(none)" );
+	idLib::Printf( "OpenAL version string: %s\n", version != NULL ? version : "(none)" );
+	idLib::Printf( "OpenAL extensions: %s", extensions != NULL ? extensions : "(none)" );
 	//PrintList(alGetString(AL_EXTENSIONS), ' ');
 	CheckALErrors();
 }
@@ -1850,6 +1892,7 @@ void idSoundHardware_OpenAL::Init()
 		}
 		alcCloseDevice( openalDevice );
 		openalDevice = NULL;
+		loopbackOpen = false;
 		initFailed = true;
 		s_noSound.SetBool( true );
 		s_noSound.ClearModified();
@@ -1913,10 +1956,14 @@ void idSoundHardware_OpenAL::Init()
 		}
 	}
 
-	common->Printf( "OpenAL vendor: %s\n", alGetString( AL_VENDOR ) );
-	common->Printf( "OpenAL renderer: %s\n", alGetString( AL_RENDERER ) );
-	common->Printf( "OpenAL version: %s\n", alGetString( AL_VERSION ) );
-	common->Printf( "OpenAL extensions: %s\n", alGetString( AL_EXTENSIONS ) );
+	const ALchar* vendorStr = alGetString( AL_VENDOR );
+	const ALchar* rendererStr = alGetString( AL_RENDERER );
+	const ALchar* versionStr = alGetString( AL_VERSION );
+	const ALchar* extensionsStr = alGetString( AL_EXTENSIONS );
+	common->Printf( "OpenAL vendor: %s\n", vendorStr != NULL ? vendorStr : "(none)" );
+	common->Printf( "OpenAL renderer: %s\n", rendererStr != NULL ? rendererStr : "(none)" );
+	common->Printf( "OpenAL version: %s\n", versionStr != NULL ? versionStr : "(none)" );
+	common->Printf( "OpenAL extensions: %s\n", extensionsStr != NULL ? extensionsStr : "(none)" );
 	// What the device granted rather than what was asked for: a mobile provider
 	// (OpenSL ES/AAudio on Android) can choose its own mixing rate, update
 	// period and source limits (AND-02 qualifies the provider on devices).
@@ -1999,6 +2046,7 @@ void idSoundHardware_OpenAL::Init()
 
 	efxEnabled = false;
 	efxFiltersAvailable = false;
+	efxFilterCreationFailed = false;
 	auxEffectSlot = 0;
 	auxReverbEffect = 0;
 	maxAuxiliarySends = 0;
@@ -2021,6 +2069,9 @@ void idSoundHardware_OpenAL::Init()
 	}
 	if( s_useEAXReverb.GetBool() && efxExtensionPresent && openD3_LoadHardwareEfxProcs() )
 	{
+		// The device probes above can leave a latched error; drained here, it
+		// can no longer make EFX look unavailable.
+		DrainALErrors();
 		qalGenEffects( 1, &auxReverbEffect );
 		if( CheckALErrors() == AL_NO_ERROR && auxReverbEffect != 0 )
 		{
@@ -2382,22 +2433,23 @@ void idSoundHardware_OpenAL::Shutdown()
 	idSoundOggStream::ReapReleased( true );
 
 	#if OPEND3_OPENAL_EFX_SUPPORTED
+		const bool hasOwnedContext = ( openalContext != NULL && alcGetCurrentContext() == openalContext );
 		// the sources are gone, so nothing still feeds the area slots
 		for( int i = 0; i < SOUND_REVERB_SLOTS - 1; i++ )
 		{
 			if( areaReverbSlots[i] != 0 )
 			{
-				if ( qalAuxiliaryEffectSloti != NULL ) {
+				if ( hasOwnedContext && qalAuxiliaryEffectSloti != NULL ) {
 					qalAuxiliaryEffectSloti( areaReverbSlots[i], AL_EFFECTSLOT_EFFECT, AL_EFFECT_NULL );
 				}
-				if ( qalDeleteAuxiliaryEffectSlots != NULL ) {
+				if ( hasOwnedContext && qalDeleteAuxiliaryEffectSlots != NULL ) {
 					qalDeleteAuxiliaryEffectSlots( 1, &areaReverbSlots[i] );
 				}
 				areaReverbSlots[i] = 0;
 			}
 			if( areaReverbEffects[i] != 0 )
 			{
-				if ( qalDeleteEffects != NULL ) {
+				if ( hasOwnedContext && qalDeleteEffects != NULL ) {
 					qalDeleteEffects( 1, &areaReverbEffects[i] );
 				}
 				areaReverbEffects[i] = 0;
@@ -2405,24 +2457,27 @@ void idSoundHardware_OpenAL::Shutdown()
 		}
 		if( auxEffectSlot != 0 )
 		{
-			if ( qalAuxiliaryEffectSloti != NULL ) {
+			if ( hasOwnedContext && qalAuxiliaryEffectSloti != NULL ) {
 				qalAuxiliaryEffectSloti( auxEffectSlot, AL_EFFECTSLOT_EFFECT, AL_EFFECT_NULL );
 			}
-			if ( qalDeleteAuxiliaryEffectSlots != NULL ) {
+			if ( hasOwnedContext && qalDeleteAuxiliaryEffectSlots != NULL ) {
 				qalDeleteAuxiliaryEffectSlots( 1, &auxEffectSlot );
 			}
 			auxEffectSlot = 0;
 		}
 		if( auxReverbEffect != 0 )
 		{
-			if ( qalDeleteEffects != NULL ) {
+			if ( hasOwnedContext && qalDeleteEffects != NULL ) {
 				qalDeleteEffects( 1, &auxReverbEffect );
 			}
 			auxReverbEffect = 0;
 		}
+		openD3_ResetHardwareEfxProcs();
 	#endif
+	idSoundVoice_OpenAL::ResetProcCache();
 	efxEnabled = false;
 	efxFiltersAvailable = false;
+	efxFilterCreationFailed = false;
 	maxAuxiliarySends = 0;
 	ResetReverbSlotState();
 
@@ -2435,11 +2490,31 @@ void idSoundHardware_OpenAL::Shutdown()
 
 	alcMakeContextCurrent( NULL );
 
-	alcDestroyContext( openalContext );
-	openalContext = NULL;
+	if ( openalContext != NULL ) {
+		alcDestroyContext( openalContext );
+		openalContext = NULL;
+	}
 
-	alcCloseDevice( openalDevice );
-	openalDevice = NULL;
+	if ( openalDevice != NULL ) {
+		alcCloseDevice( openalDevice );
+		openalDevice = NULL;
+	}
+#if OPEND3_OPENAL_SYSTEM_EVENTS_SUPPORTED
+	qalcEventIsSupportedSOFT = NULL;
+	qalcEventControlSOFT = NULL;
+	qalcEventCallbackSOFT = NULL;
+#endif
+#if OPEND3_OPENAL_REOPEN_DEVICE_SUPPORTED
+	qalcReopenDeviceSOFT = NULL;
+#endif
+#if OPEND3_OPENAL_DEFERRED_UPDATES_SUPPORTED
+	qalDeferUpdatesSOFT = NULL;
+	qalProcessUpdatesSOFT = NULL;
+#endif
+#if OPEND3_OPENAL_HRTF_SUPPORTED
+	qalcGetStringiSOFT = NULL;
+	qalcResetDeviceSOFT = NULL;
+#endif
 	loopbackOpen = false;
 	lastDeviceCheckTime = 0;
 	lastPerfPrintTime = 0;
@@ -2507,6 +2582,7 @@ idSoundVoice* idSoundHardware_OpenAL::AllocateVoice( const idSoundSample* leadin
 	// Try to find a free voice that matches the format
 	// But fallback to the last free voice if none match the format
 	idSoundVoice* voice = NULL;
+	int chosenIndex = -1;
 	for( int i = 0; i < freeVoices.Num(); i++ )
 	{
 		if( freeVoices[i]->IsPlaying() )
@@ -2514,6 +2590,7 @@ idSoundVoice* idSoundHardware_OpenAL::AllocateVoice( const idSoundSample* leadin
 			continue;
 		}
 		voice = ( idSoundVoice* )freeVoices[i];
+		chosenIndex = i;
 		if( voice->CompatibleFormat( ( idSoundSample_OpenAL* )leadinSample ) )
 		{
 			break;
@@ -2523,11 +2600,16 @@ idSoundVoice* idSoundHardware_OpenAL::AllocateVoice( const idSoundSample* leadin
 	{
 		voice->Create( leadinSample, loopingSample );
 		idSoundVoice_OpenAL* openalVoice = ( idSoundVoice_OpenAL* )voice;
-		if( !alIsSource( openalVoice->openalSource ) )
+		if( openalVoice->openalSource == 0 || !alIsSource( openalVoice->openalSource ) )
 		{
 			return NULL;
 		}
-		freeVoices.Remove( openalVoice );
+		const int lastIndex = freeVoices.Num() - 1;
+		if( chosenIndex != lastIndex )
+		{
+			freeVoices[chosenIndex] = freeVoices[lastIndex];
+		}
+		freeVoices.SetNum( lastIndex );
 		return voice;
 	}
 
@@ -2778,7 +2860,7 @@ void idSoundHardware_OpenAL::PrintPerformanceData()
 	}
 
 	const int nowTime = Sys_Milliseconds();
-	if( lastPerfPrintTime + 1000 > nowTime )
+	if( ( nowTime - lastPerfPrintTime ) < 1000 )
 	{
 		return;
 	}
@@ -2839,7 +2921,7 @@ void idSoundHardware_OpenAL::Update()
 	if( openalDevice == NULL )
 	{
 		int nowTime = Sys_Milliseconds();
-		if( lastResetTime + 1000 < nowTime )
+		if( ( nowTime - lastResetTime ) > 1000 )
 		{
 			lastResetTime = nowTime;
 			Init();
@@ -2870,11 +2952,6 @@ void idSoundHardware_OpenAL::Update()
 			freeVoices.AddUnique( zombieVoices[i] );
 			zombieVoices.RemoveIndex( i );
 			i--;
-		}
-		else
-		{
-			static int playingZombies;
-			playingZombies++;
 		}
 	}
 
@@ -3418,10 +3495,11 @@ void idSoundHardware_OpenAL::UpdateIdleReverbSlots( int numSlots )
 		for( int i = 0; i < voices.Num() && !fed; i++ )
 		{
 			const idSoundVoice_OpenAL& voice = voices[i];
-			if( voice.reverbSendSlot[0] != slotHandle && voice.reverbSendSlot[1] != slotHandle )
+			if( voice.openalSource == 0 || ( voice.reverbSendSlot[0] != slotHandle && voice.reverbSendSlot[1] != slotHandle ) )
 			{
 				continue;
 			}
+			CheckALErrors();
 			ALint state = AL_STOPPED;
 			alGetSourcei( voice.openalSource, AL_SOURCE_STATE, &state );
 			fed = alGetError() == AL_NO_ERROR && state == AL_PLAYING;

@@ -297,6 +297,14 @@ if get_option('build_native_tests')
     files('tools/tests/native/BSEParticleMathTest.cpp'),
     include_directories: root_include_dir, install: false)
   test('opend3-bse-particle-math', bse_particle_math_test, timeout: 60)
+  screen_touch_core_test = executable('opend3-screen-touch-core-test',
+    files('tools/tests/native/ScreenTouchCoreTest.cpp'),
+    include_directories: root_include_dir, install: false)
+  test('opend3-screen-touch-core', screen_touch_core_test, timeout: 30)
+  os_listing_cache_test = executable('opend3-os-listing-cache-test',
+    files('tools/tests/native/OSListingCacheTest.cpp'),
+    include_directories: root_include_dir, dependencies: dependency('threads'), install: false)
+  test('opend3-os-listing-cache', os_listing_cache_test, timeout: 60)
   test('opend3-vulkan-material-sources', py,
     args: [files('tools/build/vulkan_material_sources.py'), '--check'], timeout: 30)
   test('opend3-vulkan-material-cache', py,
@@ -882,6 +890,18 @@ if get_option('build_native_tests')
     timeout: 30,
   )
 
+  opend3_md5_mesh_refinement_core_test = executable(
+    'opend3-md5-mesh-refinement-core-test',
+    files('tools/tests/native/Md5MeshRefinementCoreTest.cpp'),
+    include_directories: root_include_dir,
+    install: false,
+  )
+  test(
+    'opend3-md5-mesh-refinement-core',
+    opend3_md5_mesh_refinement_core_test,
+    timeout: 30,
+  )
+
   opend3_renderer_contracts_test = executable(
     'opend3-renderer-contracts-test',
     files(
@@ -1020,6 +1040,18 @@ if get_option('build_native_tests')
   test(
     'opend3-console-input',
     opend3_console_input_test,
+    timeout: 30,
+  )
+
+  opend3_console_presentation_test = executable(
+    'opend3-console-presentation-test',
+    files('tools/tests/native/ConsolePresentationTest.cpp'),
+    include_directories: root_include_dir,
+    install: false,
+  )
+  test(
+    'opend3-console-presentation',
+    opend3_console_presentation_test,
     timeout: 30,
   )
 
@@ -3468,6 +3500,9 @@ if build_renderer_vk and build_engine
       'tools/tests/native/VulkanDeviceSelectionTest.cpp',
       dependencies: vk_device_selection_dep, install: false)
     test('opend3-vulkan-device-selection', vk_device_selection_test, timeout: 30)
+    vk_window_reconcile_test = executable('opend3-vulkan-window-reconcile-test',
+      'tools/tests/native/VulkanWindowReconcileTest.cpp', install: false)
+    test('opend3-vulkan-window-reconcile', vk_window_reconcile_test, timeout: 30)
   endif
 
   # Compile authored material shaders in process. The pinned, static compiler
@@ -3533,6 +3568,17 @@ if build_renderer_vk and build_engine
   if host_system == 'windows'
     renderer_vk_module_args += ['-DVK_USE_PLATFORM_WIN32_KHR', '-DGLAPI=extern']
     renderer_vk_c_args += ['-DGLAPI=extern']
+  elif host_system == 'linux'
+    # Linux shared modules already build with hidden visibility and a version
+    # script exporting only GetRenderAPI. Disable GCC's default semantic
+    # interposition so PIC builds retain cross-function inlining and IPA parity
+    # with MSVC and Clang.
+    if cpp.has_argument('-fno-semantic-interposition')
+      renderer_vk_module_args += ['-fno-semantic-interposition']
+    endif
+    if cc.has_argument('-fno-semantic-interposition')
+      renderer_vk_c_args += ['-fno-semantic-interposition']
+    endif
   endif
   renderer_vk_link_args = []
   renderer_vk_link_depends = []

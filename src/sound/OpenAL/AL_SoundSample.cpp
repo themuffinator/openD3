@@ -818,6 +818,7 @@ idSoundSample_OpenAL::idSoundSample_OpenAL()
 	loaded = false;
 	neverPurge = false;
 	levelLoadReferenced = false;
+	usesMapHeap = false;
 
 	memset( &format, 0, sizeof( format ) );
 
@@ -901,8 +902,11 @@ void idSoundSample_OpenAL::WriteAllSamples( const idStr& sampleName )
 			// Android, Program Files on Windows); fs_cachepath is always
 			// writable and falls back to fs_savepath when the host leaves it unset
 			idFile* fileOut = fileSystem->OpenFileWrite( outName, "fs_cachepath" );
-			samplePC->WriteGeneratedSample( fileOut );
-			delete fileOut;
+			if( fileOut != NULL )
+			{
+				samplePC->WriteGeneratedSample( fileOut );
+				fileSystem->CloseFile( fileOut );
+			}
 		}
 	}
 	delete samplePC;
@@ -934,69 +938,91 @@ bool idSoundSample_OpenAL::LoadGeneratedSample( const idStr& filename )
 			playBegin < 0 ||
 			playLength < 0 )
 		{
+			FreeData();
 			return false;
 		}
 		if( !idWaveFile::ReadWaveFormatDirect( format, fileIn ) )
 		{
+			FreeData();
+			return false;
+		}
+		const bool validFormatTag =
+			format.basic.formatTag == idWaveFile::FORMAT_PCM ||
+			format.basic.formatTag == idWaveFile::FORMAT_ADPCM ||
+			format.basic.formatTag == idWaveFile::FORMAT_XMA2 ||
+			format.basic.formatTag == idWaveFile::FORMAT_EXTENSIBLE;
+		const bool validPcmBits = format.basic.formatTag != idWaveFile::FORMAT_PCM ||
+			( format.basic.bitsPerSample == 16 &&
+			  format.basic.blockSize == format.basic.numChannels * ( format.basic.bitsPerSample / 8 ) );
+		if( !validFormatTag ||
+			format.basic.samplesPerSec == 0 ||
+			format.basic.samplesPerSec > 384000 ||
+			format.basic.numChannels < 1 ||
+			format.basic.numChannels > 2 ||
+			!validPcmBits )
+		{
+			FreeData();
 			return false;
 		}
 		int num;
 		if( !openD3_ReadBigExact( fileIn, num ) || num < 0 || num > fileLength )
 		{
+			FreeData();
 			return false;
 		}
-		if( !SoundResizeAmplitude( amplitude, amplitudeReserved, num ) ) return false;
+		if( !SoundResizeAmplitude( amplitude, amplitudeReserved, num ) ) { FreeData(); return false; }
 		if( !openD3_ReadExact( fileIn, amplitude.Ptr(), amplitude.Num() ) )
 		{
-			SoundResizeAmplitude( amplitude, amplitudeReserved, 0 );
+			FreeData();
 			return false;
 		}
-		if( !openD3_ReadBigExact( fileIn, totalBufferSize ) || totalBufferSize <= 0 )
+		const int remainingFileBytes = Max( 0, fileLength - fileIn->Tell() );
+		if( !openD3_ReadBigExact( fileIn, totalBufferSize ) || totalBufferSize <= 0 || totalBufferSize > remainingFileBytes )
 		{
+			FreeData();
 			return false;
 		}
 		if( !openD3_ReadBigExact( fileIn, num ) || num <= 0 || num > totalBufferSize || num > 16384 )
 		{
+			FreeData();
 			return false;
 		}
 		buffers.SetNum( num );
+		for( int i = 0; i < num; i++ )
+		{
+			buffers[ i ].buffer = NULL;
+			buffers[ i ].bufferSize = 0;
+			buffers[ i ].numSamples = 0;
+		}
+		const int blockSize = format.basic.blockSize;
 		int remainingBufferBytes = totalBufferSize;
+		int prevNumSamples = 0;
 		for( int i = 0; i < num; i++ )
 		{
 			buffers[ i ].buffer = NULL;
 			if( !openD3_ReadBigExact( fileIn, buffers[ i ].numSamples ) ||
 				!openD3_ReadBigExact( fileIn, buffers[ i ].bufferSize ) ||
-				buffers[ i ].numSamples < 0 ||
+				buffers[ i ].numSamples <= prevNumSamples ||
 				buffers[ i ].bufferSize <= 0 ||
-				buffers[ i ].bufferSize > remainingBufferBytes )
+				buffers[ i ].bufferSize > remainingBufferBytes ||
+				( format.basic.formatTag == idWaveFile::FORMAT_PCM && ( blockSize <= 0 || buffers[ i ].bufferSize % blockSize != 0 ) ) )
 			{
-				for( int j = 0; j < i; j++ )
-				{
-					FreeBuffer( buffers[ j ].buffer );
-				}
-				buffers.Clear();
+				FreeData();
 				return false;
 			}
 			buffers[ i ].buffer = AllocBuffer( buffers[ i ].bufferSize, GetName() );
 			if( buffers[ i ].buffer == NULL || !openD3_ReadExact( fileIn, buffers[ i ].buffer, buffers[ i ].bufferSize ) )
 			{
-				for( int j = 0; j <= i; j++ )
-				{
-					FreeBuffer( buffers[ j ].buffer );
-				}
-				buffers.Clear();
+				FreeData();
 				return false;
 			}
 			buffers[ i ].buffer = GPU_CONVERT_CPU_TO_CPU_CACHED_READONLY_ADDRESS( buffers[ i ].buffer );
 			remainingBufferBytes -= buffers[ i ].bufferSize;
+			prevNumSamples = buffers[ i ].numSamples;
 		}
-		if( remainingBufferBytes != 0 )
+		if( remainingBufferBytes != 0 || playBegin > prevNumSamples || playLength > prevNumSamples - playBegin )
 		{
-			for( int i = 0; i < buffers.Num(); i++ )
-			{
-				FreeBuffer( buffers[ i ].buffer );
-			}
-			buffers.Clear();
+			FreeData();
 			return false;
 		}
 		return true;
@@ -1301,6 +1327,11 @@ void idSoundSample_OpenAL::CreateOpenALBuffer()
 			buffers[0].bufferSize = bufferSize;
 
 			totalBufferSize = bufferSize;
+
+			format.basic.formatTag = idWaveFile::FORMAT_PCM;
+			format.basic.bitsPerSample = 16;
+			format.basic.blockSize = format.basic.numChannels * 2;
+			format.basic.avgBytesPerSec = format.basic.samplesPerSec * format.basic.blockSize;
 		}
 		else if( format.basic.formatTag == idWaveFile::FORMAT_XMA2 || format.basic.formatTag == idWaveFile::FORMAT_EXTENSIBLE )
 		{
@@ -1357,10 +1388,19 @@ void idSoundSample_OpenAL::CreateOpenALBuffer()
 			{
 				repeat = 1;
 			}
-			if( !SoundMemoryAcquire( repeat > 1 ? uploadSize : bufferSize ) ) {
+			bool acquired = SoundMemoryAcquire( repeat > 1 ? uploadSize : bufferSize );
+			if( !acquired && repeat > 1 )
+			{
+				FreeBuffer( repeated );
+				repeated = NULL;
+				repeat = 1;
+				acquired = SoundMemoryAcquire( bufferSize );
+			}
+			if( !acquired ) {
 				FreeBuffer( repeated );
 				alDeleteBuffers( 1, &openalBuffer );
 				openalBuffer = 0;
+				openalRepeat = 1;
 				openalBufferUploadFailed = true;
 				return; // CPU bytes remain available to the bounded queue fallback.
 			}
@@ -1385,6 +1425,7 @@ void idSoundSample_OpenAL::CreateOpenALBuffer()
 			SoundMemoryRelease( openalReserved ); openalReserved = 0;
 			const ALuint failedBuffer = openalBuffer;
 			openalBuffer = 0;
+			openalRepeat = 1;
 			if( alIsBuffer( failedBuffer ) )
 			{
 				alDeleteBuffers( 1, &failedBuffer );
@@ -1708,14 +1749,44 @@ struct idSoundSampleDecode
 // gives a whole sample. Touches only the envelope it is given.
 static void SoundSample_AccumulateEnvelope( const short* pcm, int count, int channels, int rate, uint64 firstFrame, byte* envelope, int entries )
 {
-	for( int frame = 0; frame < count; ++frame ) {
-		int peak = 0;
-		for( int channel = 0; channel < channels; ++channel ) {
-			const int sample = pcm[frame * channels + channel];
-			peak = Max( peak, sample < 0 ? -sample : sample );
+	if( pcm == NULL || envelope == NULL || count <= 0 || channels <= 0 || rate <= 0 || entries <= 0 ) {
+		return;
+	}
+	if( rate < 60 ) {
+		for( int frame = 0; frame < count; ++frame ) {
+			int peak = 0;
+			for( int channel = 0; channel < channels; ++channel ) {
+				const int sample = pcm[frame * channels + channel];
+				peak = Max( peak, sample < 0 ? -sample : sample );
+			}
+			const int entry = static_cast<int>( ( ( firstFrame + frame + 1 ) * 60 - 1 ) / rate );
+			if( entry < entries ) envelope[entry] = Max( envelope[entry], static_cast<byte>( Min( 255, ( peak * 255 + 16383 ) / 32767 ) ) );
 		}
-		const int entry = static_cast<int>( ( ( firstFrame + frame + 1 ) * 60 - 1 ) / rate );
-		if( entry < entries ) envelope[entry] = Max( envelope[entry], static_cast<byte>( Min( 255, ( peak * 255 + 16383 ) / 32767 ) ) );
+		return;
+	}
+	const uint64 endFrame = firstFrame + static_cast<uint64>( count );
+	const uint64 rate64 = static_cast<uint64>( rate );
+	const uint64 firstEntry = ( ( firstFrame + 1 ) * 60 - 1 ) / rate64;
+	if( firstEntry >= static_cast<uint64>( entries ) ) {
+		return;
+	}
+	const uint64 lastEntry = Min( static_cast<uint64>( entries - 1 ), ( endFrame * 60 - 1 ) / rate64 );
+	for( uint64 entry = firstEntry; entry <= lastEntry; ++entry ) {
+		const uint64 bucketStart = ( entry * rate64 ) / 60;
+		const uint64 bucketEnd = ( ( entry + 1 ) * rate64 ) / 60;
+		const int localStart = bucketStart > firstFrame ? static_cast<int>( bucketStart - firstFrame ) : 0;
+		const int localEnd = bucketEnd < endFrame ? static_cast<int>( bucketEnd - firstFrame ) : count;
+		int peak = 0;
+		const short* samplePtr = pcm + localStart * channels;
+		const int numSamples = ( localEnd - localStart ) * channels;
+		for( int i = 0; i < numSamples; ++i ) {
+			const int sample = samplePtr[i];
+			const int mag = sample < 0 ? -sample : sample;
+			if( mag > peak ) peak = mag;
+		}
+		const int entryIndex = static_cast<int>( entry );
+		const byte scaled = static_cast<byte>( Min( 255, ( peak * 255 + 16383 ) / 32767 ) );
+		if( scaled > envelope[entryIndex] ) envelope[entryIndex] = scaled;
 	}
 }
 
@@ -2025,6 +2096,7 @@ bool idSoundSample_OpenAL::LoadOggStream( const idStr& filename )
 		streamPageEnd = lastPage.page_end;
 		streamPageGranule = lastPage.granule;
 	}
+	timestamp = input->Timestamp();
 	buffers.SetNum( 1 );
 	buffers[0].buffer = NULL;
 	FinishOggLoad( channels, rate, frames );
@@ -2102,6 +2174,10 @@ bool idSoundSample_OpenAL::BeginOggStreamEnvelope( const idStr& filename, idFile
 	if( !submitted && decode->list != nullptr )
 	{
 		decode->list->Wait();
+	}
+	if( file != NULL )
+	{
+		timestamp = file->Timestamp();
 	}
 	buffers.SetNum( 1 );
 	buffers[0].buffer = NULL;
@@ -2760,10 +2836,14 @@ bool idSoundSample_OpenAL::LoadRoQ( const idStr& filename )
 		while( offset <= fileLen - 8 ) {
 			if( fileIn->Seek( offset, FS_SEEK_SET ) != 0 || !openD3_ReadExact( fileIn, header, 8 ) ) return false;
 			const int chunkId = header[0] | ( header[1] << 8 );
-			const int chunkSize = header[2] | ( header[3] << 8 ) | ( header[4] << 16 );
+			const uint32 chunkSizeU = static_cast<uint32>( header[2] ) |
+				( static_cast<uint32>( header[3] ) << 8 ) |
+				( static_cast<uint32>( header[4] ) << 16 ) |
+				( static_cast<uint32>( header[5] ) << 24 );
 			const int argument = header[6] | ( header[7] << 8 );
 			offset += 8;
-			if( chunkSize > fileLen - offset ) return false;
+			if( chunkSizeU > static_cast<uint32>( fileLen - offset ) ) return false;
+			const int chunkSize = static_cast<int>( chunkSizeU );
 			const int chunkChannels = chunkId == ROQ_SOUND_MONO ? 1 : chunkId == ROQ_SOUND_STEREO ? 2 : 0;
 			if( chunkChannels != 0 ) {
 				if( ( channels && channels != chunkChannels ) || chunkSize % chunkChannels != 0 ||
@@ -2883,22 +2963,31 @@ Called before deleting the object and at the start of LoadResource()
 static void SoundMemoryReclaim() {
 	// Only old-map cache entries may be reclaimed. Keep every current-map,
 	// never-purge and active-channel reference, including inaudible/paused ones.
+	// Pre-collect active sample pointers once so reclamation is O(N + M) rather than O(N * M).
+	idList<const idSoundSample*> activeSamples;
+	for( int w = 0; w < soundSystemLocal.soundWorlds.Num(); ++w ) {
+		const idSoundWorldLocal* world = soundSystemLocal.soundWorlds[w];
+		if( world == NULL ) continue;
+		for( int e = 0; e < world->emitters.Num(); ++e ) {
+			const idSoundEmitterLocal* emitter = world->emitters[e];
+			if( emitter == NULL ) continue;
+			for( int c = 0; c < emitter->channels.Num(); ++c ) {
+				const idSoundChannel* channel = emitter->channels[c];
+				if( channel == NULL ) continue;
+				if( channel->leadinSample != NULL ) activeSamples.Append( channel->leadinSample );
+				if( channel->loopingSample != NULL ) activeSamples.Append( channel->loopingSample );
+			}
+		}
+	}
+	if( activeSamples.Num() > 1 ) {
+		std::sort( activeSamples.Ptr(), activeSamples.Ptr() + activeSamples.Num() );
+	}
+	const idSoundSample* const* activeBegin = activeSamples.Ptr();
+	const idSoundSample* const* activeEnd = activeBegin + activeSamples.Num();
 	for( int i = 0; i < soundSystemLocal.samples.Num(); ++i ) {
 		idSoundSample* sample = soundSystemLocal.samples[i];
 		if( !sample->IsLoaded() || sample->GetNeverPurge() || sample->GetLevelLoadReferenced() ) continue;
-		bool active = false;
-		for( int w = 0; w < soundSystemLocal.soundWorlds.Num() && !active; ++w ) {
-			const idSoundWorldLocal* world = soundSystemLocal.soundWorlds[w];
-			if( world == NULL ) continue;
-			for( int e = 0; e < world->emitters.Num() && !active; ++e ) {
-				const idSoundEmitterLocal* emitter = world->emitters[e];
-				if( emitter == NULL ) continue;
-				for( int c = 0; c < emitter->channels.Num(); ++c ) {
-					const idSoundChannel* channel = emitter->channels[c];
-					if( channel != NULL && ( channel->leadinSample == sample || channel->loopingSample == sample ) ) { active = true; break; }
-				}
-			}
-		}
+		const bool active = activeSamples.Num() > 0 && std::binary_search( activeBegin, activeEnd, static_cast<const idSoundSample*>( sample ) );
 		if( !active ) sample->FreeData();
 	}
 	// Cancel discarded jobs before joining retained work: uploading a discarded
@@ -2911,7 +3000,7 @@ void idSoundSample_OpenAL::FreeData()
 {
 	// a worker may still be writing into buffers[0]
 	CancelDecode();
-	if( buffers.Num() > 0 || openalBuffer != 0 )
+	if( buffers.Num() > 0 || openalBuffer != 0 || IsStreamed() )
 	{
 		soundSystemLocal.StopVoicesWithSample( ( idSoundSample* )this );
 	}
@@ -2936,14 +3025,26 @@ void idSoundSample_OpenAL::FreeData()
 	payloadReleased = false;
 	playBegin = 0;
 	playLength = 0;
+	openalRepeat = 1;
 	openalBufferUploadFailed = false;
 
 	if( openalBuffer != 0 )
 	{
-		if( soundSystemLocal.hardware.openalContext == NULL || alcGetCurrentContext() != soundSystemLocal.hardware.openalContext )
+		if( soundSystemLocal.hardware.openalContext == NULL )
 		{
 			openalBuffer = 0;
 			return;
+		}
+		ALCcontext *prevContext = alcGetCurrentContext();
+		bool temporarilyBound = false;
+		if( prevContext != soundSystemLocal.hardware.openalContext )
+		{
+			if( prevContext != NULL || !alcMakeContextCurrent( soundSystemLocal.hardware.openalContext ) )
+			{
+				openalBuffer = 0;
+				return;
+			}
+			temporarilyBound = true;
 		}
 
 		alGetError(); // clear any existing error
@@ -2957,6 +3058,10 @@ void idSoundSample_OpenAL::FreeData()
 			}
 		}
 		openalBuffer = 0;
+		if( temporarilyBound )
+		{
+			alcMakeContextCurrent( NULL );
+		}
 	}
 }
 
@@ -3007,7 +3112,7 @@ float idSoundSample_OpenAL::GetAmplitude( int timeMS ) const
 	{
 		return 0.0f;
 	}
-	int index = timeMS * 60 / 1000;
+	int index = static_cast<int>( ( static_cast<int64>( timeMS ) * 60 ) / 1000 );
 	if( index < 0 || index >= amplitude.Num() )
 	{
 		return 0.0f;
@@ -3522,7 +3627,7 @@ int32 idSoundSample_OpenAL::MS_ADPCM_nibble( MS_ADPCM_decodeState_t* state, int8
 
 int idSoundSample_OpenAL::MS_ADPCM_decode( uint8** audio_buf, uint32* audio_len )
 {
-	static MS_ADPCM_decodeState_t	states[2];
+	MS_ADPCM_decodeState_t			states[2] = {};
 	MS_ADPCM_decodeState_t*			state[2];
 
 	uint8* encoded;

@@ -375,12 +375,23 @@ int R_TriSurfMemory( const srfTriangles_t *tri ) {
 		total += tri->numMirroredVerts * sizeof( tri->mirroredVerts[0] );
 	}
 	if ( tri->dupVerts != NULL ) {
-		total += tri->numDupVerts * sizeof( tri->dupVerts[0] );
+		total += tri->numDupVerts * 2 * sizeof( tri->dupVerts[0] );
 	}
 	if ( tri->gpuSkinningJointPaletteAlloc != NULL ) {
 		total += tri->numGpuSkinningJointPaletteAllocJoints
 			* GPU_SKINNING_JOINT_FLOATS * sizeof( tri->gpuSkinningJointPaletteAlloc[0] );
 	}
+	if ( tri->previousPositions != NULL ) {
+		total += tri->numPreviousPositions * sizeof( tri->previousPositions[0] );
+	}
+#if defined( _MD5R_SUPPORT ) || defined( Q4SDK_MD5R )
+	if ( tri->silTraceVertsAlloc != NULL ) {
+		total += tri->numAllocedSilTraceVerts * sizeof( rvSilTraceVertT );
+	}
+	if ( tri->skinToModelTransformsAlloc != NULL ) {
+		total += tri->numAllocedSkinToModelTransforms * 16 * sizeof( tri->skinToModelTransformsAlloc[0] );
+	}
+#endif
 
 	total += sizeof( *tri );
 
@@ -428,11 +439,17 @@ void R_ReallyFreeStaticTriSurf( srfTriangles_t *tri ) {
 		return;
 	}
 
-	if ( tri->topAmbientSurface != NULL
-		&& tri->verts == tri->topAmbientSurface->verts
-		&& tri->topAmbientSurface->referenceCount > 0 ) {
-		--tri->topAmbientSurface->referenceCount;
+	if ( tri->topAmbientSurface != NULL ) {
+		srfTriangles_t *owner = tri->topAmbientSurface;
 		tri->topAmbientSurface = NULL;
+		if ( tri->verts == owner->verts && owner->referenceCount > 0 ) {
+			--owner->referenceCount;
+			// Detach borrowed vertex pointer before owner can be freed.
+			tri->verts = NULL;
+			if ( owner->referenceCount == 0 && owner->deferredOwnerFree ) {
+				R_ReallyFreeStaticTriSurf( owner );
+			}
+		}
 	}
 
 	R_FreeStaticTriSurfVertexCaches( tri );
@@ -443,14 +460,20 @@ void R_ReallyFreeStaticTriSurf( srfTriangles_t *tri ) {
 		tri->numPreviousPositions = 0;
 	}
 
+	bool keepForReferrers = false;
 	if ( tri->verts != NULL ) {
 		// R_CreateLightTris points tri->verts at the verts of the ambient surface
 		if ( tri->ambientSurface == NULL || tri->verts != tri->ambientSurface->verts ) {
-			if ( tri->referenceCount != 0 ) {
-				tri->verts = NULL;
+			if ( tri->referenceCount > 0 ) {
+				// Referrers still point at tri and tri->verts; release every other
+				// resource now and let the final referrer free tri->verts and tri.
+				keepForReferrers = true;
 			} else {
 				triVertexAllocator.Free( tri->verts );
+				tri->verts = NULL;
 			}
+		} else {
+			tri->verts = NULL;
 		}
 	}
 
@@ -459,6 +482,7 @@ void R_ReallyFreeStaticTriSurf( srfTriangles_t *tri ) {
 		silTraceVertexAllocator.Free( reinterpret_cast<rvSilTraceVertT *>( tri->silTraceVertsAlloc ) );
 		tri->silTraceVertsAlloc = NULL;
 		tri->silTraceVerts = NULL;
+		tri->numAllocedSilTraceVerts = 0;
 	}
 
 	if ( tri->skinToModelTransformsAlloc != NULL ) {
@@ -466,22 +490,26 @@ void R_ReallyFreeStaticTriSurf( srfTriangles_t *tri ) {
 		tri->skinToModelTransformsAlloc = NULL;
 		tri->skinToModelTransforms = NULL;
 		tri->numSkinToModelTransforms = 0;
+		tri->numAllocedSkinToModelTransforms = 0;
 	}
 #endif
 
-#if defined( _MD5R_SUPPORT ) || defined( Q4SDK_MD5R )
-	// Dynamic packed MD5R surfaces own their materialized draw-index buffer,
-	// even though deformedSurface keeps silhouette/deform arrays externally
-	// owned. Release that one owned allocation without changing the ownership
-	// contract for the remaining deformed-surface pointers.
-	if ( tri->deformedSurface && tri->primBatchMesh != NULL && tri->indexes != NULL && tri->numAllocedIndices > 0 ) {
+	// A deformed surface borrows its silhouette/deform arrays (a deformInfo's
+	// indexes, say) and owns none of them, except an index buffer it allocated
+	// itself, which numAllocedIndices records: a dynamic packed MD5R surface's
+	// materialized draw indexes, and a wound or decal overlay's (ModelOverlay).
+	// Release that one owned allocation without changing the ownership
+	// contract for the remaining deformed-surface pointers. openD3: this was
+	// MD5R-only, and overlays, deformed since they follow the animated mesh,
+	// leaked theirs whenever they grew, were hidden for a shadow-only pass or
+	// were freed.
+	if ( tri->deformedSurface && tri->indexes != NULL && tri->numAllocedIndices > 0 ) {
 		if ( tri->ambientSurface == NULL || tri->indexes != tri->ambientSurface->indexes ) {
 			triIndexAllocator.Free( tri->indexes );
 		}
 		tri->indexes = NULL;
 		tri->numAllocedIndices = 0;
 	}
-#endif
 
 	if ( !tri->deformedSurface ) {
 		if ( tri->indexes != NULL ) {
@@ -489,9 +517,11 @@ void R_ReallyFreeStaticTriSurf( srfTriangles_t *tri ) {
 			if ( tri->ambientSurface == NULL || tri->indexes != tri->ambientSurface->indexes ) {
 				triIndexAllocator.Free( tri->indexes );
 			}
+			tri->indexes = NULL;
 		}
 		if ( tri->silIndexes != NULL ) {
 			triSilIndexAllocator.Free( tri->silIndexes );
+			tri->silIndexes = NULL;
 		}
 		if ( tri->silEdges != NULL ) {
 			const bool sharedAmbientSilEdges =
@@ -499,24 +529,30 @@ void R_ReallyFreeStaticTriSurf( srfTriangles_t *tri ) {
 			if ( !sharedAmbientSilEdges ) {
 				triSilEdgeAllocator.Free( tri->silEdges );
 			}
+			tri->silEdges = NULL;
 		}
 		if ( tri->dominantTris != NULL ) {
 			triDominantTrisAllocator.Free( tri->dominantTris );
+			tri->dominantTris = NULL;
 		}
 		if ( tri->mirroredVerts != NULL ) {
 			triMirroredVertAllocator.Free( tri->mirroredVerts );
+			tri->mirroredVerts = NULL;
 		}
 		if ( tri->dupVerts != NULL ) {
 			triDupVertAllocator.Free( tri->dupVerts );
+			tri->dupVerts = NULL;
 		}
 	}
 
 	if ( tri->facePlanes != NULL ) {
 		triPlaneAllocator.Free( tri->facePlanes );
+		tri->facePlanes = NULL;
 	}
 
 	if ( tri->shadowVertexes != NULL ) {
 		triShadowVertexAllocator.Free( tri->shadowVertexes );
+		tri->shadowVertexes = NULL;
 	}
 
 	if ( tri->gpuSkinningJointPaletteAlloc != NULL ) {
@@ -525,6 +561,13 @@ void R_ReallyFreeStaticTriSurf( srfTriangles_t *tri ) {
 		tri->gpuSkinningJointPalette = NULL;
 		tri->numGpuSkinningJoints = 0;
 		tri->numGpuSkinningJointPaletteAllocJoints = 0;
+	}
+
+	if ( keepForReferrers ) {
+		tri->ambientSurface = NULL;
+		tri->nextDeferredFree = NULL;
+		tri->deferredOwnerFree = true;
+		return;
 	}
 
 #ifdef _DEBUG
@@ -704,12 +747,19 @@ R_AllocStaticTriSurfSilTraceVerts
 */
 void R_AllocStaticTriSurfSilTraceVerts( srfTriangles_t *tri, int numVerts ) {
 	if ( tri->silTraceVertsAlloc != NULL ) {
+		if ( tri->numAllocedSilTraceVerts >= numVerts ) {
+			tri->silTraceVerts = tri->silTraceVertsAlloc;
+			return;
+		}
 		silTraceVertexAllocator.Free( reinterpret_cast<rvSilTraceVertT *>( tri->silTraceVertsAlloc ) );
+		tri->silTraceVertsAlloc = NULL;
+		tri->silTraceVerts = NULL;
+		tri->numAllocedSilTraceVerts = 0;
 	}
 
 	tri->silTraceVertsAlloc = silTraceVertexAllocator.Alloc( numVerts );
 	tri->silTraceVerts = tri->silTraceVertsAlloc;
-	tri->numAllocedVerts = numVerts;
+	tri->numAllocedSilTraceVerts = numVerts;
 }
 
 /*
@@ -719,18 +769,22 @@ R_AllocStaticSkinToModelTransforms
 */
 void R_AllocStaticSkinToModelTransforms( srfTriangles_t *tri, int numTransforms ) {
 	if ( tri->skinToModelTransformsAlloc != NULL ) {
-		if ( tri->numSkinToModelTransforms >= numTransforms ) {
+		if ( tri->numAllocedSkinToModelTransforms >= numTransforms ) {
 			tri->skinToModelTransforms = tri->skinToModelTransformsAlloc;
 			tri->numSkinToModelTransforms = numTransforms;
 			return;
 		}
 
 		skinToModelTransformAllocator.Free( tri->skinToModelTransformsAlloc );
+		tri->skinToModelTransformsAlloc = NULL;
+		tri->skinToModelTransforms = NULL;
+		tri->numAllocedSkinToModelTransforms = 0;
 	}
 
 	tri->skinToModelTransformsAlloc = skinToModelTransformAllocator.Alloc( 16 * numTransforms );
 	tri->skinToModelTransforms = tri->skinToModelTransformsAlloc;
 	tri->numSkinToModelTransforms = numTransforms;
+	tri->numAllocedSkinToModelTransforms = numTransforms;
 }
 #endif
 
@@ -1092,6 +1146,16 @@ R_CreateDupVerts
 */
 void R_CreateDupVerts( srfTriangles_t *tri ) {
 	int i;
+
+	if ( tri == NULL || tri->numVerts <= 0 || tri->indexes == NULL || tri->silIndexes == NULL ) {
+		return;
+	}
+
+	if ( tri->dupVerts != NULL ) {
+		triDupVertAllocator.Free( tri->dupVerts );
+		tri->dupVerts = NULL;
+		tri->numDupVerts = 0;
+	}
 
 	OPEND3_ALLOC16_SCRATCH( int, remap, tri->numVerts );
 
@@ -1604,12 +1668,21 @@ typedef struct {
 } tangentVert_t;
 
 static void	R_DuplicateMirroredVertexes( srfTriangles_t *tri ) {
-	tangentVert_t	*tverts, *vert;
+	tangentVert_t	*vert;
 	int				i, j;
 	int				totalVerts;
 	int				numMirror;
 
-	tverts = (tangentVert_t *)_alloca16( tri->numVerts * sizeof( *tverts ) );
+	if ( tri == NULL || tri->numVerts <= 0 || tri->numIndexes <= 0 || tri->verts == NULL || tri->indexes == NULL ) {
+		return;
+	}
+	if ( tri->mirroredVerts != NULL ) {
+		triMirroredVertAllocator.Free( tri->mirroredVerts );
+		tri->mirroredVerts = NULL;
+		tri->numMirroredVerts = 0;
+	}
+
+	OPEND3_ALLOC16_SCRATCH( tangentVert_t, tverts, tri->numVerts );
 	if ( tri->numVerts > 0 ) {
 		memset( tverts, 0, tri->numVerts * sizeof( *tverts ) );
 	}
@@ -1648,6 +1721,7 @@ static void	R_DuplicateMirroredVertexes( srfTriangles_t *tri ) {
 
 #ifdef USE_TRI_DATA_ALLOCATOR
 	tri->verts = triVertexAllocator.Resize( tri->verts, totalVerts );
+	tri->numAllocedVerts = totalVerts;
 #else
 	idDrawVert *oldVerts = tri->verts;
 	R_AllocStaticTriSurfVerts( tri, totalVerts );
@@ -1669,15 +1743,23 @@ static void	R_DuplicateMirroredVertexes( srfTriangles_t *tri ) {
 	}
 
 	tri->numVerts = totalVerts;
-	// change the indexes
-	for ( i = 0 ; i < tri->numIndexes ; i++ ) {
-		if ( tverts[tri->indexes[i]].negativeRemap && 
-			R_FaceNegativePolarity( tri, 3*(i/3) ) ) {
-			tri->indexes[i] = tverts[tri->indexes[i]].negativeRemap;
+	// change the indexes (evaluate face polarity at most once per triangle)
+	for ( i = 0 ; i + 2 < tri->numIndexes ; i += 3 ) {
+		const int r0 = tverts[tri->indexes[i + 0]].negativeRemap;
+		const int r1 = tverts[tri->indexes[i + 1]].negativeRemap;
+		const int r2 = tverts[tri->indexes[i + 2]].negativeRemap;
+		if ( ( r0 | r1 | r2 ) != 0 && R_FaceNegativePolarity( tri, i ) ) {
+			if ( r0 ) {
+				tri->indexes[i + 0] = r0;
+			}
+			if ( r1 ) {
+				tri->indexes[i + 1] = r1;
+			}
+			if ( r2 ) {
+				tri->indexes[i + 2] = r2;
+			}
 		}
 	}
-
-	tri->numVerts = totalVerts;
 }
 
 /*
@@ -1716,11 +1798,10 @@ this version only handles bilateral symetry
 */
 void R_DeriveTangentsWithoutNormals( srfTriangles_t *tri ) {
 	int			i, j;
-	faceTangents_t	*faceTangents;
 	faceTangents_t	*ft;
 	idDrawVert		*vert;
 
-	faceTangents = (faceTangents_t *)_alloca16( sizeof(faceTangents[0]) * tri->numIndexes/3 );
+	OPEND3_ALLOC16_SCRATCH( faceTangents_t, faceTangents, tri->numIndexes / 3 );
 	R_DeriveFaceTangents( tri, faceTangents );
 
 	// clear the tangents
@@ -1794,124 +1875,119 @@ R_BuildDominantTris
 Find the largest triangle that uses each vertex
 ===================
 */
-typedef struct {
-	int		vertexNum;
-	int		faceNum;
-} indexSort_t;
-
-static int IndexSort( const void *a, const void *b ) {
-	if ( ((indexSort_t *)a)->vertexNum < ((indexSort_t *)b)->vertexNum ) {
-		return -1;
-	}
-	if ( ((indexSort_t *)a)->vertexNum > ((indexSort_t *)b)->vertexNum ) {
-		return 1;
-	}
-	return 0;
-}
-
 void R_BuildDominantTris( srfTriangles_t *tri ) {
-	int i, j;
 	dominantTri_t *dt;
-	indexSort_t *ind = (indexSort_t *)R_StaticAlloc( tri->numIndexes * sizeof( *ind ) );
-
-	for ( i = 0; i < tri->numIndexes; i++ ) {
-		ind[i].vertexNum = tri->indexes[i];
-		ind[i].faceNum = i / 3;
-	}
-	if ( tri->numIndexes > 1 ) {
-		qsort( ind, tri->numIndexes, sizeof( *ind ), IndexSort );
-	}
 
 	tri->dominantTris = dt = triDominantTrisAllocator.Alloc( tri->numVerts );
-	if ( tri->numVerts > 0 ) {
-		memset( dt, 0, tri->numVerts * sizeof( dt[0] ) );
+	if ( tri->numVerts <= 0 ) {
+		return;
+	}
+	memset( dt, 0, tri->numVerts * sizeof( dt[0] ) );
+	if ( tri->numIndexes < 3 ) {
+		return;
 	}
 
-	for ( i = 0; i < tri->numIndexes; i += j ) {
-		float	maxArea = 0;
-		int		vertNum = ind[i].vertexNum;
-		for ( j = 0; i + j < tri->numIndexes && ind[i+j].vertexNum == vertNum; j++ ) {
-			float		d0[5], d1[5];
-			idDrawVert	*a, *b, *c;
-			idVec3		normal, tangent, bitangent;
+	// Track the maximum triangle area seen for each vertex in a single O(M + V) pass
+	// without heap-allocating or qsorting an indexSort_t array.
+	OPEND3_ALLOC16_SCRATCH( float, maxArea, tri->numVerts );
+	for ( int i = 0; i < tri->numVerts; i++ ) {
+		maxArea[i] = -1.0f;
+	}
 
-			int	i1 = tri->indexes[ind[i+j].faceNum * 3 + 0];
-			int	i2 = tri->indexes[ind[i+j].faceNum * 3 + 1];
-			int	i3 = tri->indexes[ind[i+j].faceNum * 3 + 2];
-			
-			a = tri->verts + i1;
-			b = tri->verts + i2;
-			c = tri->verts + i3;
+	const int numIndexes = tri->numIndexes - ( tri->numIndexes % 3 );
+	for ( int idx = 0; idx < numIndexes; idx += 3 ) {
+		const int i1 = tri->indexes[idx + 0];
+		const int i2 = tri->indexes[idx + 1];
+		const int i3 = tri->indexes[idx + 2];
 
-			d0[0] = b->xyz[0] - a->xyz[0];
-			d0[1] = b->xyz[1] - a->xyz[1];
-			d0[2] = b->xyz[2] - a->xyz[2];
-			d0[3] = b->st[0] - a->st[0];
-			d0[4] = b->st[1] - a->st[1];
+		const idDrawVert *a = tri->verts + i1;
+		const idDrawVert *b = tri->verts + i2;
+		const idDrawVert *c = tri->verts + i3;
 
-			d1[0] = c->xyz[0] - a->xyz[0];
-			d1[1] = c->xyz[1] - a->xyz[1];
-			d1[2] = c->xyz[2] - a->xyz[2];
-			d1[3] = c->st[0] - a->st[0];
-			d1[4] = c->st[1] - a->st[1];
+		const float d0x = b->xyz[0] - a->xyz[0];
+		const float d0y = b->xyz[1] - a->xyz[1];
+		const float d0z = b->xyz[2] - a->xyz[2];
+		const float d1x = c->xyz[0] - a->xyz[0];
+		const float d1y = c->xyz[1] - a->xyz[1];
+		const float d1z = c->xyz[2] - a->xyz[2];
 
-			normal[0] = ( d1[1] * d0[2] - d1[2] * d0[1] );
-			normal[1] = ( d1[2] * d0[0] - d1[0] * d0[2] );
-			normal[2] = ( d1[0] * d0[1] - d1[1] * d0[0] );
+		idVec3 normal;
+		normal[0] = ( d1y * d0z - d1z * d0y );
+		normal[1] = ( d1z * d0x - d1x * d0z );
+		normal[2] = ( d1x * d0y - d1y * d0x );
 
-			float area = normal.Length();
+		const float area = normal.Length();
+		const bool beat1 = ( area >= maxArea[i1] );
+		const bool beat2 = ( area >= maxArea[i2] );
+		const bool beat3 = ( area >= maxArea[i3] );
+		if ( !beat1 && !beat2 && !beat3 ) {
+			continue;
+		}
 
-			// if this is smaller than what we already have, skip it
-			if ( area < maxArea ) {
-				continue;
-			}
-			maxArea = area;
+		// Compute the per-triangle normalization scales once and share across winning vertices.
+		const float d0s = b->st[0] - a->st[0];
+		const float d0t = b->st[1] - a->st[1];
+		const float d1s = c->st[0] - a->st[0];
+		const float d1t = c->st[1] - a->st[1];
 
-			if ( i1 == vertNum ) {
-				dt[vertNum].v2 = i2;
-				dt[vertNum].v3 = i3;
-			} else if ( i2 == vertNum ) {
-				dt[vertNum].v2 = i3;
-				dt[vertNum].v3 = i1;
-			} else {
-				dt[vertNum].v2 = i1;
-				dt[vertNum].v3 = i2;
-			}
+		float normLen = area;
+		if ( normLen < 0.001f ) {
+			normLen = 0.001f;
+		}
+		const float normScale = 1.0f / normLen;
 
-			float	len = area;
-			if ( len < 0.001f ) {
-				len = 0.001f;
-			}
-			dt[vertNum].normalizationScale[2] = 1.0f / len;		// normal
+		const float texArea = d0s * d1t - d0t * d1s;
+		const float texSign = ( texArea > 0.0f ) ? 1.0f : -1.0f;
 
-			// texture area
-			area = d0[3] * d1[4] - d0[4] * d1[3];
+		idVec3 tangent;
+		tangent[0] = ( d0x * d1t - d0t * d1x );
+		tangent[1] = ( d0y * d1t - d0t * d1y );
+		tangent[2] = ( d0z * d1t - d0t * d1z );
+		float tanLen = tangent.Length();
+		if ( tanLen < 0.001f ) {
+			tanLen = 0.001f;
+		}
+		const float tanScale = texSign / tanLen;
 
-			tangent[0] = ( d0[0] * d1[4] - d0[4] * d1[0] );
-			tangent[1] = ( d0[1] * d1[4] - d0[4] * d1[1] );
-			tangent[2] = ( d0[2] * d1[4] - d0[4] * d1[2] );
-			len = tangent.Length();
-			if ( len < 0.001f ) {
-				len = 0.001f;
-			}
-			dt[vertNum].normalizationScale[0] = ( area > 0 ? 1 : -1 ) / len;	// tangents[0]
-	        
-			bitangent[0] = ( d0[3] * d1[0] - d0[0] * d1[3] );
-			bitangent[1] = ( d0[3] * d1[1] - d0[1] * d1[3] );
-			bitangent[2] = ( d0[3] * d1[2] - d0[2] * d1[3] );
-			len = bitangent.Length();
-			if ( len < 0.001f ) {
-				len = 0.001f;
-			}
+		idVec3 bitangent;
+		bitangent[0] = ( d0s * d1x - d0x * d1s );
+		bitangent[1] = ( d0s * d1y - d0y * d1s );
+		bitangent[2] = ( d0s * d1z - d0z * d1s );
+		float bitanLen = bitangent.Length();
+		if ( bitanLen < 0.001f ) {
+			bitanLen = 0.001f;
+		}
 #ifdef DERIVE_UNSMOOTHED_BITANGENT
-			dt[vertNum].normalizationScale[1] = ( area > 0 ? 1 : -1 );
+		const float bitanScale = texSign;
 #else
-			dt[vertNum].normalizationScale[1] = ( area > 0 ? 1 : -1 ) / len;	// tangents[1]
+		const float bitanScale = texSign / bitanLen;
 #endif
+
+		if ( beat1 ) {
+			maxArea[i1] = area;
+			dt[i1].v2 = i2;
+			dt[i1].v3 = i3;
+			dt[i1].normalizationScale[0] = tanScale;
+			dt[i1].normalizationScale[1] = bitanScale;
+			dt[i1].normalizationScale[2] = normScale;
+		}
+		if ( beat2 ) {
+			maxArea[i2] = area;
+			dt[i2].v2 = i3;
+			dt[i2].v3 = i1;
+			dt[i2].normalizationScale[0] = tanScale;
+			dt[i2].normalizationScale[1] = bitanScale;
+			dt[i2].normalizationScale[2] = normScale;
+		}
+		if ( beat3 ) {
+			maxArea[i3] = area;
+			dt[i3].v2 = i1;
+			dt[i3].v3 = i2;
+			dt[i3].normalizationScale[0] = tanScale;
+			dt[i3].normalizationScale[1] = bitanScale;
+			dt[i3].normalizationScale[2] = normScale;
 		}
 	}
-
-	R_StaticFree( ind );
 }
 
 /*
@@ -2014,8 +2090,9 @@ void R_DeriveTangents( srfTriangles_t *tri, bool allocFacePlanes ) {
 
 #if 1
 
+	OPEND3_ALLOC16_SCRATCH( idPlane, scratchPlanes, !planes ? ( tri->numIndexes / 3 ) : 0 );
 	if ( !planes ) {
-		planes = (idPlane *)_alloca16( ( tri->numIndexes / 3 ) * sizeof( planes[0] ) );
+		planes = scratchPlanes;
 	}
 
 	SIMDProcessor->DeriveTangents( planes, tri->verts, tri->numVerts, tri->indexes, tri->numIndexes );
@@ -2117,14 +2194,14 @@ void R_DeriveTangents( srfTriangles_t *tri, bool allocFacePlanes ) {
 	int *dupVerts = tri->dupVerts;
 	idDrawVert *verts = tri->verts;
 
-	// add the normal of a duplicated vertex to the normal of the first vertex with the same XYZ
+	// add the normal of a duplicated vertex (dupVerts[i*2+0]) to the canonical first vertex (dupVerts[i*2+1])
 	for ( i = 0; i < tri->numDupVerts; i++ ) {
-		verts[dupVerts[i*2+0]].normal += verts[dupVerts[i*2+1]].normal;
+		verts[dupVerts[i*2+1]].normal += verts[dupVerts[i*2+0]].normal;
 	}
 
-	// copy vertex normals to duplicated vertices
+	// copy summed canonical vertex normals back to duplicated vertices
 	for ( i = 0; i < tri->numDupVerts; i++ ) {
-		verts[dupVerts[i*2+1]].normal = verts[dupVerts[i*2+0]].normal;
+		verts[dupVerts[i*2+0]].normal = verts[dupVerts[i*2+1]].normal;
 	}
 
 #endif
@@ -2174,7 +2251,7 @@ void R_DeriveTangents( srfTriangles_t *tri, bool allocFacePlanes ) {
 #endif
 
 	tri->tangentsCalculated = true;
-	tri->facePlanesCalculated = true;
+	tri->facePlanesCalculated = ( tri->facePlanes != NULL );
 }
 
 /*
@@ -2188,34 +2265,74 @@ triangles could have different texture coordinates.
 =================
 */
 void R_RemoveDuplicatedTriangles( srfTriangles_t *tri ) {
-	int		c_removed;
-	int		i, j, r;
-	int		a, b, c;
+	if ( tri == NULL || tri->indexes == NULL || tri->silIndexes == NULL || tri->numIndexes < 3 ) {
+		return;
+	}
 
-	c_removed = 0;
+	const int numTris = tri->numIndexes / 3;
+	idHashIndex hash( Max( 1024, idMath::CeilPowerOfTwo( numTris ) ), numTris );
+	int c_removed = 0;
+	int writeTri = 0;
 
 	// check for completely duplicated triangles
 	// any rotation of the triangle is still the same, but a mirroring
 	// is considered different
-	for ( i = 0 ; i < tri->numIndexes ; i+=3 ) {
-		for ( r = 0 ; r < 3 ; r++ ) {
-			a = tri->silIndexes[i+r];
-			b = tri->silIndexes[i+(r+1)%3];
-			c = tri->silIndexes[i+(r+2)%3];
-			for ( j = i + 3 ; j < tri->numIndexes ; j+=3 ) {
-				if ( tri->silIndexes[j] == a && tri->silIndexes[j+1] == b && tri->silIndexes[j+2] == c ) {
-					c_removed++;
-					const int numRemainingIndexes = tri->numIndexes - j - 3;
-					if ( numRemainingIndexes > 0 ) {
-						memmove( tri->indexes + j, tri->indexes + j + 3, numRemainingIndexes * sizeof( tri->indexes[0] ) );
-						memmove( tri->silIndexes + j, tri->silIndexes + j + 3, numRemainingIndexes * sizeof( tri->silIndexes[0] ) );
-					}
-					tri->numIndexes -= 3;
-					j -= 3;
-				}
+	for ( int readTri = 0; readTri < numTris; ++readTri ) {
+		const int srcBase = readTri * 3;
+		int a = tri->silIndexes[srcBase + 0];
+		int b = tri->silIndexes[srcBase + 1];
+		int c = tri->silIndexes[srcBase + 2];
+
+		// Canonicalize cyclic rotation lexicographically so all rotations
+		// (including triangles with repeated indices) produce the same key.
+		auto rotLess = []( int x0, int x1, int x2, int y0, int y1, int y2 ) -> bool {
+			if ( x0 != y0 ) { return x0 < y0; }
+			if ( x1 != y1 ) { return x1 < y1; }
+			return x2 < y2;
+		};
+		int ca = a, cb = b, cc = c;
+		if ( rotLess( b, c, a, ca, cb, cc ) ) {
+			ca = b; cb = c; cc = a;
+		}
+		if ( rotLess( c, a, b, ca, cb, cc ) ) {
+			ca = c; cb = a; cc = b;
+		}
+		const int hashKey = static_cast<int>(
+			( static_cast<uint32_t>( ca ) * 73856093u ) ^
+			( static_cast<uint32_t>( cb ) * 19349663u ) ^
+			( static_cast<uint32_t>( cc ) * 83492791u ) );
+		bool duplicate = false;
+		for ( int h = hash.First( hashKey ); h >= 0; h = hash.Next( h ) ) {
+			const int hBase = h * 3;
+			const int ha = tri->silIndexes[hBase + 0];
+			const int hb = tri->silIndexes[hBase + 1];
+			const int hc = tri->silIndexes[hBase + 2];
+			if ( ( ha == a && hb == b && hc == c ) ||
+				 ( hb == a && hc == b && ha == c ) ||
+				 ( hc == a && ha == b && hb == c ) ) {
+				duplicate = true;
+				break;
 			}
 		}
+		if ( duplicate ) {
+			c_removed++;
+			continue;
+		}
+
+		if ( writeTri != readTri ) {
+			const int dstBase = writeTri * 3;
+			tri->indexes[dstBase + 0] = tri->indexes[srcBase + 0];
+			tri->indexes[dstBase + 1] = tri->indexes[srcBase + 1];
+			tri->indexes[dstBase + 2] = tri->indexes[srcBase + 2];
+			tri->silIndexes[dstBase + 0] = a;
+			tri->silIndexes[dstBase + 1] = b;
+			tri->silIndexes[dstBase + 2] = c;
+		}
+		hash.Add( hashKey, writeTri );
+		writeTri++;
 	}
+
+	tri->numIndexes = writeTri * 3;
 
 	if ( c_removed ) {
 		common->Printf( "removed %i duplicated triangles\n", c_removed );
@@ -2231,29 +2348,32 @@ silIndexes must have already been calculated
 =================
 */
 void R_RemoveDegenerateTriangles( srfTriangles_t *tri ) {
-	int		c_removed;
-	int		i;
-	int		a, b, c;
+	if ( tri == NULL || tri->indexes == NULL || tri->silIndexes == NULL || tri->numIndexes < 3 ) {
+		return;
+	}
 
-	// check for completely degenerate triangles
-	c_removed = 0;
-	for ( i = 0; i < tri->numIndexes; i += 3 ) {
-		a = tri->silIndexes[i];
-		b = tri->silIndexes[i+1];
-		c = tri->silIndexes[i+2];
+	// check for completely degenerate triangles in a single O(N) compaction pass
+	int c_removed = 0;
+	int writeIdx = 0;
+	for ( int i = 0; i + 2 < tri->numIndexes; i += 3 ) {
+		const glIndex_t a = tri->silIndexes[i];
+		const glIndex_t b = tri->silIndexes[i + 1];
+		const glIndex_t c = tri->silIndexes[i + 2];
 		if ( a == b || a == c || b == c ) {
 			c_removed++;
-			const int numRemainingIndexes = tri->numIndexes - i - 3;
-			if ( numRemainingIndexes > 0 ) {
-				memmove( tri->indexes + i, tri->indexes + i + 3, numRemainingIndexes * sizeof( tri->indexes[0] ) );
-				if ( tri->silIndexes ) {
-					memmove( tri->silIndexes + i, tri->silIndexes + i + 3, numRemainingIndexes * sizeof( tri->silIndexes[0] ) );
-				}
-			}
-			tri->numIndexes -= 3;
-			i -= 3;
+			continue;
 		}
+		if ( writeIdx != i ) {
+			tri->indexes[writeIdx + 0] = tri->indexes[i + 0];
+			tri->indexes[writeIdx + 1] = tri->indexes[i + 1];
+			tri->indexes[writeIdx + 2] = tri->indexes[i + 2];
+			tri->silIndexes[writeIdx + 0] = a;
+			tri->silIndexes[writeIdx + 1] = b;
+			tri->silIndexes[writeIdx + 2] = c;
+		}
+		writeIdx += 3;
 	}
+	tri->numIndexes = writeIdx;
 
 	// this doesn't free the memory used by the unused verts
 
@@ -2299,7 +2419,7 @@ void R_RemoveUnusedVerts( srfTriangles_t *tri ) {
 	int		index;
 	int		used;
 
-	if ( tri->numVerts == 0 ) {
+	if ( tri == NULL || tri->numVerts <= 0 || tri->verts == NULL ) {
 		return;
 	}
 
@@ -2308,6 +2428,7 @@ void R_RemoveUnusedVerts( srfTriangles_t *tri ) {
 	for ( i = 0 ; i < tri->numIndexes ; i++ ) {
 		index = tri->indexes[i];
 		if ( index < 0 || index >= tri->numVerts ) {
+			R_StaticFree( mark );
 			common->Error( "R_RemoveUnusedVerts: bad index" );
 		}
 		mark[ index ] = 1;
@@ -2315,6 +2436,7 @@ void R_RemoveUnusedVerts( srfTriangles_t *tri ) {
 		if ( tri->silIndexes ) {
 			index = tri->silIndexes[i];
 			if ( index < 0 || index >= tri->numVerts ) {
+				R_StaticFree( mark );
 				common->Error( "R_RemoveUnusedVerts: bad index" );
 			}
 			mark[ index ] = 1;
@@ -2331,6 +2453,7 @@ void R_RemoveUnusedVerts( srfTriangles_t *tri ) {
 	}
 
 	if ( used != tri->numVerts ) {
+		const int oldNumVerts = tri->numVerts;
 		for ( i = 0 ; i < tri->numIndexes ; i++ ) {
 			tri->indexes[i] = mark[ tri->indexes[i] ] - 1;
 			if ( tri->silIndexes ) {
@@ -2339,7 +2462,7 @@ void R_RemoveUnusedVerts( srfTriangles_t *tri ) {
 		}
 		tri->numVerts = used;
 
-		for ( i = 0 ; i < tri->numVerts ; i++ ) {
+		for ( i = 0 ; i < oldNumVerts ; i++ ) {
 			index = mark[ i ];
 			if ( !index ) {
 				continue;
@@ -2623,6 +2746,9 @@ R_FreeDeformInfo
 ===================
 */
 void R_FreeDeformInfo( deformInfo_t *deformInfo ) {
+	if ( deformInfo == NULL ) {
+		return;
+	}
 	if ( deformInfo->indexes != NULL ) {
 		triIndexAllocator.Free( deformInfo->indexes );
 	}
@@ -2652,6 +2778,10 @@ R_DeformInfoMemoryUsed
 int R_DeformInfoMemoryUsed( deformInfo_t *deformInfo ) {
 	int total = 0;
 
+	if ( deformInfo == NULL ) {
+		return total;
+	}
+
 	if ( deformInfo->indexes != NULL ) {
 		total += deformInfo->numIndexes * sizeof( deformInfo->indexes[0] );
 	}
@@ -2662,13 +2792,13 @@ int R_DeformInfoMemoryUsed( deformInfo_t *deformInfo ) {
 		total += deformInfo->numSilEdges * sizeof( deformInfo->silEdges[0] );
 	}
 	if ( deformInfo->dominantTris != NULL ) {
-		total += deformInfo->numSourceVerts * sizeof( deformInfo->dominantTris[0] );
+		total += deformInfo->numOutputVerts * sizeof( deformInfo->dominantTris[0] );
 	}
 	if ( deformInfo->mirroredVerts != NULL ) {
 		total += deformInfo->numMirroredVerts * sizeof( deformInfo->mirroredVerts[0] );
 	}
 	if ( deformInfo->dupVerts != NULL ) {
-		total += deformInfo->numDupVerts * sizeof( deformInfo->dupVerts[0] );
+		total += deformInfo->numDupVerts * 2 * sizeof( deformInfo->dupVerts[0] );
 	}
 
 	total += sizeof( *deformInfo );

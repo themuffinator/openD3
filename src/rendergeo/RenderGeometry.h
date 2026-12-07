@@ -158,6 +158,9 @@ public:
 													// light; keep generating stencil volumes for its fallback
 	int						shadowMapStencilFallbackFrame;	// the frame something last asked for that fallback
 	int						shadowMapStencilFallbackCleanViews;	// views the light has been through since
+	mutable bool			shadowMapReceiverCleanValid;	// every interaction on this light is view-independently map-safe
+	mutable int				shadowMapReceiverCleanGeneration;
+	mutable unsigned int	shadowMapReceiverCleanEpoch;
 
 	struct srfTriangles_s *	shadowMapPrelightCaster;	// the prelight volume's front caps as a shadow-map caster
 													// (R_ShadowMapPrelightCaster), owned by the light
@@ -199,6 +202,9 @@ public:
 
 	int						viewCount;				// if == tr.viewCount, the light is on the viewDef->viewLights list
 	struct viewLight_s *	viewLight;
+
+	int						portalFogViewCount;		// caches PortalIsFoggedOut register evaluation per view
+	float					portalFogAlpha;
 
 	areaReference_t *		references;				// each area the light is present in will have a lightRef
 	idInteraction *			firstInteraction;		// doubly linked list
@@ -250,6 +256,8 @@ public:
 	// presentation frames, movers) can keep the model-space skinned snapshot
 	unsigned long long		dynamicModelJointsHash;
 	bool					dynamicModelJointsHashValid;
+	bool					dynamicModelShadowOnly;		// dynamicModel was instantiated without tangents/non-shadow overlays for an off-screen caster
+	bool					dynamicModelHasTempCache;	// surfaces on dynamicModel may hold frame-temp ambientCache blocks from dynamicModelFrameCount
 
 	idBounds				referenceBounds;		// the local bounds used to place entityRefs, either from parms or a model
 

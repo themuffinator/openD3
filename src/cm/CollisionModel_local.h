@@ -35,6 +35,11 @@ If you have questions concerning this license or the applicable additional terms
 */
 
 #include "CollisionModel.h"
+#include <cmath>
+
+static ID_INLINE bool CM_Vec3Finite( const idVec3 &v ) {
+	return std::isfinite( v.x ) && std::isfinite( v.y ) && std::isfinite( v.z );
+}
 
 #define MIN_NODE_SIZE						64.0f
 #define MAX_NODE_POLYGONS					128
@@ -98,6 +103,8 @@ typedef struct cm_edge_s {
 typedef struct cm_polygonBlock_s {
 	int						bytesRemaining;
 	byte *					next;
+	byte *					base;
+	byte *					end;
 } cm_polygonBlock_t;
 
 typedef struct cm_polygon_s {
@@ -126,6 +133,8 @@ typedef struct cm_polygonRefBlock_s {
 typedef struct cm_brushBlock_s {
 	int						bytesRemaining;
 	byte *					next;
+	byte *					base;
+	byte *					end;
 } cm_brushBlock_t;
 
 typedef struct cm_brush_s {
@@ -218,7 +227,21 @@ public:
 
 	bool					isTrmModel;
 	bool					fromGeneratedCache;	// decoded from the generated cache; see PurgeGeneratedCacheModels
+	bool					hasHeapPolygons;	// true if any polygon fell back outside polygonBlock
+	bool					hasHeapBrushes;		// true if any brush fell back outside brushBlock
 };
+
+static ID_INLINE int CM_AlignedPolygonSize( int numEdges ) {
+	const size_t rawSize = sizeof( cm_polygon_t ) + static_cast<size_t>( numEdges - 1 ) * sizeof( int );
+	const size_t align = alignof( cm_polygon_t );
+	return static_cast<int>( ( rawSize + align - 1 ) & ~( align - 1 ) );
+}
+
+static ID_INLINE int CM_AlignedBrushSize( int numPlanes ) {
+	const size_t rawSize = sizeof( cm_brush_t ) + static_cast<size_t>( numPlanes - 1 ) * sizeof( idPlane );
+	const size_t align = alignof( cm_brush_t );
+	return static_cast<int>( ( rawSize + align - 1 ) & ~( align - 1 ) );
+}
 
 /*
 ===============================================================================
@@ -300,8 +323,8 @@ typedef struct cm_traceWork_s {
 	idPlane heartPlane2;
 	float maxDistFromHeartPlane2;
 	idPluecker polygonEdgePlueckerCache[CM_MAX_POLYGON_EDGES];
-	idPluecker polygonVertexPlueckerCache[CM_MAX_POLYGON_EDGES];
-	idVec3 polygonRotationOriginCache[CM_MAX_POLYGON_EDGES];
+	idPluecker polygonVertexPlueckerCache[CM_MAX_POLYGON_EDGES + 1];
+	idVec3 polygonRotationOriginCache[CM_MAX_POLYGON_EDGES + 1];
 } cm_traceWork_t;
 
 ID_INLINE void CM_GetCollisionPointTexCoords( idVec2 &tc, const cm_traceWork_t *tw, const cm_polygon_t *poly ) {
@@ -416,7 +439,7 @@ public:
 
 	virtual void	DrawModel(idCollisionModel* model, const idVec3& modelOrigin, const idMat3& modelAxis, const idVec3& viewOrigin, const idMat3& viewAxis, const float radius);
 
-	virtual idCollisionModel* GetCollisionModel(int index) { return models[index]; }
+	virtual idCollisionModel* GetCollisionModel(int index) { return ( models != NULL && index >= 0 && index <= maxModels ) ? models[index] : NULL; }
 
 	virtual int     GetNumInlinedProcClipModels(void) { return numInlinedProcClipModels; }
 
@@ -529,6 +552,8 @@ private:			// CollisionMap_load.cpp
 	cm_node_t *		AllocNode( idCollisionModelLocal *model, int blockSize );
 	cm_polygonRef_t*AllocPolygonReference( idCollisionModelLocal *model, int blockSize );
 	cm_brushRef_t *	AllocBrushReference( idCollisionModelLocal *model, int blockSize );
+	void			AllocPolygonBlock( idCollisionModelLocal *model, int totalBytes );
+	void			AllocBrushBlock( idCollisionModelLocal *model, int totalBytes );
 	cm_polygon_t *	AllocPolygon( idCollisionModelLocal *model, int numEdges );
 	cm_brush_t *	AllocBrush( idCollisionModelLocal *model, int numPlanes );
 	void			AddPolygonToNode( idCollisionModelLocal *model, cm_node_t *node, cm_polygon_t *p );
@@ -560,6 +585,11 @@ private:			// CollisionMap_load.cpp
 	void			PrintModelInfo( const idCollisionModelLocal *model );
 	void			AccumulateModelInfo( idCollisionModelLocal *model );
 	int				FindModelIndex( const char *name ) const;
+	void			IndexModelSlot( int slot );
+	void			UnindexModelSlot( int slot );
+	void			RebuildModelHashes( void );
+	bool			HasPrecacheModelMiss( const char *loadFileName ) const;
+	void			AddPrecacheModelMiss( const idStr &loadFileName );
 	int				FindAvailableModelIndex( int preferredIndex = -1, bool allowProcClipSlotReuse = false ) const;
 	int				StoreModel( idCollisionModelLocal *model, int preferredIndex = -1, bool allowProcClipSlotReuse = false );
 	void			StoreProcClipModel( idCollisionModelLocal *model );
@@ -637,6 +667,9 @@ private:			// collision map data
 	int				numContacts;
 	int				numInlinedProcClipModels;
 	idStrList		precacheModelMisses;
+	idHashIndex		precacheMissHash;
+	idHashIndex		modelNameHash;
+	idHashIndex		renderModelBaseHash;
 };
 
 extern idVec4 cm_color;

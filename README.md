@@ -144,6 +144,7 @@ These guides follow the current source tree. Start with [release status](docs/us
 - **[openQ4](https://github.com/themuffinator/openQ4)**: the engine openD3 is built on; its history is merged into this repository
 - **[openPREY](https://github.com/themuffinator/openPREY)**: source of the Doom 3-lineage engine layer (particle and FX declarations, Doom 3 map formats, game API bridging) that openD3 adapted
 - **[Emile Belanger (emileb)](https://github.com/emileb)**: original author of the Android port, SigmaTouch integration, OpenGL ES 3.0 renderer and GLES shader variants carried with the openQ4 engine; see [CONTRIBUTORS.md](CONTRIBUTORS.md)
+- **[rebelancap](https://github.com/rebelancap)**: author of the [iPhone, iPad and Apple Vision Pro port](https://github.com/rebelancap/openQ4-ios), whose fixes for every platform came with the openQ4 engine; see [CONTRIBUTORS.md](CONTRIBUTORS.md)
 - **Justin Marshall**: Quake4Doom, the base of the openQ4 engine
 - **Daniel Gibson and the [dhewm3](https://github.com/dhewm/dhewm3) contributors**: behaviour reference for Doom 3 compatibility, and code inherited through Quake4Doom and openQ4
 - **Robert Beckebans**: renderer modernisation reference work, including RBDOOM-3-BFG

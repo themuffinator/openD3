@@ -79,6 +79,10 @@ localTrace_t R_LocalTrace( const idVec3 &start, const idVec3 &end, const float r
 
 	hit.fraction = 1.0f;
 
+	if ( tri == NULL || tri->numVerts <= 0 || tri->numIndexes < 3 || tri->indexes == NULL ) {
+		return hit;
+	}
+
 	// create two planes orthogonal to each other that intersect along the trace
 	startDir = end - start;
 	startDir.Normalize();
@@ -93,7 +97,8 @@ localTrace_t R_LocalTrace( const idVec3 &start, const idVec3 &end, const float r
 	planes[3][3] = - end * planes[3].Normal();
 
 	// catagorize each point against the four planes
-	cullBits = (byte *) _alloca16( tri->numVerts );
+	OPEND3_ALLOC16_SCRATCH( byte, cullBitsScratch, tri->numVerts );
+	cullBits = cullBitsScratch;
 #if defined( _MD5R_SUPPORT ) || defined( Q4SDK_MD5R )
 	if ( tri->silTraceVerts != NULL ) {
 		SIMDProcessor->TracePointCull(
@@ -131,25 +136,34 @@ localTrace_t R_LocalTrace( const idVec3 &start, const idVec3 &end, const float r
 	radiusSqr = Square( radius );
 	startDir = end - start;
 
-	if ( !tri->facePlanes || !tri->facePlanesCalculated ) {
-		R_DeriveFacePlanes( const_cast<srfTriangles_t *>( tri ) );
-	}
+	const bool hasFacePlanes = ( tri->facePlanes != NULL && tri->facePlanesCalculated );
 
-	for ( i = 0, j = 0; i < tri->numIndexes; i += 3, j++ ) {
+	for ( i = 0, j = 0; i + 2 < tri->numIndexes; i += 3, j++ ) {
 		float		d1, d2, f, d;
 		float		edgeLengthSqr;
-		idPlane *	plane;
+		idPlane		localPlane;
+		const idPlane *plane;
 		idVec3		point;
 		idVec3		dir[3];
 		idVec3		cross;
 		idVec3		edge;
 		byte		triOr;
 		idVec3		p0, p1, p2;
+		bool		vertsLoaded = false;
+
+		const glIndex_t idx0 = tri->indexes[i + 0];
+		const glIndex_t idx1 = tri->indexes[i + 1];
+		const glIndex_t idx2 = tri->indexes[i + 2];
+		if ( static_cast<unsigned int>( idx0 ) >= static_cast<unsigned int>( tri->numVerts ) ||
+			 static_cast<unsigned int>( idx1 ) >= static_cast<unsigned int>( tri->numVerts ) ||
+			 static_cast<unsigned int>( idx2 ) >= static_cast<unsigned int>( tri->numVerts ) ) {
+			continue;
+		}
 
 		// get sidedness info for the triangle
-		triOr  = cullBits[ tri->indexes[i+0] ];
-		triOr |= cullBits[ tri->indexes[i+1] ];
-		triOr |= cullBits[ tri->indexes[i+2] ];
+		triOr  = cullBits[ idx0 ];
+		triOr |= cullBits[ idx1 ];
+		triOr |= cullBits[ idx2 ];
 
 		// if we don't have points on both sides of both the ray planes, no intersection
 		if ( ( triOr ^ ( triOr >> 4 ) ) & 3 ) {
@@ -163,7 +177,20 @@ localTrace_t R_LocalTrace( const idVec3 &start, const idVec3 &end, const float r
 
 		c_testPlanes++;
 
-		plane = &tri->facePlanes[j];
+		if ( hasFacePlanes ) {
+			plane = &tri->facePlanes[j];
+		} else {
+			if ( !R_GetTraceVertexPosition( tri, tri->indexes[i+0], p0 )
+				|| !R_GetTraceVertexPosition( tri, tri->indexes[i+1], p1 )
+				|| !R_GetTraceVertexPosition( tri, tri->indexes[i+2], p2 ) ) {
+				continue;
+			}
+			vertsLoaded = true;
+			if ( !localPlane.FromPoints( p0, p1, p2 ) ) {
+				continue;
+			}
+			plane = &localPlane;
+		}
 		d1 = plane->Distance( start );
 		d2 = plane->Distance( end );
 
@@ -194,9 +221,10 @@ localTrace_t R_LocalTrace( const idVec3 &start, const idVec3 &end, const float r
 		// find the exact point of impact with the plane
 		point = start + f * startDir;
 
-		if ( !R_GetTraceVertexPosition( tri, tri->indexes[i+0], p0 )
+		if ( !vertsLoaded &&
+			( !R_GetTraceVertexPosition( tri, tri->indexes[i+0], p0 )
 			|| !R_GetTraceVertexPosition( tri, tri->indexes[i+1], p1 )
-			|| !R_GetTraceVertexPosition( tri, tri->indexes[i+2], p2 ) ) {
+			|| !R_GetTraceVertexPosition( tri, tri->indexes[i+2], p2 ) ) ) {
 			continue;
 		}
 

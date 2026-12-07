@@ -264,7 +264,20 @@ bool R_ReadDemoRenderViewData( idDemoFile *demo, renderView_t *renderView, int r
 		return false;
 	}
 	if ( renderView->width < 1 || renderView->width > 32768 || renderView->height < 1 || renderView->height > 32768 ) {
-		return false;
+		return R_RejectRenderDemo( demo, va( "render view size %dx%d is out of range", renderView->width, renderView->height ) );
+	}
+	if ( !std::isfinite( renderView->fov_x ) || renderView->fov_x <= 0.0f || renderView->fov_x >= 180.0f
+		|| !std::isfinite( renderView->fov_y ) || renderView->fov_y <= 0.0f || renderView->fov_y >= 180.0f ) {
+		return R_RejectRenderDemo( demo, "render view FOV is invalid" );
+	}
+	if ( !std::isfinite( renderView->vieworg.x ) || !std::isfinite( renderView->vieworg.y ) || !std::isfinite( renderView->vieworg.z ) ) {
+		return R_RejectRenderDemo( demo, "render view origin is non-finite" );
+	}
+	const float *axisFloats = renderView->viewaxis.ToFloatPtr();
+	for ( int i = 0; i < 9; ++i ) {
+		if ( !std::isfinite( axisFloats[i] ) ) {
+			return R_RejectRenderDemo( demo, "render view axis is non-finite" );
+		}
 	}
 
 	char tmp;
@@ -276,6 +289,9 @@ bool R_ReadDemoRenderViewData( idDemoFile *demo, renderView_t *renderView, int r
 	for ( int i = 0; i < MAX_GLOBAL_SHADER_PARMS; i++ ) {
 		if ( !R_DemoReadFloat( demo, renderView->shaderParms[i] ) ) {
 			return false;
+		}
+		if ( !std::isfinite( renderView->shaderParms[i] ) ) {
+			return R_RejectRenderDemo( demo, "render view shader parameter is non-finite" );
 		}
 	}
 
@@ -1099,6 +1115,11 @@ void	idRenderWorldLocal::WriteVisibleDefs( const viewDef_t *viewDef ) {
 	for ( viewLight_t *viewLight = viewDef->viewLights ; viewLight ; viewLight = viewLight->next ) {
 		idRenderLightLocal *light = viewLight->lightDef;
 
+		// the r_forceAmbient light belongs to the viewer's settings, not the
+		// scene: playback adds its own when that viewer has the setting on
+		if ( IsForcedAmbientLight( light ) ) {
+			continue;
+		}
 		if ( light->archived ) {
 			// still up to date
 			continue;
@@ -1546,7 +1567,8 @@ void	idRenderWorldLocal::WriteRenderEntity( qhandle_t handle, const renderEntity
 	if ( ent->remoteRenderView != NULL ) {
 		R_WriteDemoRenderViewData( session->writeDemo, ent->remoteRenderView );
 	}
-	session->writeDemo->WriteInt( ent->numJoints );
+	const int serializedJoints = ( ent->numJoints > 0 && ent->joints != NULL ) ? ent->numJoints : 0;
+	session->writeDemo->WriteInt( serializedJoints );
 	session->writeDemo->WriteFloat( ent->modelDepthHack );
 	session->writeDemo->WriteBool( ent->noSelfShadow );
 	session->writeDemo->WriteBool( ent->noShadow );
@@ -1566,8 +1588,8 @@ void	idRenderWorldLocal::WriteRenderEntity( qhandle_t handle, const renderEntity
 	if ( ent->referenceShader ) {
 		session->writeDemo->WriteHashString( ent->referenceShader->GetName() );
 	}
-	if ( ent->numJoints ) {
-		WriteDemoJoints( handle, ent->joints, ent->numJoints );
+	if ( serializedJoints > 0 ) {
+		WriteDemoJoints( handle, ent->joints, serializedJoints );
 	}
 
 	session->writeDemo->WriteInt( ent->weaponDepthHackInViewID );
@@ -1830,21 +1852,9 @@ bool	idRenderWorldLocal::ReadRenderEntity() {
 		}
 	}
 
-	if ( hasRemoteRenderView ) {
-		idRenderEntityLocal *def = ( index >= 0 && index < entityDefs.Num() ) ? entityDefs[index] : NULL;
-		if ( def != NULL ) {
-			if ( def->demoRemoteRenderView == NULL ) {
-				def->demoRemoteRenderView = new renderView_t;
-			}
-			*def->demoRemoteRenderView = demoRemoteRenderView;
-			def->hasDemoRemoteRenderView = true;
-			ent.remoteRenderView = def->demoRemoteRenderView;
-		} else {
-			ent.remoteRenderView = &demoRemoteRenderView;
-		}
-	} else {
-		ent.remoteRenderView = NULL;
-	}
+	// Defer mutating def->demoRemoteRenderView until all demo fields have been
+	// validated so a truncated record cannot corrupt live entity state.
+	ent.remoteRenderView = hasRemoteRenderView ? &demoRemoteRenderView : NULL;
 
 	if ( session->renderdemoVersion >= OPEND3_RENDERDEMO_ENTITY_EXTRAS_VERSION ) {
 		bool hasOverlayShader = false;
@@ -1908,9 +1918,24 @@ bool	idRenderWorldLocal::ReadRenderEntity() {
 		}
 	}
 
+	// Sync the render thread unconditionally before mutating entity defs,
+	// demoRemoteRenderView, decals, or overlays in place.
+	R_RenderThread_Sync( "demo entity" );
 	UpdateEntityDef( index, &ent );
 
 	idRenderEntityLocal *def = ( index >= 0 && index < entityDefs.Num() ) ? entityDefs[index] : NULL;
+	// If UpdateEntityDef skipped the update (e.g. r_skipUpdates 1), release
+	// newly allocated joints/GUIs that were not adopted by def->parms.
+	if ( ent.joints != NULL && ( def == NULL || def->parms.joints != ent.joints ) ) {
+		Mem_Free16( ent.joints );
+		ent.joints = NULL;
+	}
+	for ( i = 0; i < MAX_RENDERENTITY_GUI; i++ ) {
+		if ( ent.gui[i] != NULL && ( def == NULL || def->parms.gui[i] != ent.gui[i] ) ) {
+			delete ent.gui[i];
+			ent.gui[i] = NULL;
+		}
+	}
 	if ( def != NULL ) {
 		if ( hasRemoteRenderView ) {
 			if ( def->demoRemoteRenderView == NULL ) {

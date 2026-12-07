@@ -49,6 +49,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "../framework/Session.h"
 #include "RetainedUI.h"
 #include "RetainedHud.h"
+#include <algorithm>
 #include <limits>
 #include <cstring>
 #include <unordered_set>
@@ -118,7 +119,7 @@ struct LegacyLevelLoadCache {
     void Reference() const {
         for (const auto& resource : resources) {
             const idDecl* decl = declManager->FindType(resource.type, resource.name.c_str());
-            if (resource.guiSort) static_cast<const idMaterial*>(decl)->SetSort(SS_GUI);
+            if (decl != NULL && resource.guiSort) static_cast<const idMaterial*>(decl)->SetSort(SS_GUI);
         }
     }
 };
@@ -193,6 +194,10 @@ void UI_RunTimeEvents( idUserInterface *gui, int time ) {
 
 void UI_ReloadForLevelLoad() {
 	uiManagerLocal.ReloadForLevelLoad();
+}
+
+void UI_PurgeLevelGuis() {
+	uiManagerLocal.PurgeLevelGuis();
 }
 
 void idUserInterfaceManagerLocal::RunTimeEvents( idUserInterface *gui, int time ) {
@@ -965,6 +970,9 @@ void idUserInterfaceManagerLocal::Touch( const char *name ) {
 }
 
 void idUserInterfaceManagerLocal::WritePrecacheCommands( idFile *f ) {
+	if ( f == NULL ) {
+		return;
+	}
 
 	int c = guis.Num();
 	for( int i = 0; i < c; i++ ) {
@@ -999,26 +1007,127 @@ void idUserInterfaceManagerLocal::BeginLevelLoad() {
 	}
 }
 
-void idUserInterfaceManagerLocal::EndLevelLoad() {
-	for ( int i = 0; i < guis.Num(); ) {
-		if ( guis[i]->GetRefs() == 0 ) {
-			//common->Printf( "purging %s.\n", guis[i]->GetSourceFile() );
+static bool UI_IsGameplayScopedGuiPath( const char *path ) {
+	if ( path == NULL || path[ 0 ] == '\0' ) {
+		return false;
+	}
+	static const char *const exactPaths[] = {
+		"guis/mpmain.gui",
+		"guis/mphud.gui",
+		"guis/summary.gui",
+		"guis/buymenu.gui",
+		"guis/mpmsgmode.gui",
+		"guis/arena_pause.gui",
+		"guis/netmenu.gui",
+		"guis/wristcomm.gui",
+		"guis/wristcomm_strogg.gui",
+		"guis/spawn.gui"
+	};
+	for ( int i = 0; i < static_cast<int>( sizeof( exactPaths ) / sizeof( exactPaths[ 0 ] ) ); i++ ) {
+		if ( idStr::Icmp( path, exactPaths[ i ] ) == 0 ) {
+			return true;
+		}
+	}
+	static const char *const prefixes[] = {
+		"guis/loading/",
+		"guis/hud/",
+		"guis/weapons/",
+		"guis/vehicles/",
+		"guis/monitors/",
+		"guis/maps/",
+		"guis/savecompat/",
+		"guis/opend3/"
+	};
+	for ( int i = 0; i < static_cast<int>( sizeof( prefixes ) / sizeof( prefixes[ 0 ] ) ); i++ ) {
+		if ( idStr::Icmpn( path, prefixes[ i ], idStr::Length( prefixes[ i ] ) ) == 0 ) {
+			return true;
+		}
+	}
+	return false;
+}
 
-			// use this to make sure no materials still reference this gui
-			bool remove = true;
-			for ( int j = 0; j < declManager->GetNumDecls( DECL_MATERIAL ); j++ ) {
-				const idMaterial *material = static_cast<const idMaterial *>(declManager->DeclByIndex( DECL_MATERIAL, j, false ));
-				if ( material->GlobalGui() == guis[i] ) {
-					remove = false;
-					break;
-				}
-			}
-			if ( remove ) {
-				delete guis[ i ];
-				continue;
+static void CollectMaterialGlobalGuis( idList<const idUserInterface *> &out ) {
+	out.Clear();
+	if ( declManager == NULL ) {
+		return;
+	}
+	const int numMaterials = declManager->GetNumDecls( DECL_MATERIAL );
+	for ( int j = 0; j < numMaterials; j++ ) {
+		const idMaterial *material = static_cast<const idMaterial *>( declManager->DeclByIndex( DECL_MATERIAL, j, false ) );
+		if ( material != NULL ) {
+			const idUserInterface *globalGui = material->GlobalGui();
+			if ( globalGui != NULL ) {
+				out.Append( globalGui );
 			}
 		}
-		i++;
+	}
+	if ( out.Num() > 1 ) {
+		std::sort( out.Ptr(), out.Ptr() + out.Num() );
+	}
+}
+
+static bool IsGuiReferencedByMaterials( const idList<const idUserInterface *> &materialGuis, const idUserInterface *gui ) {
+	return materialGuis.Num() > 0 &&
+		std::binary_search( materialGuis.Ptr(), materialGuis.Ptr() + materialGuis.Num(), gui );
+}
+
+void idUserInterfaceManagerLocal::PurgeLevelGuis() {
+	ClearHudPrimitives();
+	for ( int i = 0; i < guis.Num(); i++ ) {
+		if ( !guis[ i ]->IsMenuGui() || UI_IsGameplayScopedGuiPath( guis[ i ]->GetSourceFile() ) ) {
+			guis[ i ]->ClearRefs();
+		}
+	}
+
+	const idList<idUserInterfaceManaged*> snapshot = guis;
+	idList<unsigned long long> identities;
+	for ( int i = 0; i < snapshot.Num(); i++ ) {
+		identities.Append( snapshot[ i ]->allocationId );
+	}
+	idList<const idUserInterface *> materialGuis;
+	bool collectedMaterialGuis = false;
+	for ( int i = 0; i < snapshot.Num(); i++ ) {
+		idUserInterfaceManaged *gui = snapshot[ i ];
+		if ( guis.Find( gui ) == NULL || gui->allocationId != identities[ i ] ) {
+			continue;
+		}
+		if ( gui->GetRefs() == 0 ) {
+			if ( !collectedMaterialGuis ) {
+				CollectMaterialGlobalGuis( materialGuis );
+				collectedMaterialGuis = true;
+			}
+			if ( !IsGuiReferencedByMaterials( materialGuis, gui ) ) {
+				delete gui;
+			}
+		}
+	}
+}
+
+void idUserInterfaceManagerLocal::EndLevelLoad() {
+	const idList<idUserInterfaceManaged*> snapshot = guis;
+	idList<unsigned long long> identities;
+	for ( int i = 0; i < snapshot.Num(); i++ ) {
+		identities.Append( snapshot[ i ]->allocationId );
+	}
+	idList<const idUserInterface *> materialGuis;
+	bool collectedMaterialGuis = false;
+	for ( int i = 0; i < snapshot.Num(); i++ ) {
+		idUserInterfaceManaged *gui = snapshot[ i ];
+		if ( guis.Find( gui ) == NULL || gui->allocationId != identities[ i ] ) {
+			continue;
+		}
+		if ( gui->GetRefs() == 0 ) {
+			//common->Printf( "purging %s.\n", gui->GetSourceFile() );
+
+			// use this to make sure no materials still reference this gui
+			if ( !collectedMaterialGuis ) {
+				CollectMaterialGlobalGuis( materialGuis );
+				collectedMaterialGuis = true;
+			}
+			if ( !IsGuiReferencedByMaterials( materialGuis, gui ) ) {
+				delete gui;
+			}
+		}
 	}
 
 	// icons registered before their image was resident can be sized now
@@ -1106,6 +1215,9 @@ void idUserInterfaceManagerLocal::ListGuis() const {
 }
 
 bool idUserInterfaceManagerLocal::CheckGui( const char *qpath ) const {
+	if ( qpath == NULL || qpath[ 0 ] == '\0' ) {
+		return false;
+	}
 	idFile *file = fileSystem->OpenFileRead( qpath );
 	if ( file ) {
 		fileSystem->CloseFile( file );
@@ -1193,6 +1305,7 @@ void idUserInterfaceManagerLocal::RegisterAllocation( idUserInterfaceManaged *gu
 
 void idUserInterfaceManagerLocal::RegisterGui( idUserInterfaceManaged *gui ) {
 	guis.AddUnique( gui );
+	gui->registeredGui = true;
 	UpdateAlwaysThinkGui( gui );
 }
 
@@ -1203,18 +1316,27 @@ void idUserInterfaceManagerLocal::RegisterDemoGui( idUserInterfaceManaged *gui )
 void idUserInterfaceManagerLocal::UnregisterGui( idUserInterfaceManaged *gui ) {
 	opend3::NativeInputBeforeUiChange(gui->allocationId);
 	RemoveAlwaysThinkGui( gui );
+	gui->registeredGui = false;
 	guis.Remove( gui );
 	demoGuis.Remove( gui );
 	allocations.Remove( gui );
 }
 
 void idUserInterfaceManagerLocal::UpdateAlwaysThinkGui( idUserInterfaceManaged *gui ) {
-	if ( gui == NULL || guis.Find( gui ) == NULL || !gui->AlwaysThink() ) {
+	if ( gui == NULL ) {
+		return;
+	}
+	const bool shouldThink = gui->registeredGui && gui->AlwaysThink();
+	if ( shouldThink == gui->registeredAlwaysThink ) {
+		return;
+	}
+	if ( !shouldThink ) {
 		RemoveAlwaysThinkGui( gui );
 		return;
 	}
 
 	alwaysThinkGUIs.AddUnique( gui );
+	gui->registeredAlwaysThink = true;
 }
 
 void idUserInterfaceManagerLocal::RemoveAlwaysThinkGui( idUserInterfaceManaged *gui ) {
@@ -1222,7 +1344,10 @@ void idUserInterfaceManagerLocal::RemoveAlwaysThinkGui( idUserInterfaceManaged *
 		return;
 	}
 
-	alwaysThinkGUIs.Remove( gui );
+	if ( gui->registeredAlwaysThink ) {
+		alwaysThinkGUIs.Remove( gui );
+		gui->registeredAlwaysThink = false;
+	}
 }
 
 void idUserInterfaceManagerLocal::RunAlwaysThinkGUIs( int time ) {
@@ -1330,10 +1455,18 @@ bool idUserInterfaceLocal::InitFromFile( const char *qpath, bool rebuild, bool c
 	}
 
 	loading = true;
+	struct LoadingGuard {
+		bool &flag;
+		explicit LoadingGuard( bool &f ) : flag( f ) {}
+		~LoadingGuard() { flag = false; }
+	} loadingGuard( loading );
 	levelLoadCache.reset( new LegacyLevelLoadCache );
 	idDeclReferenceObserver mediaObserver( levelLoadCache.get(), LegacyLevelLoadCache::Referenced );
 
 	if ( rebuild ) {
+		bindHandler = NULL;
+		hoverControl = nullptr;
+		lightColorVar = NULL;
 		delete desktop;
 		chatWindow = NULL;
 		desktop = new idWindow( this );
@@ -1510,6 +1643,9 @@ bool idUserInterfaceLocal::KeepForLevelLoad() {
 }
 
 const char *idUserInterfaceLocal::HandleEvent( const sysEvent_t *event, int _time, bool *updateVisuals ) {
+	if ( event == NULL ) {
+		return "";
+	}
 	evaluatedHudValid = false;
 
 	time = _time;
@@ -1538,12 +1674,17 @@ const char *idUserInterfaceLocal::HandleEvent( const sysEvent_t *event, int _tim
 }
 
 void idUserInterfaceLocal::HandleNamedEvent ( const char* eventName ) {
+	if ( eventName == NULL || eventName[ 0 ] == '\0' ) {
+		return;
+	}
 	evaluatedHudValid = false;
 	// The stock interface's Remastered pickup lines read their slots in the event.
 	if ( !idStr::Icmp( eventName, "itemPickup" ) ) {
 		PublishLegacyPickup();
 	}
-	desktop->RunNamedEvent( eventName );
+	if ( desktop != NULL ) {
+		desktop->RunNamedEvent( eventName );
+	}
 	// The Remastered layout answers the same events as the stock windows,
 	// including those sent before its first frame, which it replays.
 	if ( !remastered ) {
@@ -1559,11 +1700,11 @@ void idUserInterfaceLocal::HandleNamedEvent ( const char* eventName ) {
 }
 
 void idUserInterfaceLocal::Redraw( int _time, bool useAspectCorrection ) {
-	SetStateInt( "mousex", (int)CursorX() );
-	SetStateInt( "mousey", (int)CursorY() );
 	if ( r_skipGuiShaders.GetInteger() > 5 ) {
 		return;
 	}
+	SetStateInt( "mousex", (int)CursorX() );
+	SetStateInt( "mousey", (int)CursorY() );
 	if ( !loading && desktop ) {
 		time = _time;
 		// Consoles and vehicle HUDs ramp this while Talon translates them; the
@@ -1624,7 +1765,7 @@ void idUserInterfaceLocal::Redraw( int _time, bool useAspectCorrection ) {
 			memcpy( publishedFrame, frame, sizeof( frame ) );
 			SetStateFloat( "virtual_screen_x_expand", xExpand );
 			SetStateFloat( "virtual_screen_y_expand", yExpand );
-			SetStateFloat( "virtual_screen_aspect", uiManagerLocal.dc.GetCanvasAspect() );
+			SetStateFloat( "virtual_screen_aspect", canvasAspect );
 			SetStateRectangleComponents( this, { "cinematic_bar_top_x", "cinematic_bar_top_y", "cinematic_bar_top_w", "cinematic_bar_top_h" }, cinematicTopBar );
 			SetStateRectangleComponents( this, { "cinematic_bar_bottom_x", "cinematic_bar_bottom_y", "cinematic_bar_bottom_w", "cinematic_bar_bottom_h" }, cinematicBottomBar );
 			SetStateRectangleComponents( this, { "cinematic_bar_left_x", "cinematic_bar_left_y", "cinematic_bar_left_w", "cinematic_bar_left_h" }, cinematicLeftBar );
@@ -1730,6 +1871,9 @@ const idDict &idUserInterfaceLocal::State() const {
 }
 
 void idUserInterfaceLocal::DeleteStateVar( const char *varName ) {
+	if ( varName == NULL || varName[ 0 ] == '\0' ) {
+		return;
+	}
 	state.Delete( varName );
 	if ( remastered ) {
 		remastered->ForwardDelete( varName );
@@ -1741,15 +1885,19 @@ void idUserInterfaceLocal::DeleteStateVar( const char *varName ) {
 // publication to the replacement (events may have changed its value), while
 // avoiding a redundant pooled-string allocation and release in the stock dict.
 static const char *SetGuiDictionaryValue( idDict &state, const char *name, const char *value ) {
+	const char *safeValue = value ? value : "";
 	const idKeyValue *entry = state.FindKey( name );
-	if ( entry && entry->GetValue() == value ) return entry->GetValue().c_str();
-	state.Set( name, value );
+	if ( entry && entry->GetValue() == safeValue ) return entry->GetValue().c_str();
+	state.Set( name, safeValue );
 	// Updating an existing entry keeps its address. Its old pooled value may
 	// have supplied name, so do not look up that potentially freed string again.
 	return entry ? entry->GetValue().c_str() : state.GetString( name );
 }
 
 void idUserInterfaceLocal::SetStateString( const char *varName, const char *value ) {
+	if ( varName == NULL || varName[ 0 ] == '\0' ) {
+		return;
+	}
 	// Log before storing: Set frees the pooled old string once nothing else
 	// shares it, and the caller's pointers may point into that string too.
 	if ( gui_debugScript.GetInteger() > 3 ) {
@@ -1759,59 +1907,136 @@ void idUserInterfaceLocal::SetStateString( const char *varName, const char *valu
 			common->Printf( "GUI: state %s = \"%s\" (was \"%s\") gui=%s\n", varName, newValue, oldValue, source.c_str() );
 		}
 	}
+	char keyBuf[128];
+	std::string keyOverflow;
+	const char *safeKey = varName;
+	if ( remastered || essentialHud ) {
+		size_t n = 0;
+		while ( n < sizeof( keyBuf ) - 1 && varName[n] != '\0' ) {
+			keyBuf[n] = varName[n];
+			++n;
+		}
+		if ( varName[n] == '\0' ) {
+			keyBuf[n] = '\0';
+			safeKey = keyBuf;
+		} else {
+			keyOverflow = varName;
+			safeKey = keyOverflow.c_str();
+		}
+	}
 	const char *stored = SetGuiDictionaryValue( state, varName, value );
 	if ( remastered ) {
-		remastered->ForwardState( varName, stored );
+		remastered->ForwardState( safeKey, stored );
 	}
-	if ( essentialHud ) { essentialHud->ForwardState( varName, stored ); }
+	if ( essentialHud ) { essentialHud->ForwardState( safeKey, stored ); }
 }
 
 void idUserInterfaceLocal::SetStateBool( const char *varName, const bool value ) {
+	if ( varName == NULL || varName[ 0 ] == '\0' ) {
+		return;
+	}
 	const bool debug = gui_debugScript.GetInteger() > 3;
 	const bool oldValue = debug ? state.GetBool( varName, "0" ) : false;
+	char keyBuf[128];
+	std::string keyOverflow;
+	const char *safeKey = varName;
+	if ( debug || remastered || essentialHud ) {
+		size_t n = 0;
+		while ( n < sizeof( keyBuf ) - 1 && varName[n] != '\0' ) {
+			keyBuf[n] = varName[n];
+			++n;
+		}
+		if ( varName[n] == '\0' ) {
+			keyBuf[n] = '\0';
+			safeKey = keyBuf;
+		} else {
+			keyOverflow = varName;
+			safeKey = keyOverflow.c_str();
+		}
+	}
 	const char *stored = SetGuiDictionaryValue( state, varName, value ? "1" : "0" );
 	if ( debug ) {
 		if ( oldValue != value ) {
-			common->Printf( "GUI: state %s = %d (was %d) gui=%s\n", varName, value ? 1 : 0, oldValue ? 1 : 0, source.c_str() );
+			common->Printf( "GUI: state %s = %d (was %d) gui=%s\n", safeKey, value ? 1 : 0, oldValue ? 1 : 0, source.c_str() );
 		}
 	}
 	if ( remastered ) {
-		remastered->ForwardState( varName, stored );
+		remastered->ForwardState( safeKey, stored );
 	}
-	if ( essentialHud ) { essentialHud->ForwardState( varName, stored ); }
+	if ( essentialHud ) { essentialHud->ForwardState( safeKey, stored ); }
 }
 
 void idUserInterfaceLocal::SetStateInt( const char *varName, const int value ) {
+	if ( varName == NULL || varName[ 0 ] == '\0' ) {
+		return;
+	}
 	const bool debug = gui_debugScript.GetInteger() > 3;
 	const int oldValue = debug ? state.GetInt( varName, "0" ) : 0;
+	char keyBuf[128];
+	std::string keyOverflow;
+	const char *safeKey = varName;
+	if ( debug || remastered || essentialHud ) {
+		size_t n = 0;
+		while ( n < sizeof( keyBuf ) - 1 && varName[n] != '\0' ) {
+			keyBuf[n] = varName[n];
+			++n;
+		}
+		if ( varName[n] == '\0' ) {
+			keyBuf[n] = '\0';
+			safeKey = keyBuf;
+		} else {
+			keyOverflow = varName;
+			safeKey = keyOverflow.c_str();
+		}
+	}
 	char text[64];
 	const char *stored = SetGuiDictionaryValue( state, varName, opend3::ui::GuiStateInteger( value, text ) );
 	if ( debug ) {
 		if ( oldValue != value ) {
-			common->Printf( "GUI: state %s = %d (was %d) gui=%s\n", varName, value, oldValue, source.c_str() );
+			common->Printf( "GUI: state %s = %d (was %d) gui=%s\n", safeKey, value, oldValue, source.c_str() );
 		}
 	}
 	if ( remastered ) {
-		remastered->ForwardState( varName, stored );
+		remastered->ForwardState( safeKey, stored );
 	}
-	if ( essentialHud ) { essentialHud->ForwardState( varName, stored ); }
+	if ( essentialHud ) { essentialHud->ForwardState( safeKey, stored ); }
 }
 
 void idUserInterfaceLocal::SetStateFloat( const char *varName, const float value ) {
+	if ( varName == NULL || varName[ 0 ] == '\0' ) {
+		return;
+	}
 	const bool debug = gui_debugScript.GetInteger() > 3;
 	const float oldValue = debug ? state.GetFloat( varName, "0" ) : 0;
+	char keyBuf[128];
+	std::string keyOverflow;
+	const char *safeKey = varName;
+	if ( debug || remastered || essentialHud ) {
+		size_t n = 0;
+		while ( n < sizeof( keyBuf ) - 1 && varName[n] != '\0' ) {
+			keyBuf[n] = varName[n];
+			++n;
+		}
+		if ( varName[n] == '\0' ) {
+			keyBuf[n] = '\0';
+			safeKey = keyBuf;
+		} else {
+			keyOverflow = varName;
+			safeKey = keyOverflow.c_str();
+		}
+	}
 	char text[64];
 	const char *integral = opend3::ui::GuiStateIntegralFloat( value, text );
 	const char *stored = SetGuiDictionaryValue( state, varName, integral ? integral : va( "%f", value ) );
 	if ( debug ) {
 		if ( oldValue != value ) {
-			common->Printf( "GUI: state %s = %.4f (was %.4f) gui=%s\n", varName, value, oldValue, source.c_str() );
+			common->Printf( "GUI: state %s = %.4f (was %.4f) gui=%s\n", safeKey, value, oldValue, source.c_str() );
 		}
 	}
 	if ( remastered ) {
-		remastered->ForwardState( varName, stored );
+		remastered->ForwardState( safeKey, stored );
 	}
-	if ( essentialHud ) { essentialHud->ForwardState( varName, stored ); }
+	if ( essentialHud ) { essentialHud->ForwardState( safeKey, stored ); }
 }
 
 void idUserInterfaceLocal::SetStateVec4( const char *varName, const idVec4 &vector ) {
@@ -1924,6 +2149,9 @@ const char* idUserInterfaceLocal::Translate( const char* text ) {
 }
 
 void idUserInterfaceLocal::ReadFromDemoFile( class idDemoFile *f ) {
+	if ( f == NULL ) {
+		return;
+	}
 	ResetHudPresentation( true );
 	evaluatedHudState.Clear();
 	// Restore may add legacy compatibility events beyond the parsed tree.
@@ -1953,6 +2181,9 @@ void idUserInterfaceLocal::ReadFromDemoFile( class idDemoFile *f ) {
 }
 
 void idUserInterfaceLocal::WriteToDemoFile( class idDemoFile *f ) {
+	if ( f == NULL ) {
+		return;
+	}
 	idStr work;
 	f->WriteDict( state );
 	if (desktop) {
@@ -2379,6 +2610,9 @@ bool idUserInterfaceLocal::ReadFromSaveGameWithLayout( idFile *savefile, const c
 	int changedValues = 0;
 	idList<uiSavedWindowVar_t> savedVars, initialVars, liveVars;
 	std::function<void( const drawWin_t & )> transfer = [&]( const drawWin_t &savedWindow ) {
+		if ( savedWindow.win == NULL && savedWindow.simp == NULL ) {
+			return;
+		}
 		const char *windowName = savedWindow.win != NULL ? savedWindow.win->name.c_str() : savedWindow.simp->name.c_str();
 		drawWin_t initialWindow;
 		drawWin_t liveWindow;
@@ -2584,7 +2818,7 @@ void idUserInterfaceLocal::ClampCursor( void ) {
 }
 
 bool idUserInterfaceLocal::GetMaxTextIndex( const char *windowName, const char *text, wrapInfo_t& wrapInfo ) const {
-	if ( desktop == NULL ) {
+	if ( desktop == NULL || windowName == NULL || windowName[ 0 ] == '\0' ) {
 		return false;
 	}
 
@@ -2598,13 +2832,17 @@ bool idUserInterfaceLocal::GetMaxTextIndex( const char *windowName, const char *
 	float textScale = 0.0f;
 
 	if ( drawWindow->win != NULL ) {
-		drawWindow->win->SetFont();
 		measureDc = drawWindow->win->dc;
+		if ( measureDc != NULL ) {
+			drawWindow->win->SetFont();
+		}
 		pixelLimit = static_cast<int>( drawWindow->win->textRect.w );
 		textScale = drawWindow->win->textScale;
 	} else if ( drawWindow->simp != NULL ) {
-		drawWindow->simp->dc->SetFont( drawWindow->simp->fontNum );
 		measureDc = drawWindow->simp->dc;
+		if ( measureDc != NULL ) {
+			measureDc->SetFont( drawWindow->simp->fontNum );
+		}
 		pixelLimit = static_cast<int>( drawWindow->simp->textRect.w );
 		textScale = drawWindow->simp->textScale;
 	}

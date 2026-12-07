@@ -51,7 +51,8 @@ TITLE_DP = 20.0            # a screen's title
 HEADER_DP = 64.0           # a settings page's header
 ROW_W_DP, ROW_H_DP = 368.0, 56.0   # a settings row in the touch pages
 VALUE_ROOM_DP = 172.0               # the row's value: a choice's text, a slider's track and number
-TOUCH_PAGES = {"game": "touch_game", "controls": "touch_controls", "audio": "touch_audio", "system": "touch_system"}
+TOUCH_PAGES = {"game": "touch_game", "controls": "touch_controls", "audio": "touch_audio", "system": "touch_system",
+               "mp_preferences": "touch_mp_preferences"}
 FOOTER_PAD_DP = 12.0                # around the footer's message and button
 
 
@@ -266,7 +267,7 @@ MENUS = {
     "pause": PAUSE, "pause_strogg": PAUSE, "pause_awakening": PAUSE,
     "singleplayer": ("#str_42000", ["campaign", "arena", "back"], HUB),
     "campaigns": ("#str_230038", ["quake4", "awakening", "newgame", "chapters", "back"], HUB),
-    "multiplayer": ("#str_200002", ["join", "create", "demos", "setup", "back"], HUB),
+    "multiplayer": ("#str_200002", ["join", "create", "demos", "setup", "preferences", "back"], HUB),
     "settings": ("#str_200009", ["controls", "game", "display", "audio", "defaults", "back"], HUB),
     "settings_awakening": ("#str_200009", ["controls", "game", "display", "audio", "defaults", "back"], HUB),
     # New Game's difficulty, the restart screen after a death, Restart
@@ -455,6 +456,7 @@ def touch_geometry():
     import retained_audio
     import retained_controls
     import retained_game
+    import retained_mp_preferences
     import retained_settings_rows
     import retained_system
     import retained_vr
@@ -465,7 +467,8 @@ def touch_geometry():
     values = {"COLUMN_W": ROW_W_DP / U, "ROW_PITCH": ROW_H_DP / U, "FINE_STEPS": float("inf"), "NOTE_W": ROW_W_DP - 29,
               "TOUCH_MARKS": True}
     saved = []
-    for module in (retained_settings_rows, retained_game, retained_controls, retained_audio, retained_vr, retained_system):
+    for module in (retained_settings_rows, retained_game, retained_controls, retained_audio, retained_vr, retained_system,
+                   retained_mp_preferences):
         for name, value in values.items():
             if hasattr(module, name):
                 saved.append((module, name, getattr(module, name)))
@@ -544,8 +547,8 @@ def touch_footer(ident: str, message: dict, action: dict) -> dict:
 
 
 def touch_subpage(doc: Document, prefix: str, title_key: str, tabs: list, *, overlays: list = (), back_event: str | None = None,
-                  back_id: str | None = None, footer: list = (), body: str | None = None, first_focus: dict | None = None,
-                  activate=None, **_unused) -> dict:
+                  back_id: str | None = None, back_command: str | None = None, footer: list = (), body: str | None = None,
+                  first_focus: dict | None = None, activate=None, **_unused) -> dict:
     """A settings page in the touch variant: Back and the page's title in
     a 64 dp header; under it, on a page of several categories, the list of
     them as big buttons, and a category's rows once one is chosen (Back
@@ -560,7 +563,7 @@ def touch_subpage(doc: Document, prefix: str, title_key: str, tabs: list, *, ove
     tabbed = len(tabs) > 1
     bounds = body
     if back_event is None:
-        doc.session("back", f"{prefix}Back")
+        doc.session("back", back_command or f"{prefix}Back")
         leave = [{"op": "action", "action": "back"}]
     elif back_event == "onBack":
         # The page's own Back program (SYSTEM asks before it drops a draft)
@@ -630,19 +633,21 @@ def touch_subpage(doc: Document, prefix: str, title_key: str, tabs: list, *, ove
                                                                           {"op": "==", "args": [{"state": "page.tab"}, index]}]},
                                                     key, title_value]}
     back = button(sizes, timelines, back_id or f"{prefix}_back", "#str_230045", {"event": "touchBack"}, width=120)
-    back["properties"].update({"position": keyword("absolute"), "left": length(8), "top": length((HEADER_DP - ROW_H_DP) / 2),
-                               "margin-bottom": length(0)})
-    title = label("touch-page-title", title_key, {**absolute(left=140, top=0, right=12, height=HEADER_DP), "font-family": font("marine"),
-                  "font-size": length(TITLE_DP), "line-height": length(HEADER_DP), "color": colour([1, 1, 1, 0.8]),
-                  "white-space": keyword("nowrap"), "overflow": keyword("hidden"), "text-overflow": keyword("ellipsis"),
-                  "pointer-events": keyword("none")})
+    back["properties"].update({"margin-bottom": length(0), "margin-right": length(12)})
+    title = label("touch-page-title", title_key, {"position": keyword("relative"), "display": keyword("block"),
+                  "flex-grow": number(1), "flex-shrink": number(1), "min-width": length(0),
+                  "font-family": font("marine"), "font-size": length(TITLE_DP), "line-height": length(28),
+                  "color": colour([1, 1, 1, 0.8]), "white-space": keyword("nowrap"), "overflow": keyword("hidden"),
+                  "text-overflow": keyword("ellipsis"), "pointer-events": keyword("none")})
     if tabbed:
         doc.bind("touch-page-title.text", "touch-page-title", "text", title_value)
-    rule = vector("touch-header-rule", {**absolute(left=0, top=HEADER_DP - 1, right=0, height=1)}, [
+    rule = vector("touch-header-rule", {**absolute(left=0, bottom=0, right=0, height=1), "pointer-events": keyword("none")}, [
         path("rule", [(0, 0), ({"fraction": 1}, 0), ({"fraction": 1}, 1), (0, 1)], fill=solid(rgb(OLIVE, 0.6)))])
-    header = group("touch-header", {"position": keyword("relative"), "display": keyword("block"), "width": length(100, "%"),
-                                    "height": length(HEADER_DP), "flex-shrink": number(0), "opacity": number(1),
-                                    "background-color": colour([0.02, 0.025, 0.015, 0.92])}, [rule, title, back])
+    header = group("touch-header", {"position": keyword("relative"), "display": keyword("flex"), "flex-direction": keyword("row"),
+                                    "align-items": keyword("center"), "width": length(100, "%"), "min-height": length(HEADER_DP),
+                                    "box-sizing": keyword("border-box"), "padding-left": length(8), "padding-right": length(12),
+                                    "padding-top": length(4), "padding-bottom": length(4), "flex-shrink": number(0), "opacity": number(1),
+                                    "background-color": colour([0.02, 0.025, 0.015, 0.92])}, [rule, back, title])
     # Back from a category returns to the list; from the list it leaves.
     back_steps = ([{"op": "if", "condition": {"op": "!", "args": [listing]},
                     "then": [{"op": "setState", "values": {"touch.list": True}}, {"op": "focus", "control": f"touch-tab-{tabs[0][0]}"}],

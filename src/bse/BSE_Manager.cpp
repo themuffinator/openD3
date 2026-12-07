@@ -14,7 +14,11 @@
 
 namespace {
 ID_INLINE int BSE_GetFrameCounterMode(void) {
-	return cvarSystem ? cvarSystem->GetCVarInteger("bse_frameCounters") : 0;
+	static idCVar* frameCounters = NULL;
+	if (!frameCounters && cvarSystem) {
+		frameCounters = cvarSystem->Find("bse_frameCounters");
+	}
+	return frameCounters ? frameCounters->GetInteger() : 0;
 }
 }
 
@@ -195,6 +199,7 @@ bool rvBSEManagerLocal::Init(void) {
 	declManager->FindType(DECL_TABLE, "halfsintable", true);
 	renderModelManager->FindModel("_default");
 	pauseTime = -1.0f;
+	ResetRateTimes();
 
 	cmdSystem->AddCommand("bseStats", BSE_Stats_f, CMD_FL_SYSTEM, "Dumps the stats of every registered effect - use all to force parse every effect");
 	cmdSystem->AddCommand("bseLog", BSE_Log_f, CMD_FL_SYSTEM, "Dumps the number of times an effect has been played since game start");
@@ -218,6 +223,8 @@ bool rvBSEManagerLocal::Shutdown(void) {
 		delete mTraceModels[i];
 	}
 	mTraceModels.Clear();
+	effects.Shutdown();
+	rvParticleTemplate::ShutdownStatic();
 	mEffectRates[0] = 0.0f;
 	mEffectRates[1] = 0.0f;
 	mEffectRates[2] = 0.0f;
@@ -234,6 +241,11 @@ rvBSEManagerLocal::AddTraceModel
 */
 int rvBSEManagerLocal::AddTraceModel(idTraceModel* model)
 {
+	const int freeIndex = mTraceModels.FindNull();
+	if (freeIndex >= 0) {
+		mTraceModels[freeIndex] = model;
+		return freeIndex;
+	}
 	mTraceModels.Append(model);
 	return mTraceModels.Num() - 1;
 }
@@ -271,6 +283,9 @@ void rvBSEManagerLocal::FreeTraceModel(int index)
 bool rvBSEManagerLocal::PlayEffect(class rvRenderEffectLocal* def, float time) {
 	if (!bse_enabled.GetBool() || !def || !def->parms.declEffect) {
 		return false;
+	}
+	if (def->effect) {
+		FreeEffect(def);
 	}
 
 	const rvDeclEffect* v3 = (const rvDeclEffect*)def->parms.declEffect;
@@ -366,7 +381,7 @@ bool rvBSEManagerLocal::ServiceEffectTimed(class rvRenderEffectLocal* def, float
 idRenderModel* rvBSEManagerLocal::RenderEffect(class rvRenderEffectLocal* def, const struct viewDef_s* view) {
 	if (!def || !def->effect) {
 		if (def && def->dynamicModel) {
-			delete def->dynamicModel;
+			renderModelManager->FreeModel(def->dynamicModel);
 			def->dynamicModel = NULL;
 			def->dynamicModelFrameCount = 0;
 		}
@@ -389,12 +404,12 @@ idRenderModel* rvBSEManagerLocal::RenderEffect(class rvRenderEffectLocal* def, c
 }
 
 void rvBSEManagerLocal::StopEffect(rvRenderEffectLocal* def) {
-	if (def && def->index >= 0 && def->effect)
+	if (def && def->effect)
 	{
 		if (bse_debug.GetInteger())
 		{
-			idStr effectName = def->parms.declEffect->GetName();
-			common->Printf("Stopping effect %s\n", effectName.c_str());
+			const char* effectName = (def->parms.declEffect != NULL) ? def->parms.declEffect->GetName() : def->effect->GetDeclName();
+			common->Printf("Stopping effect %s\n", effectName);
 		}
 		def->effect->SetStopped(true);
 		def->newEffect = false;
@@ -417,12 +432,12 @@ void rvBSEManagerLocal::SetEffectStopped(rvRenderEffectLocal* def, bool stopped)
 }
 
 void rvBSEManagerLocal::FreeEffect(rvRenderEffectLocal* def) {
-	if (def && def->index >= 0 && def->effect)
+	if (def && def->effect)
 	{
 		if (bse_debug.GetInteger())
 		{
-			idStr effectName = def->parms.declEffect->GetName();
-			common->Printf("Freeing effect %s\n", effectName.c_str());
+			const char* effectName = (def->parms.declEffect != NULL) ? def->parms.declEffect->GetName() : def->effect->GetDeclName();
+			common->Printf("Freeing effect %s\n", effectName);
 		}
 		def->effect->Destroy();
 		effects.Free(def->effect);
@@ -457,11 +472,26 @@ bool rvBSEManagerLocal::CheckDefForSound(const renderEffect_t* def) {
 }
 
 void rvBSEManagerLocal::BeginLevelLoad(void) {
+	pauseTime = -1.0f;
 	ResetRateTimes();
 }
 
 void rvBSEManagerLocal::EndLevelLoad(void) {
+	pauseTime = -1.0f;
 	ResetRateTimes();
+	if (effects.GetAllocCount() == 0) {
+		effects.Shutdown();
+	}
+	bool hasLiveTraceModel = false;
+	for (int i = 0; i < mTraceModels.Num(); ++i) {
+		if (mTraceModels[i] != NULL) {
+			hasLiveTraceModel = true;
+			break;
+		}
+	}
+	if (!hasLiveTraceModel) {
+		mTraceModels.Clear();
+	}
 }
 
 void rvBSEManagerLocal::ResetRateTimes(void) {

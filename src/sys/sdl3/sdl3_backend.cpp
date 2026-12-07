@@ -641,16 +641,26 @@ void QGL_Shutdown(void);
 
 
 static int SDL3_EventMilliseconds(Uint64 timestampNs) {
-	static const Uint64 SDL3_MAX_EVENT_MS = 0x7fffffffULL;
+	const int nowMs = Sys_Milliseconds();
 	if (timestampNs == 0) {
-		return Sys_Milliseconds();
+		return nowMs;
 	}
-	Uint64 timeMs = SDL_NS_TO_MS(timestampNs);
-	if (timeMs > SDL3_MAX_EVENT_MS) {
-		return static_cast<int>(SDL3_MAX_EVENT_MS);
+	const Uint64 sdlNowNs = SDL_GetTicksNS();
+	const int64_t deltaMs = (timestampNs >= sdlNowNs)
+		? static_cast<int64_t>((timestampNs - sdlNowNs) / 1000000ULL)
+		: -static_cast<int64_t>((sdlNowNs - timestampNs) / 1000000ULL);
+	const int64_t mapped = static_cast<int64_t>(nowMs) + deltaMs;
+	if (mapped <= 0) {
+		return 0;
 	}
-	return static_cast<int>(timeMs);
+	if (mapped >= idMath::INT_MAX) {
+		return idMath::INT_MAX;
+	}
+	return static_cast<int>(mapped);
 }
+
+static Uint32 s_sdlRoutedMouseButtonDownMask = 0;
+static Uint32 s_sdlRoutedMouseButtonPollMask = 0;
 
 static void SDL3_ClearInputQueues(void) {
 	Sys_EnterCriticalSection(CRITICAL_SECTION_ONE);
@@ -678,6 +688,8 @@ static void SDL3_ClearInputQueues(void) {
 	s_menuMouseRemainderY = 0.0f;
 	s_sdlRelativeMouseRemainderX = 0.0f;
 	s_sdlRelativeMouseRemainderY = 0.0f;
+	s_sdlRoutedMouseButtonDownMask = 0;
+	s_sdlRoutedMouseButtonPollMask = 0;
 	s_gamepadGyroLastTimestamp = 0;
 	s_gamepadGyroRemainderX = 0.0f;
 	s_gamepadGyroRemainderY = 0.0f;
@@ -1168,6 +1180,7 @@ static void SDL3_QueueKeyboardInput(int key, bool down, int time) {
 	const int next = (s_keyboardHead + 1) & SDL3_INPUT_QUEUE_MASK;
 	if (next == s_keyboardTail) {
 		Sys_InvalidateEventQueue(); // Legacy eviction is observable before loss.
+		// Tracked or not, the oldest input goes; the native owner retires on the changed token.
 		s_keyboardDisposition[s_keyboardTail] = {};
         s_keyboardRetirementSerials[s_keyboardTail] = 0;
 		s_keyboardTail = (s_keyboardTail + 1) & SDL3_INPUT_QUEUE_MASK;
@@ -1189,6 +1202,7 @@ static void SDL3_QueueMouseInput(int action, int value, int time) {
 	const int next = (s_mouseHead + 1) & SDL3_INPUT_QUEUE_MASK;
 	if (next == s_mouseTail) {
 		Sys_InvalidateEventQueue(); // Legacy eviction is observable before loss.
+		// Tracked or not, the oldest input goes; the native owner retires on the changed token.
 		s_mouseDisposition[s_mouseTail] = {};
         s_mouseRetirementSerials[s_mouseTail] = 0;
 		s_mouseTail = (s_mouseTail + 1) & SDL3_INPUT_QUEUE_MASK;
@@ -1500,7 +1514,13 @@ static bool SDL3_BuildGuiMouseTransform(sdl3GuiMouseTransform_t &transform) {
 		}
 	}
 
-	const bool preserveAspect = cvarSystem->GetCVarBool("ui_aspectCorrection");
+	static idCVar *uiAspectCorrectionCVar = NULL;
+	if (uiAspectCorrectionCVar == NULL && cvarSystem != NULL) {
+		uiAspectCorrectionCVar = cvarSystem->Find("ui_aspectCorrection");
+	}
+	const bool preserveAspect = (uiAspectCorrectionCVar != NULL)
+		? uiAspectCorrectionCVar->GetBool()
+		: cvarSystem->GetCVarBool("ui_aspectCorrection");
 	if (preserveAspect) {
 		const float scaleX = transform.drawAreaWidth / transform.guiWidth;
 		const float scaleY = transform.drawAreaHeight / transform.guiHeight;
@@ -1612,6 +1632,7 @@ static void SDL3_UpdateTextInputArea(void) {
 static void SDL3_UpdateTextInputState(void) {
 	if (!s_sdlWindow) {
 		s_sdlTextInputActive = false;
+		s_textInputAreaWindow = NULL;
 		return;
 	}
 
@@ -1754,6 +1775,22 @@ static void SDL3_QueueControllerActivity(int eventTime, int value) {
 static void SDL3_QueueMouseButtonEvent(int key, bool down, int eventTime, bool pollState) {
 	if (key == 0) {
 		return;
+	}
+	const int buttonIndex = key - K_MOUSE1;
+	const Uint32 buttonBit = (buttonIndex >= 0 && buttonIndex < 32) ? (1u << buttonIndex) : 0u;
+	if (down) {
+		s_sdlRoutedMouseButtonDownMask |= buttonBit;
+		if (pollState) {
+			s_sdlRoutedMouseButtonPollMask |= buttonBit;
+		} else {
+			s_sdlRoutedMouseButtonPollMask &= ~buttonBit;
+		}
+	} else {
+		if ((s_sdlRoutedMouseButtonPollMask & buttonBit) != 0u) {
+			pollState = true;
+		}
+		s_sdlRoutedMouseButtonDownMask &= ~buttonBit;
+		s_sdlRoutedMouseButtonPollMask &= ~buttonBit;
 	}
 
 	if (!SDL3_QueueRetainedKey(key,down,false,4096+key,eventTime))
@@ -1987,6 +2024,9 @@ static float SDL3_NormalizeSignedAxisFloat(Sint16 value) {
 // this sample before the configurable aiming dead zone, response curve and
 // inversion; applying those first would move the wheel's threshold.
 static void SDL3_PublishRadialStick(Sint16 rawX, Sint16 rawY) {
+	if (cvarSystem == NULL || !cvarSystem->IsInitialized()) {
+		return;
+	}
 	// openD3 (HF-09): an axis is written only when its sample changed, or when
 	// something else rewrote the cvar since; formatting the float for the cvar
 	// cost more than the rest of the axis update.
@@ -2397,7 +2437,6 @@ static void SDL3_NoteControllerAxesSampled(SDL_JoystickID device) {
 
 static void SDL3_ClearJoystickAxisStateUnlocked(void) {
 	memset(s_joystickAxisState, 0, sizeof(s_joystickAxisState));
-	SDL3_PublishRadialStick(0, 0);
 	// cleared axes are no longer the device's: the next axis event samples it again
 	s_controllerAxesDevice = 0;
 }
@@ -2406,6 +2445,7 @@ static void SDL3_ClearJoystickState(void) {
 	Sys_EnterCriticalSection(CRITICAL_SECTION_ONE);
 	SDL3_ClearJoystickAxisStateUnlocked();
 	Sys_LeaveCriticalSection(CRITICAL_SECTION_ONE);
+	SDL3_PublishRadialStick(0, 0);
 }
 
 static void SDL3_ClearControllerTrackingStateUnlocked(void) {
@@ -2421,6 +2461,7 @@ static void SDL3_ClearControllerTrackingState(void) {
 	Sys_EnterCriticalSection(CRITICAL_SECTION_ONE);
 	SDL3_ClearControllerTrackingStateUnlocked();
 	Sys_LeaveCriticalSection(CRITICAL_SECTION_ONE);
+	SDL3_PublishRadialStick(0, 0);
 }
 
 static void SDL3_PostControllerKeyEvent(int key, bool down, int eventTime) {
@@ -3401,8 +3442,17 @@ void Sys_SDL_InterfaceSignals(opend3::ui::InterfaceSignals &signals) {
 #if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
 	signals.mobileBuild = true;
 #endif
-	signals.sdlTablet = SDL_IsTablet();
-	signals.sdlTV = SDL_IsTV();
+	// openD3: the device class does not change while the game runs, and each
+	// query is a JNI call on Android; the UI asks several times a frame. Keep
+	// the answer once video is up (before that, SDL may not know yet).
+	static bool deviceClassKnown = false, sdlTablet = false, sdlTV = false;
+	if (!deviceClassKnown) {
+		sdlTablet = SDL_IsTablet();
+		sdlTV = SDL_IsTV();
+		deviceClassKnown = SDL_WasInit(SDL_INIT_VIDEO) != 0;
+	}
+	signals.sdlTablet = sdlTablet;
+	signals.sdlTV = sdlTV;
 	signals.touchscreen = s_interface.touchscreen || signals.mobileBuild;
 	signals.keyboard = s_interface.keyboardAttached || s_interface.keyboardUsed;
 	signals.mouse = s_interface.mouseAttached || s_interface.mouseUsed;
@@ -3488,7 +3538,8 @@ static void SDL3_HandleFingerEvent(const SDL_TouchFingerEvent &event, int eventT
 	}
 	if (down || up) {
 		const bool acceptsLoadingInput = openD3_AcceptingLoadingContinueInput();
-		if (routed || acceptsLoadingInput) {
+		const bool wasPressed = (s_sdlRoutedMouseButtonDownMask & 1u) != 0u;
+		if (routed || acceptsLoadingInput || (up && wasPressed)) {
 			SDL3_QueueMouseButtonEvent(K_MOUSE1, down, eventTime, routed);
 		}
 	}
@@ -5635,6 +5686,13 @@ static void SDL3_UpdateWindowAspectSnap(bool sawResizeEvent) {
 }
 
 static SDL_DisplayID SDL3_ResolveViewportDisplay(void) {
+	if (r_screen.GetInteger() < 0) {
+		const SDL_DisplayID primaryDisplay = SDL_GetPrimaryDisplay();
+		if (primaryDisplay != 0) {
+			return primaryDisplay;
+		}
+	}
+
 	const sdl3DisplaySelection_t selectedDisplay = SDL3_ResolveTargetDisplay(false);
 	if (r_screen.GetInteger() >= 0 && selectedDisplay.id != 0) {
 		return selectedDisplay.id;
@@ -5660,10 +5718,10 @@ static int SDL3_ClampViewportPixel(double value, int minValue, int maxValue) {
 
 // HDR state of the window's display, for HDR display output (VK-08). SDL
 // publishes it as window properties and announces every change. The renderer
-// polls this snapshot from its own thread, so SDL is only asked here, on the
-// main thread, and the generation is written last: a reader that saw a change
-// half-applied reads again when the generation moves.
-static std::atomic<unsigned int> s_displayHDRGeneration{ 1 };
+// polls this snapshot from its own thread using an even/odd seqlock (even =
+// stable, odd = update in progress), so SDL is only asked on the main thread
+// and readers always observe a consistent triple.
+static std::atomic<unsigned int> s_displayHDRGeneration{ 2 };
 static std::atomic<bool> s_displayHDREnabled{ false };
 static std::atomic<float> s_displayHDRWhiteLevel{ 1.0f };
 static std::atomic<float> s_displayHDRHeadroom{ 1.0f };
@@ -5681,14 +5739,19 @@ static void SDL3_RefreshDisplayHDRState( void ) {
 	}
 	if (!std::isfinite(whiteLevel) || whiteLevel <= 0.0f) whiteLevel = 1.0f;
 	if (!std::isfinite(headroom) || headroom < 1.0f) headroom = 1.0f;
-	if (enabled == s_displayHDREnabled.load() && whiteLevel == s_displayHDRWhiteLevel.load()
-			&& headroom == s_displayHDRHeadroom.load()) {
+	if (enabled == s_displayHDREnabled.load(std::memory_order_relaxed) &&
+			whiteLevel == s_displayHDRWhiteLevel.load(std::memory_order_relaxed) &&
+			headroom == s_displayHDRHeadroom.load(std::memory_order_relaxed)) {
 		return;
 	}
-	s_displayHDREnabled.store(enabled);
-	s_displayHDRWhiteLevel.store(whiteLevel);
-	s_displayHDRHeadroom.store(headroom);
-	s_displayHDRGeneration.fetch_add(1);
+	const unsigned int gen = s_displayHDRGeneration.load(std::memory_order_relaxed);
+	const unsigned int nextEven = (gen + 2u == 0u) ? 2u : (gen + 2u);
+	s_displayHDRGeneration.store(gen + 1u, std::memory_order_relaxed);
+	std::atomic_thread_fence(std::memory_order_release);
+	s_displayHDREnabled.store(enabled, std::memory_order_relaxed);
+	s_displayHDRWhiteLevel.store(whiteLevel, std::memory_order_relaxed);
+	s_displayHDRHeadroom.store(headroom, std::memory_order_relaxed);
+	s_displayHDRGeneration.store(nextEven, std::memory_order_release);
 	common->Printf("SDL3: display HDR %s, SDR white %.0f nits, headroom %.2f\n",
 		enabled ? "on" : "off", whiteLevel * 80.0f, headroom);
 }
@@ -5696,12 +5759,19 @@ static void SDL3_RefreshDisplayHDRState( void ) {
 static bool SDL3_WindowServices_QueryDisplayHDRState(renderDisplayHDRState_t *outState) {
 	if (!outState) return false;
 	unsigned int generation;
-	do {
-		generation = s_displayHDRGeneration.load();
-		outState->hdrEnabled = s_displayHDREnabled.load();
-		outState->sdrWhiteLevel = s_displayHDRWhiteLevel.load();
-		outState->hdrHeadroom = s_displayHDRHeadroom.load();
-	} while (generation != s_displayHDRGeneration.load());
+	for (;;) {
+		generation = s_displayHDRGeneration.load(std::memory_order_acquire);
+		if ((generation & 1u) != 0u) {
+			continue;
+		}
+		outState->hdrEnabled = s_displayHDREnabled.load(std::memory_order_relaxed);
+		outState->sdrWhiteLevel = s_displayHDRWhiteLevel.load(std::memory_order_relaxed);
+		outState->hdrHeadroom = s_displayHDRHeadroom.load(std::memory_order_relaxed);
+		std::atomic_thread_fence(std::memory_order_acquire);
+		if (generation == s_displayHDRGeneration.load(std::memory_order_relaxed)) {
+			break;
+		}
+	}
 	outState->generation = generation;
 	return true;
 }
@@ -5758,63 +5828,59 @@ static void SDL3_SetFullscreenState( bool fullscreen ) {
 }
 
 static void SDL3_UpdateDisplayViewport(SDL_DisplayID display, int windowX, int windowY, int windowWidth, int windowHeight, int pixelWidth, int pixelHeight) {
-	SDL3_SetUIViewport( 0, 0, pixelWidth, pixelHeight );
+	int uiX = 0;
+	int uiY = 0;
+	int uiWidth = pixelWidth;
+	int uiHeight = pixelHeight;
 
-	if (windowWidth <= 0 || windowHeight <= 0 || pixelWidth <= 0 || pixelHeight <= 0) {
-		return;
+	if (windowWidth > 0 && windowHeight > 0 && pixelWidth > 0 && pixelHeight > 0 && display != 0) {
+		SDL_Rect displayBounds;
+		if (SDL_GetDisplayBounds(display, &displayBounds)) {
+			const int64_t windowLeft = static_cast<int64_t>(windowX);
+			const int64_t windowTop = static_cast<int64_t>(windowY);
+			const int64_t windowRight = windowLeft + static_cast<int64_t>(windowWidth);
+			const int64_t windowBottom = windowTop + static_cast<int64_t>(windowHeight);
+			const int64_t displayLeft = static_cast<int64_t>(displayBounds.x);
+			const int64_t displayTop = static_cast<int64_t>(displayBounds.y);
+			const int64_t displayRight = displayLeft + static_cast<int64_t>(displayBounds.w);
+			const int64_t displayBottom = displayTop + static_cast<int64_t>(displayBounds.h);
+
+			const int64_t overlapLeft = (windowLeft > displayLeft) ? windowLeft : displayLeft;
+			const int64_t overlapTop = (windowTop > displayTop) ? windowTop : displayTop;
+			const int64_t overlapRight = (windowRight < displayRight) ? windowRight : displayRight;
+			const int64_t overlapBottom = (windowBottom < displayBottom) ? windowBottom : displayBottom;
+
+			if (overlapRight > overlapLeft && overlapBottom > overlapTop) {
+				const double pixelScaleX = static_cast<double>(pixelWidth) / static_cast<double>(windowWidth);
+				const double pixelScaleY = static_cast<double>(pixelHeight) / static_cast<double>(windowHeight);
+				const double localLeft = static_cast<double>(overlapLeft - windowLeft);
+				const double localTop = static_cast<double>(overlapTop - windowTop);
+				const double localRight = static_cast<double>(overlapRight - windowLeft);
+				const double localBottom = static_cast<double>(overlapBottom - windowTop);
+
+				int pixelLeft = SDL3_ClampViewportPixel(std::floor(localLeft * pixelScaleX), 0, pixelWidth);
+				int pixelTop = SDL3_ClampViewportPixel(std::floor(localTop * pixelScaleY), 0, pixelHeight);
+				int pixelRight = SDL3_ClampViewportPixel(std::ceil(localRight * pixelScaleX), pixelLeft, pixelWidth);
+				int pixelBottom = SDL3_ClampViewportPixel(std::ceil(localBottom * pixelScaleY), pixelTop, pixelHeight);
+
+				pixelLeft = idMath::ClampInt(0, pixelWidth, pixelLeft);
+				pixelTop = idMath::ClampInt(0, pixelHeight, pixelTop);
+				pixelRight = idMath::ClampInt(pixelLeft, pixelWidth, pixelRight);
+				pixelBottom = idMath::ClampInt(pixelTop, pixelHeight, pixelBottom);
+
+				const int viewportWidth = pixelRight - pixelLeft;
+				const int viewportHeight = pixelBottom - pixelTop;
+				if (viewportWidth > 0 && viewportHeight > 0) {
+					uiX = pixelLeft;
+					uiY = pixelTop;
+					uiWidth = viewportWidth;
+					uiHeight = viewportHeight;
+				}
+			}
+		}
 	}
 
-	if (display == 0) {
-		return;
-	}
-
-	SDL_Rect displayBounds;
-	if (!SDL_GetDisplayBounds(display, &displayBounds)) {
-		return;
-	}
-
-	const int64_t windowLeft = static_cast<int64_t>(windowX);
-	const int64_t windowTop = static_cast<int64_t>(windowY);
-	const int64_t windowRight = windowLeft + static_cast<int64_t>(windowWidth);
-	const int64_t windowBottom = windowTop + static_cast<int64_t>(windowHeight);
-	const int64_t displayLeft = static_cast<int64_t>(displayBounds.x);
-	const int64_t displayTop = static_cast<int64_t>(displayBounds.y);
-	const int64_t displayRight = displayLeft + static_cast<int64_t>(displayBounds.w);
-	const int64_t displayBottom = displayTop + static_cast<int64_t>(displayBounds.h);
-
-	const int64_t overlapLeft = (windowLeft > displayLeft) ? windowLeft : displayLeft;
-	const int64_t overlapTop = (windowTop > displayTop) ? windowTop : displayTop;
-	const int64_t overlapRight = (windowRight < displayRight) ? windowRight : displayRight;
-	const int64_t overlapBottom = (windowBottom < displayBottom) ? windowBottom : displayBottom;
-
-	if (overlapRight <= overlapLeft || overlapBottom <= overlapTop) {
-		return;
-	}
-
-	const double pixelScaleX = static_cast<double>(pixelWidth) / static_cast<double>(windowWidth);
-	const double pixelScaleY = static_cast<double>(pixelHeight) / static_cast<double>(windowHeight);
-	const double localLeft = static_cast<double>(overlapLeft - windowLeft);
-	const double localTop = static_cast<double>(overlapTop - windowTop);
-	const double localRight = static_cast<double>(overlapRight - windowLeft);
-	const double localBottom = static_cast<double>(overlapBottom - windowTop);
-
-	int pixelLeft = SDL3_ClampViewportPixel(std::floor(localLeft * pixelScaleX), 0, pixelWidth);
-	int pixelTop = SDL3_ClampViewportPixel(std::floor(localTop * pixelScaleY), 0, pixelHeight);
-	int pixelRight = SDL3_ClampViewportPixel(std::ceil(localRight * pixelScaleX), pixelLeft, pixelWidth);
-	int pixelBottom = SDL3_ClampViewportPixel(std::ceil(localBottom * pixelScaleY), pixelTop, pixelHeight);
-
-	pixelLeft = idMath::ClampInt(0, pixelWidth, pixelLeft);
-	pixelTop = idMath::ClampInt(0, pixelHeight, pixelTop);
-	pixelRight = idMath::ClampInt(pixelLeft, pixelWidth, pixelRight);
-	pixelBottom = idMath::ClampInt(pixelTop, pixelHeight, pixelBottom);
-
-	const int viewportWidth = pixelRight - pixelLeft;
-	const int viewportHeight = pixelBottom - pixelTop;
-	if (viewportWidth <= 0 || viewportHeight <= 0) {
-		return;
-	}
-
-	SDL3_SetUIViewport( pixelLeft, pixelTop, viewportWidth, viewportHeight );
+	SDL3_SetUIViewport( uiX, uiY, uiWidth, uiHeight );
 }
 
 static void SDL3_UpdateFullWindowViewport(int pixelWidth, int pixelHeight) {
@@ -5856,8 +5922,28 @@ static void SDL3_SnapshotCurrentWindowedPlacement(void) {
 	}
 }
 
+struct sdl3AppliedWindowPlacement_t {
+	SDL_Window *window = NULL;
+	SDL_WindowFlags windowFlags = 0;
+	int x = 0;
+	int y = 0;
+	int width = 0;
+	int height = 0;
+	int pixelWidth = 0;
+	int pixelHeight = 0;
+	int screen = -1;
+	float displayScale = 0.0f;
+	unsigned long long displayTopologyGeneration = 0;
+	bool canPersist = false;
+	bool useAbsolute = false;
+	bool valid = false;
+};
+static sdl3AppliedWindowPlacement_t s_appliedWindowPlacement;
+
 static void SDL3_RefreshWindowPlacement(void) {
 	if (!s_sdlWindow) {
+		s_appliedWindowPlacement.valid = false;
+		s_appliedWindowPlacement.window = NULL;
 		return;
 	}
 
@@ -5876,52 +5962,96 @@ static void SDL3_RefreshWindowPlacement(void) {
 	const bool windowIsFullscreen = (windowFlags & SDL_WINDOW_FULLSCREEN) != 0;
 	const bool canPersistWindowedPlacement = !windowIsHidden && !windowIsFullscreen && !win32.cdsFullscreen && !s_screenParmTransitionActive && !Sys_WindowPlacementLeaseActive();
 	const bool isWindowedResizable = (windowFlags & SDL_WINDOW_BORDERLESS) == 0;
+	const bool useAbsolutePlacement = SDL3_UseAbsoluteWindowPlacement();
 
 	const bool haveWindowPosition = SDL_GetWindowPosition(s_sdlWindow, &x, &y);
+	const bool haveWindowSize = SDL_GetWindowSize(s_sdlWindow, &width, &height);
+	if (!SDL_GetWindowSizeInPixels(s_sdlWindow, &pixelWidth, &pixelHeight)) {
+		pixelWidth = width;
+		pixelHeight = height;
+	}
+	const float rawDisplayScale = SDL_GetWindowDisplayScale(s_sdlWindow);
+	const float uiDisplayScale = std::isfinite(rawDisplayScale) && rawDisplayScale > 0.0f ? rawDisplayScale : 1.0f;
+	const int screenValue = r_screen.GetInteger();
+	const unsigned long long displayTopologyGen = Sys_DisplayTopologyGeneration();
+
+	if (s_appliedWindowPlacement.valid &&
+		s_appliedWindowPlacement.window == s_sdlWindow &&
+		s_appliedWindowPlacement.windowFlags == windowFlags &&
+		s_appliedWindowPlacement.x == x &&
+		s_appliedWindowPlacement.y == y &&
+		s_appliedWindowPlacement.width == width &&
+		s_appliedWindowPlacement.height == height &&
+		s_appliedWindowPlacement.pixelWidth == pixelWidth &&
+		s_appliedWindowPlacement.pixelHeight == pixelHeight &&
+		s_appliedWindowPlacement.screen == screenValue &&
+		s_appliedWindowPlacement.displayScale == uiDisplayScale &&
+		s_appliedWindowPlacement.displayTopologyGeneration == displayTopologyGen &&
+		s_appliedWindowPlacement.canPersist == canPersistWindowedPlacement &&
+		s_appliedWindowPlacement.useAbsolute == useAbsolutePlacement) {
+		return;
+	}
+
 	int frameX = x;
 	int frameY = y;
-	if (haveWindowPosition && SDL3_UseAbsoluteWindowPlacement()) {
+	if (haveWindowPosition && useAbsolutePlacement) {
 		SDL3_ClientOriginToFrameOrigin(x, y, frameX, frameY);
 	}
-	if (haveWindowPosition && canPersistWindowedPlacement && SDL3_UseAbsoluteWindowPlacement()) {
-		win32.win_xpos.SetInteger(frameX);
-		win32.win_ypos.SetInteger(frameY);
+	if (haveWindowPosition && canPersistWindowedPlacement && useAbsolutePlacement) {
+		if (win32.win_xpos.GetInteger() != frameX) {
+			win32.win_xpos.SetInteger(frameX);
+		}
+		if (win32.win_ypos.GetInteger() != frameY) {
+			win32.win_ypos.SetInteger(frameY);
+		}
 		win32.win_xpos.ClearModified();
 		win32.win_ypos.ClearModified();
 	}
 
-	const bool haveWindowSize = SDL_GetWindowSize(s_sdlWindow, &width, &height);
 	if (haveWindowSize && canPersistWindowedPlacement) {
 		if (isWindowedResizable && width > 0 && height > 0) {
-			r_windowWidth.SetInteger(width);
-			r_windowHeight.SetInteger(height);
+			if (r_windowWidth.GetInteger() != width) {
+				r_windowWidth.SetInteger(width);
+			}
+			if (r_windowHeight.GetInteger() != height) {
+				r_windowHeight.SetInteger(height);
+			}
 			r_windowWidth.ClearModified();
 			r_windowHeight.ClearModified();
 		}
 	}
 
-	if (canPersistWindowedPlacement && isWindowedResizable && haveWindowPosition && haveWindowSize && SDL3_UseAbsoluteWindowPlacement()) {
+	if (canPersistWindowedPlacement && isWindowedResizable && haveWindowPosition && haveWindowSize && useAbsolutePlacement) {
 		SDL3_RecordWindowedPlacement(frameX, frameY, width, height);
-	}
-
-	if (!SDL_GetWindowSizeInPixels(s_sdlWindow, &pixelWidth, &pixelHeight)) {
-		pixelWidth = width;
-		pixelHeight = height;
 	}
 
 	if (pixelWidth > 0 && pixelHeight > 0) {
 		SDL3_SetVidSize( pixelWidth, pixelHeight );
 	}
-	const float uiDisplayScale = SDL_GetWindowDisplayScale(s_sdlWindow);
-	engineWindowState.displayScale = std::isfinite(uiDisplayScale) && uiDisplayScale > 0 ? uiDisplayScale : 1.0f;
+	engineWindowState.displayScale = uiDisplayScale;
 	engineWindowState.pixelDensityX = width > 0 && pixelWidth > 0 ? static_cast<float>(pixelWidth) / width : 1.0f;
 	engineWindowState.pixelDensityY = height > 0 && pixelHeight > 0 ? static_cast<float>(pixelHeight) / height : 1.0f;
 
-	if (SDL3_UseAbsoluteWindowPlacement()) {
+	if (useAbsolutePlacement) {
 		SDL3_UpdateDisplayViewport(SDL3_ResolveViewportDisplay(), x, y, width, height, pixelWidth, pixelHeight);
 	} else {
 		SDL3_UpdateFullWindowViewport(pixelWidth, pixelHeight);
 	}
+
+	s_appliedWindowPlacement.window = s_sdlWindow;
+	s_appliedWindowPlacement.windowFlags = windowFlags;
+	s_appliedWindowPlacement.x = x;
+	s_appliedWindowPlacement.y = y;
+	s_appliedWindowPlacement.width = width;
+	s_appliedWindowPlacement.height = height;
+	s_appliedWindowPlacement.pixelWidth = pixelWidth;
+	s_appliedWindowPlacement.pixelHeight = pixelHeight;
+	s_appliedWindowPlacement.screen = screenValue;
+	s_appliedWindowPlacement.displayScale = uiDisplayScale;
+	s_appliedWindowPlacement.displayTopologyGeneration = displayTopologyGen;
+	s_appliedWindowPlacement.canPersist = canPersistWindowedPlacement;
+	s_appliedWindowPlacement.useAbsolute = useAbsolutePlacement;
+	s_appliedWindowPlacement.valid = true;
 }
 
 static void SDL3_PrintWaylandWindowState(const char *description) {
@@ -6427,32 +6557,57 @@ static void SDL3_DestroyGameWindow(void) {
 	Sys_KeepSplashAboveWindow(NULL);
 	SDL_DestroyWindow(s_sdlWindow);
 	s_sdlWindow = NULL;
+	s_textInputAreaWindow = NULL;
+	s_sdlTextInputActive = false;
 }
 
 static void SDL3_UpdateNativeWindowHandles(void) {
-	SDL3_RetireNativeWindowPublication();
 #if defined(OPEND3_SDL3_POSIX_HOST)
+	if (s_nativeWindowLive) {
+		SDL3_RetireNativeWindowPublication();
+	}
 	win32.hWnd = NULL;
 	win32.hDC = NULL;
 	// the rendering context handle is owned by the context half of the seam
 	// (renderer/OpenGL/gl_ContextSDL3.cpp); the old reverse write is gone
 	win32.hGLRC = NULL;
 #else
-	win32.hWnd = NULL;
-	win32.hDC = NULL;
-	win32.hGLRC = NULL;
-
 	if (!s_sdlWindow) {
+		if (s_nativeWindowLive || win32.hWnd != NULL) {
+			SDL3_RetireNativeWindowPublication();
+		}
+		win32.hWnd = NULL;
+		win32.hDC = NULL;
+		win32.hGLRC = NULL;
 		return;
 	}
 
 	SDL_PropertiesID props = SDL_GetWindowProperties(s_sdlWindow);
 	if (props == 0) {
+		if (s_nativeWindowLive || win32.hWnd != NULL) {
+			SDL3_RetireNativeWindowPublication();
+		}
+		win32.hWnd = NULL;
+		win32.hDC = NULL;
+		win32.hGLRC = NULL;
 		return;
 	}
 
-	win32.hWnd = (HWND)SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
-	win32.hDC = (HDC)SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WIN32_HDC_POINTER, NULL);
+	HWND newHwnd = (HWND)SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
+	HDC newHdc = (HDC)SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WIN32_HDC_POINTER, NULL);
+	const auto newHandle = reinterpret_cast<std::uintptr_t>(newHwnd);
+	const auto newWindow = static_cast<std::uint64_t>(SDL_GetWindowID(s_sdlWindow));
+	if (s_nativeWindowLive && newHandle != 0 && newWindow != 0 &&
+		win32.hWnd == newHwnd && s_nativeInputWindow.handle == newHandle && s_nativeInputWindow.window == newWindow) {
+		win32.hDC = newHdc;
+		win32.hGLRC = NULL;
+		return;
+	}
+
+	SDL3_RetireNativeWindowPublication();
+	win32.hWnd = newHwnd;
+	win32.hDC = newHdc;
+	win32.hGLRC = NULL;
 	SDL3_PublishNativeWindowIdentity();
 #endif
 }
@@ -6548,9 +6703,12 @@ static void SDL3_HandleWindowEvent(const SDL_WindowEvent &event, int eventTime) 
 		case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
 		case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN:
 			// OS-initiated transitions (macOS green traffic-light button,
-			// Window menu) never pass through the engine's screen-parm path;
-			// keep derived state consistent with the actual window so
-			// placement persistence and cursor routing behave.
+			// Window menu, Wayland WM) never pass through the engine's
+			// screen-parm path; keep derived state consistent with the actual
+			// window so placement persistence and cursor routing behave.
+			if (event.type == SDL_EVENT_WINDOW_LEAVE_FULLSCREEN && !s_screenParmTransitionActive) {
+				win32.cdsFullscreen = false;
+			}
 			SDL3_SetFullscreenState( (event.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN) || win32.cdsFullscreen );
 			SDL3_RefreshWindowPlacement();
 			SDL3_InvalidateMenuMouseRouting();
@@ -7003,6 +7161,9 @@ bool Sys_SDL_PumpEvents(void) {
 					break;
 				}
 				const char *text = event.text.text;
+				if (!text) {
+					break;
+				}
 				size_t remaining = SDL_strlen(text);
 				while (remaining > 0) {
 					const Uint32 codepoint = SDL_StepUTF8(&text, &remaining);
@@ -7116,10 +7277,13 @@ bool Sys_SDL_PumpEvents(void) {
 				const bool routedMouseInput = SDL3_IsMouseCaptured() || SDL3_ShouldRouteMenuMouse();
 				if (RetainedUI_IsOpen() && !(console && console->Active()) && SDL3_ShouldRouteMenuMouse())
 					SDL3_QueueRetainedPointer(event.button.x,event.button.y,eventTime);
-				if (routedMouseInput || openD3_AcceptingLoadingContinueInput()) {
-					const int key = SDL3_MapMouseButton(event.button.button);
-					if (key != 0) {
-						const bool down = event.button.down;
+				const int key = SDL3_MapMouseButton(event.button.button);
+				if (key != 0) {
+					const bool down = event.button.down;
+					const int buttonIndex = key - K_MOUSE1;
+					const bool wasPressed = (buttonIndex >= 0 && buttonIndex < 32)
+						&& ((s_sdlRoutedMouseButtonDownMask & (1u << buttonIndex)) != 0u);
+					if (routedMouseInput || openD3_AcceptingLoadingContinueInput() || (!down && wasPressed)) {
 						// Don't latch poll-path button state from the loading-continue
 						// gate into the first gameplay usercmd frame.
 						SDL3_QueueMouseButtonEvent(key, down, eventTime, routedMouseInput);
@@ -8176,7 +8340,8 @@ bool Sys_GetControllerTestState(controllerTestState_t &state) {
 	state.hasTriggerRumble = SDL3_ActiveGamepadHas(SDL_PROP_GAMEPAD_CAP_TRIGGER_RUMBLE_BOOLEAN);
 	state.steamInput = SDL_GetGamepadSteamHandle(s_sdlGamepad) != 0 &&
 		(!state.hasGyro || SDL_GetNumGamepadTouchpads(s_sdlGamepad) <= 0);
-	if (state.hasGyro && Sys_Milliseconds() - s_gyroTestTime < 100) {
+	const int gyroAge = Sys_Milliseconds() - s_gyroTestTime;
+	if (state.hasGyro && gyroAge >= 0 && gyroAge < 100) {
 		state.gyroYaw = s_gyroTestYaw;
 		state.gyroPitch = s_gyroTestPitch;
 	}
@@ -8354,9 +8519,12 @@ SMP acceleration
 */
 
 #if !defined(OPEND3_SDL3_POSIX_HOST)
-static void GLimp_RenderThreadWrapper(void) {
-	win32.glimpRenderThread();
+static DWORD WINAPI GLimp_RenderThreadWrapper(LPVOID) {
+	if (win32.glimpRenderThread != NULL) {
+		win32.glimpRenderThread();
+	}
 	(void)SDL_GL_MakeCurrent(s_sdlWindow, NULL);
+	return 0;
 }
 #endif
 
@@ -8375,17 +8543,27 @@ bool GLimp_SpawnRenderThread(void (*function)(void)) {
 	win32.renderCommandsEvent = CreateEvent(NULL, TRUE, FALSE, NULL);
 	win32.renderCompletedEvent = CreateEvent(NULL, TRUE, FALSE, NULL);
 	win32.renderActiveEvent = CreateEvent(NULL, TRUE, FALSE, NULL);
+	if (!win32.renderCommandsEvent || !win32.renderCompletedEvent || !win32.renderActiveEvent) {
+		if (win32.renderCommandsEvent) { CloseHandle(win32.renderCommandsEvent); win32.renderCommandsEvent = NULL; }
+		if (win32.renderCompletedEvent) { CloseHandle(win32.renderCompletedEvent); win32.renderCompletedEvent = NULL; }
+		if (win32.renderActiveEvent) { CloseHandle(win32.renderActiveEvent); win32.renderActiveEvent = NULL; }
+		common->Warning("GLimp_SpawnRenderThread: CreateEvent failed");
+		return false;
+	}
 	win32.glimpRenderThread = function;
 
 	win32.renderThreadHandle = CreateThread(
 		NULL,
 		0,
-		(LPTHREAD_START_ROUTINE)GLimp_RenderThreadWrapper,
-		0,
+		GLimp_RenderThreadWrapper,
+		NULL,
 		0,
 		&win32.renderThreadId);
 
 	if (!win32.renderThreadHandle) {
+		CloseHandle(win32.renderCommandsEvent); win32.renderCommandsEvent = NULL;
+		CloseHandle(win32.renderCompletedEvent); win32.renderCompletedEvent = NULL;
+		CloseHandle(win32.renderActiveEvent); win32.renderActiveEvent = NULL;
 		common->Error("GLimp_SpawnRenderThread: failed");
 	}
 
@@ -8612,13 +8790,16 @@ static void SDL3_PinBundledMoltenVKLibrary(void) {
 
 static bool SDL3_WindowServices_CreateWindowForFramebuffer(const renderFramebufferDesc_t *desc, const renderWindowParms_t *parms,
 														   renderModuleWindowInfo_t *outInfo, bool *outReusedPreservedWindow) {
+	if (parms == NULL || outInfo == NULL) {
+		return false;
+	}
 	const int requestedSurfaceKind = desc != NULL ? desc->surfaceKind : RENDER_SURFACE_GL;
 #if defined(OPEND3_SDL3_DARWIN_HOST)
 	if (requestedSurfaceKind == RENDER_SURFACE_VULKAN) {
 		SDL3_PinBundledMoltenVKLibrary();
 	}
 #endif
-	if (requestedSurfaceKind == RENDER_SURFACE_GL) {
+	if (requestedSurfaceKind == RENDER_SURFACE_GL && desc != NULL) {
 		SDL3_ApplyFramebufferDesc(desc);
 	}
 
@@ -8644,6 +8825,12 @@ static bool SDL3_WindowServices_CreateWindowForFramebuffer(const renderFramebuff
 
 		s_sdlWindow = SDL_CreateWindow(GAME_WINDOW_TITLE, parms->width, parms->height, flags);
 		if (!s_sdlWindow) {
+			// SDL's reason is the only actionable detail here: without it the
+			// caller reports a bare window-creation failure and the real cause
+			// (no Vulkan loader, an unsupported flag, no surface extension) is lost.
+			common->Warning("SDL3: SDL_CreateWindow(%s, %dx%d, flags=0x%llx) failed: %s",
+					requestedSurfaceKind == RENDER_SURFACE_VULKAN ? "Vulkan" : "OpenGL",
+					parms->width, parms->height, (unsigned long long)flags, SDL_GetError());
 			return false;
 		}
 		s_sdlWindowSurfaceKind = requestedSurfaceKind;
@@ -8822,6 +9009,9 @@ static bool SDL3_WindowServices_GetGLSwapInterval(int *outInterval) {
 }
 
 static bool SDL3_WindowServices_GetGLAttribute(int attribute, int *outValue) {
+	if (outValue == NULL) {
+		return false;
+	}
 	SDL_GLAttr sdlAttribute;
 	switch (attribute) {
 		case RENDER_GLATTR_CONTEXT_MAJOR_VERSION:	sdlAttribute = SDL_GL_CONTEXT_MAJOR_VERSION; break;
@@ -8882,7 +9072,15 @@ static bool SDL3_WindowServices_GetVulkanInstanceExtensions(const char **outName
 		*outCount = (int)sdlCount;
 	}
 	if (outNames != NULL) {
-		for (int i = 0; i < (int)sdlCount && i < maxNames; i++) {
+		if (maxNames < 0 || (int)sdlCount > maxNames) {
+			const int toCopy = maxNames > 0 ? maxNames : 0;
+			for (int i = 0; i < toCopy; i++) {
+				outNames[i] = names[i];
+			}
+			common->Warning("SDL3: Vulkan instance extension buffer too small (need %u, have %d)", sdlCount, maxNames);
+			return false;
+		}
+		for (int i = 0; i < (int)sdlCount; i++) {
 			outNames[i] = names[i];
 		}
 	}

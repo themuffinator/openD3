@@ -98,7 +98,7 @@ idCVar				idAsyncNetwork::master3( "net_master3", "", CVAR_SYSTEM | CVAR_ARCHIVE
 idCVar				idAsyncNetwork::master4( "net_master4", "", CVAR_SYSTEM | CVAR_ARCHIVE, "4th master server address" );
 idCVar				idAsyncNetwork::LANServer( "net_LANServer", "0", CVAR_SYSTEM | CVAR_BOOL | CVAR_NOCHEAT, "config LAN games only - affects clients and servers" );
 idCVar				idAsyncNetwork::serverReloadEngine( "net_serverReloadEngine", "0", CVAR_SYSTEM | CVAR_INTEGER | CVAR_NOCHEAT, "perform a full reload on next map restart (including flushing referenced pak files) - decreased if > 0" );
-idCVar				idAsyncNetwork::serverAllowServerMod( "net_serverAllowServerMod", "0", CVAR_SYSTEM | CVAR_BOOL | CVAR_NOCHEAT, "allow server-side mods" );
+idCVar				idAsyncNetwork::serverAllowServerMod( "net_serverAllowServerMod", "0", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_BOOL | CVAR_NOCHEAT, "allow server-side mods" );
 idCVar				idAsyncNetwork::idleServer( "si_idleServer", "0", CVAR_SYSTEM | CVAR_BOOL | CVAR_INIT | CVAR_SERVERINFO, "game clients are idle" );
 idCVar				idAsyncNetwork::clientDownload( "net_clientDownload", "1", CVAR_SYSTEM | CVAR_INTEGER | CVAR_ARCHIVE, "client pk4 downloads policy: 0 - never, 1 - ask, 2 - always (will still prompt for binary code)" );
 
@@ -268,6 +268,34 @@ bool idAsyncNetwork::GetMasterAddress( int index, netadr_t &adr ) {
 	}
 	adr = masters[ index ].address;
 	return true;
+}
+
+/*
+==================
+idAsyncNetwork::IsServerListMaster
+
+The client asks every configured master for servers (GetNETServers), so a list
+from any of them counts. Only slot 0 may look its name up here, as it always
+could: this runs for every out-of-band packet, and a lookup can block. The other
+slots are resolved by the query that sent to them. Authorization and version
+messages still come from slot 0 alone.
+==================
+*/
+bool idAsyncNetwork::IsServerListMaster( const netadr_t from ) {
+	if ( Sys_CompareNetAdrBase( from, GetMasterAddress() ) ) {
+		return true;
+	}
+	for ( int index = 1; index < MAX_MASTER_SERVERS; index++ ) {
+		const master_t &master = masters[ index ];
+		if ( master.var == NULL || master.var->GetString()[0] == '\0' || !master.resolved
+				|| master.var->IsModified() || master.address.type == NA_BAD ) {
+			continue;
+		}
+		if ( Sys_CompareNetAdrBase( from, master.address ) ) {
+			return true;
+		}
+	}
+	return false;
 }
 
 /*
@@ -905,7 +933,16 @@ void idAsyncNetwork::UpdateUI_f( const idCmdArgs &args ) {
 		common->Warning( "idAsyncNetwork::UpdateUI_f: server is not active\n" );
 		return;
 	}
-	int clientNum = atoi( args.Args( 1 ) );
+	const char *arg = args.Argv( 1 );
+	if ( !idStr::IsNumeric( arg ) ) {
+		common->Warning( "idAsyncNetwork::UpdateUI_f: invalid client number '%s'\n", arg );
+		return;
+	}
+	int clientNum = atoi( arg );
+	if ( clientNum < 0 || clientNum >= MAX_ASYNC_CLIENTS ) {
+		common->Warning( "idAsyncNetwork::UpdateUI_f: client number %d out of range\n", clientNum );
+		return;
+	}
 	server.UpdateUI( clientNum );
 }
 

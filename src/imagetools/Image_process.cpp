@@ -196,19 +196,29 @@ Normal maps and such should not be bilerped.
 */
 byte *R_Dropsample( const byte *in, int inwidth, int inheight,  
 							int outwidth, int outheight ) {
-	int		i, j, k;
+	int		i, j;
 	const byte	*inrow;
 	const byte	*pix1;
 	byte		*out, *out_p;
 
-	out = (byte *)R_StaticAlloc( outwidth * outheight * 4 );
+	if ( in == NULL || inwidth <= 0 || inheight <= 0 || outwidth <= 0 || outheight <= 0 ) {
+		return NULL;
+	}
+	const int64 outBytes = static_cast<int64>( outwidth ) * static_cast<int64>( outheight ) * 4;
+	if ( outBytes <= 0 || outBytes > idMath::INT_MAX ) {
+		return NULL;
+	}
+
+	out = (byte *)R_StaticAlloc( static_cast<int>( outBytes ) );
 	out_p = out;
 
-	for (i=0 ; i<outheight ; i++, out_p += outwidth*4 ) {
-		inrow = in + 4*inwidth*(int)((i+0.25)*inheight/outheight);
-		for (j=0 ; j<outwidth ; j++) {
-			k = j * inwidth / outwidth;
-			pix1 = inrow + k * 4;
+	for ( i = 0; i < outheight; i++, out_p += static_cast<size_t>( outwidth ) * 4 ) {
+		int srcY = static_cast<int>( ( ( static_cast<double>( i ) + 0.25 ) * static_cast<double>( inheight ) ) / static_cast<double>( outheight ) );
+		srcY = idMath::ClampInt( 0, inheight - 1, srcY );
+		inrow = in + static_cast<size_t>( srcY ) * static_cast<size_t>( inwidth ) * 4;
+		for ( j = 0; j < outwidth; j++ ) {
+			const int64 k = ( static_cast<int64>( j ) * static_cast<int64>( inwidth ) ) / static_cast<int64>( outwidth );
+			pix1 = inrow + static_cast<size_t>( k ) * 4;
 			out_p[j*4+0] = pix1[0];
 			out_p[j*4+1] = pix1[1];
 			out_p[j*4+2] = pix1[2];
@@ -242,10 +252,13 @@ Should we rewrite the normal as the centered average?
 ================
 */
 void	R_SetAlphaNormalDivergence( byte *in, int width, int height ) {
+	if ( in == NULL || width < 1 || height < 1 || (int64)width * height * 4 > 0x7FFFFFFF ) {
+		return;
+	}
 	for ( int y = 0 ; y < height ; y++ ) {
 		for ( int x = 0 ; x < width ; x++ ) {
 			// the divergence is the smallest dot product of any of the eight surrounding texels
-			byte	*pic_p = in + ( y * width + x ) * 4;
+			byte	*pic_p = in + ( (size_t)y * (size_t)width + (size_t)x ) * 4;
 			idVec3	center;
 			center[0] = ( pic_p[0] - 128 ) / 127;
 			center[1] = ( pic_p[1] - 128 ) / 127;
@@ -256,11 +269,13 @@ void	R_SetAlphaNormalDivergence( byte *in, int width, int height ) {
 
 			// FIXME: this assumes wrap mode, but should handle clamp modes and border colors
 			for ( int yy = -1 ; yy <= 1 ; yy++ ) {
+				const int ny = ( y + yy + height ) % height;
 				for ( int xx = -1 ; xx <= 1 ; xx++ ) {
 					if ( yy == 0 && xx == 0 ) {
 						continue;
 					}
-					byte	*corner_p = in + ( ((y+yy)&(height-1)) * width + ((x+xx)&width-1) ) * 4;
+					const int nx = ( x + xx + width ) % width;
+					byte	*corner_p = in + ( (size_t)ny * (size_t)width + (size_t)nx ) * 4;
 					idVec3	corner;
 					corner[0] = ( corner_p[0] - 128 ) / 127;
 					corner[1] = ( corner_p[1] - 128 ) / 127;
@@ -301,13 +316,16 @@ byte *R_MipMapWithAlphaSpecularity( const byte *in, int width, int height ) {
 	int		newWidth, newHeight;
 	float	*fbuf, *fbuf_p;
 
-	if ( width < 1 || height < 1 || ( width + height == 2 ) ) {
+	if ( in == NULL || width < 1 || height < 1 || ( width + height == 2 ) ) {
 		common->FatalError( "R_MipMapWithAlphaMin called with size %i,%i", width, height );
 	}
 
 	// convert the incoming texture to centered floating point
+	if ( (int64)width * height * 4 * (int64)sizeof( *fbuf ) > 0x7FFFFFFF ) {
+		common->FatalError( "R_MipMapWithAlphaSpecularity called with oversize %i,%i", width, height );
+	}
 	c = width * height;
-	fbuf = (float *)_alloca( c * 4 * sizeof( *fbuf ) );
+	fbuf = (float *)R_StaticAlloc( c * 4 * sizeof( *fbuf ) );
 	in_p = in;
 	fbuf_p = fbuf;
 	for ( i = 0 ; i < c ; i++, in_p+=4, fbuf_p += 4 ) {
@@ -328,7 +346,10 @@ byte *R_MipMapWithAlphaSpecularity( const byte *in, int width, int height ) {
 		newHeight = 1;
 	}
 	out = (byte *)R_StaticAlloc( newWidth * newHeight * 4 );
-    if (!out) return NULL;
+    if (!out) {
+		R_StaticFree( fbuf );
+		return NULL;
+	}
 	out_p = out;
 
 	in_p = in;
@@ -367,6 +388,7 @@ byte *R_MipMapWithAlphaSpecularity( const byte *in, int width, int height ) {
 		}
 	}
 
+	R_StaticFree( fbuf );
 	return out;
 }
 
@@ -397,8 +419,10 @@ Returns a new copy of the texture, quartered in size with gamma correction.
 ================
 */
 byte *R_MipMapWithSRGB( const byte *in, int width, int height ) {
-	if ( width < 1 || height < 1 || ( width == 1 && height == 1 ) ) { return NULL; }
-	byte *out = static_cast<byte *>( R_StaticAlloc( Max( 1, width / 2 ) * Max( 1, height / 2 ) * 4 ) );
+	if ( in == NULL || width < 1 || height < 1 || ( width == 1 && height == 1 ) ) { return NULL; }
+	const int64 outBytes = (int64)Max( 1, width / 2 ) * (int64)Max( 1, height / 2 ) * 4;
+	if ( outBytes <= 0 || outBytes > 0x7FFFFFFF ) { return NULL; }
+	byte *out = static_cast<byte *>( R_StaticAlloc( (int)outBytes ) );
 	if ( !out ) { return NULL; }
 	opend3SRGB::Downsample( in, width, height, out );
 	return out;
@@ -408,14 +432,14 @@ byte * R_MipMapWithGamma( const byte *in, int width, int height ) {
 	int		i, j;
 	const byte	*in_p;
 	byte	*out, *out_p;
-	int		row;
+	size_t	row;
 	int		newWidth, newHeight;
 
-	if ( width < 1 || height < 1 || ( width + height == 2 ) ) {
+	if ( in == NULL || width < 1 || height < 1 || ( width + height == 2 ) ) {
 		return NULL;
 	}
 
-	row = width * 4;
+	row = (size_t)width * 4;
 
 	newWidth = width >> 1;
 	newHeight = height >> 1;
@@ -425,7 +449,11 @@ byte * R_MipMapWithGamma( const byte *in, int width, int height ) {
 	if ( !newHeight ) {
 		newHeight = 1;
 	}
-	out = (byte *)R_StaticAlloc( newWidth * newHeight * 4 );
+	const int64 outBytes = (int64)newWidth * (int64)newHeight * 4;
+	if ( outBytes <= 0 || outBytes > 0x7FFFFFFF ) {
+		return NULL;
+	}
+	out = (byte *)R_StaticAlloc( (int)outBytes );
     if (!out) return NULL;
 	out_p = out;
 
@@ -434,22 +462,51 @@ byte * R_MipMapWithGamma( const byte *in, int width, int height ) {
 	width >>= 1;
 	height >>= 1;
 
+	static const int kGammaEncodeSteps = 1024;
+	static const auto &gammaEncodeLut = []() -> const float (&)[kGammaEncodeSteps + 1] {
+		static float lut[kGammaEncodeSteps + 1];
+		static bool built = false;
+		if ( !built ) {
+			for ( int k = 0; k <= kGammaEncodeSteps; ++k ) {
+				const float u = static_cast<float>( k ) / static_cast<float>( kGammaEncodeSteps );
+				lut[k] = 255.0f * idMath::Pow( u * u, 1.0f / 2.2f );
+			}
+			built = true;
+		}
+		return lut;
+	}();
+	auto encodeGamma = [&]( float lin ) -> byte {
+		if ( lin <= 0.0f ) {
+			return 0;
+		}
+		if ( lin >= 1.0f ) {
+			return 255;
+		}
+		const float u = sqrtf( lin ) * static_cast<float>( kGammaEncodeSteps );
+		const int idx = static_cast<int>( u );
+		const float val = ( idx >= kGammaEncodeSteps )
+			? gammaEncodeLut[kGammaEncodeSteps]
+			: gammaEncodeLut[idx] + ( u - static_cast<float>( idx ) ) * ( gammaEncodeLut[idx + 1] - gammaEncodeLut[idx] );
+		return idMath::Ftob( val );
+	};
+
 	if ( width == 0 || height == 0 ) {
 		width += height;	// get largest
 		for (i=0 ; i<width ; i++, out_p+=4, in_p+=8 ) {
-			out_p[0] = idMath::Ftob( 255.0f * idMath::Pow( 0.5f * ( mip_gammaTable[in_p[0]] + mip_gammaTable[in_p[4]] ), 1.0f / 2.2f ) );
-			out_p[1] = idMath::Ftob( 255.0f * idMath::Pow( 0.5f * ( mip_gammaTable[in_p[1]] + mip_gammaTable[in_p[5]] ), 1.0f / 2.2f ) );
-			out_p[2] = idMath::Ftob( 255.0f * idMath::Pow( 0.5f * ( mip_gammaTable[in_p[2]] + mip_gammaTable[in_p[6]] ), 1.0f / 2.2f ) );
-			out_p[3] = idMath::Ftob( 255.0f * idMath::Pow( 0.5f * ( mip_gammaTable[in_p[3]] + mip_gammaTable[in_p[7]] ), 1.0f / 2.2f ) );
+			out_p[0] = encodeGamma( 0.5f * ( mip_gammaTable[in_p[0]] + mip_gammaTable[in_p[4]] ) );
+			out_p[1] = encodeGamma( 0.5f * ( mip_gammaTable[in_p[1]] + mip_gammaTable[in_p[5]] ) );
+			out_p[2] = encodeGamma( 0.5f * ( mip_gammaTable[in_p[2]] + mip_gammaTable[in_p[6]] ) );
+			out_p[3] = encodeGamma( 0.5f * ( mip_gammaTable[in_p[3]] + mip_gammaTable[in_p[7]] ) );
 		}
 		return out;
 	}
-	for (i=0 ; i<height ; i++, in_p+=row) {
+	for (i=0 ; i<height ; i++) {
+		in_p = in + ( i * 2 ) * row;
 		for (j=0 ; j<width ; j++, out_p+=4, in_p+=8) {
-			out_p[0] = idMath::Ftob( 255.0f * idMath::Pow( 0.25f * ( mip_gammaTable[in_p[0]] + mip_gammaTable[in_p[4]] + mip_gammaTable[in_p[row+0]] + mip_gammaTable[in_p[row+4]] ), 1.0f / 2.2f ) );
-			out_p[1] = idMath::Ftob( 255.0f * idMath::Pow( 0.25f * ( mip_gammaTable[in_p[1]] + mip_gammaTable[in_p[5]] + mip_gammaTable[in_p[row+1]] + mip_gammaTable[in_p[row+5]] ), 1.0f / 2.2f ) );
-			out_p[2] = idMath::Ftob( 255.0f * idMath::Pow( 0.25f * ( mip_gammaTable[in_p[2]] + mip_gammaTable[in_p[6]] + mip_gammaTable[in_p[row+2]] + mip_gammaTable[in_p[row+6]] ), 1.0f / 2.2f ) );
-			out_p[3] = idMath::Ftob( 255.0f * idMath::Pow( 0.25f * ( mip_gammaTable[in_p[3]] + mip_gammaTable[in_p[7]] + mip_gammaTable[in_p[row+3]] + mip_gammaTable[in_p[row+7]] ), 1.0f / 2.2f ) );
+			out_p[0] = encodeGamma( 0.25f * ( mip_gammaTable[in_p[0]] + mip_gammaTable[in_p[4]] + mip_gammaTable[in_p[row+0]] + mip_gammaTable[in_p[row+4]] ) );
+			out_p[1] = encodeGamma( 0.25f * ( mip_gammaTable[in_p[1]] + mip_gammaTable[in_p[5]] + mip_gammaTable[in_p[row+1]] + mip_gammaTable[in_p[row+5]] ) );
+			out_p[2] = encodeGamma( 0.25f * ( mip_gammaTable[in_p[2]] + mip_gammaTable[in_p[6]] + mip_gammaTable[in_p[row+2]] + mip_gammaTable[in_p[row+6]] ) );
+			out_p[3] = encodeGamma( 0.25f * ( mip_gammaTable[in_p[3]] + mip_gammaTable[in_p[7]] + mip_gammaTable[in_p[row+3]] + mip_gammaTable[in_p[row+7]] ) );
 		}
 	}
 
@@ -485,14 +542,14 @@ byte * R_MipMap( const byte *in, int width, int height ) {
 	int		i, j;
 	const byte	*in_p;
 	byte	*out, *out_p;
-	int		row;
+	size_t	row;
 	int		newWidth, newHeight;
 
-	if ( width < 1 || height < 1 || ( width + height == 2 ) ) {
+	if ( in == NULL || width < 1 || height < 1 || ( width + height == 2 ) ) {
 		return NULL;
 	}
 
-	row = width * 4;
+	row = (size_t)width * 4;
 
 	newWidth = width >> 1;
 	newHeight = height >> 1;
@@ -502,7 +559,11 @@ byte * R_MipMap( const byte *in, int width, int height ) {
 	if ( !newHeight ) {
 		newHeight = 1;
 	}
-	out = (byte *)R_StaticAlloc( newWidth * newHeight * 4 );
+	const int64 outBytes = (int64)newWidth * (int64)newHeight * 4;
+	if ( outBytes <= 0 || outBytes > 0x7FFFFFFF ) {
+		return NULL;
+	}
+	out = (byte *)R_StaticAlloc( (int)outBytes );
     if (!out) return NULL;
 	out_p = out;
 
@@ -522,7 +583,8 @@ byte * R_MipMap( const byte *in, int width, int height ) {
 		return out;
 	}
 
-	for (i=0 ; i<height ; i++, in_p+=row) {
+	for (i=0 ; i<height ; i++) {
+		in_p = in + ( i * 2 ) * row;
 		for (j=0 ; j<width ; j++, out_p+=4, in_p+=8) {
 			out_p[0] = (in_p[0] + in_p[4] + in_p[row+0] + in_p[row+4])>>2;
 			out_p[1] = (in_p[1] + in_p[5] + in_p[row+1] + in_p[row+5])>>2;
@@ -581,31 +643,30 @@ void R_HorizontalFlip( byte *data, int width, int height ) {
 
 void R_VerticalFlip( byte *data, int width, int height ) {
 	int		i, j;
-	int		temp;
+	int		*pixels = (int *)data;
 
-	for ( i = 0 ; i < width ; i++ ) {
-		for ( j = 0 ; j < height / 2 ; j++ ) {
-			temp = *( (int *)data + j * width + i );
-			*( (int *)data + j * width + i ) = *( (int *)data + ( height - 1 - j ) * width + i );
-			*( (int *)data + ( height - 1 - j ) * width + i ) = temp;
+	for ( j = 0 ; j < height / 2 ; j++ ) {
+		int *topRow = pixels + j * width;
+		int *botRow = pixels + ( height - 1 - j ) * width;
+		for ( i = 0 ; i < width ; i++ ) {
+			const int temp = topRow[i];
+			topRow[i] = botRow[i];
+			botRow[i] = temp;
 		}
 	}
 }
 
 void R_RotatePic( byte *data, int width ) {
-	int		i, j;
-	int		*temp;
-
-	temp = (int *)R_StaticAlloc( width * width * 4 );
-
-	for ( i = 0 ; i < width ; i++ ) {
-		for ( j = 0 ; j < width ; j++ ) {
-			*( temp + i * width + j ) = *( (int *)data + j * width + i );
+	if ( data == NULL || width <= 1 ) {
+		return;
+	}
+	int *pixels = (int *)data;
+	for ( int i = 0 ; i < width ; i++ ) {
+		for ( int j = i + 1 ; j < width ; j++ ) {
+			const int temp = pixels[ (size_t)i * width + j ];
+			pixels[ (size_t)i * width + j ] = pixels[ (size_t)j * width + i ];
+			pixels[ (size_t)j * width + i ] = temp;
 		}
 	}
-
-	memcpy( data, temp, width * width * 4 );
-
-	R_StaticFree( temp );
 }
 

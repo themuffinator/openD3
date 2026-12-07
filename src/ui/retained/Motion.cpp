@@ -91,7 +91,11 @@ Value Motion::Sample(const Track& track, double milliseconds) {
 	for (size_t i = 1; i < track.keys.size(); ++i) {
 		const auto& a = track.keys[i-1];
 		const auto& b = track.keys[i];
-		if (milliseconds < b.atMs) return a.value.Interpolate(b.value,a.easing.Evaluate((milliseconds-a.atMs)/(b.atMs-a.atMs)));
+		if (milliseconds < b.atMs) {
+			const double span = b.atMs - a.atMs;
+			if (span <= 0.0) return b.value;
+			return a.value.Interpolate(b.value,a.easing.Evaluate((milliseconds-a.atMs)/span));
+		}
 	}
 	return track.keys.back().value;
 }
@@ -99,17 +103,27 @@ void Motion::Advance(double seconds) {
 	if (std::isfinite(seconds)) clock = std::max(clock,seconds);
 	if (sampled && sampledClock == clock) return;
 	sampled = true; sampledClock = clock;
-	if (!playing.empty()) Touch();
+	bool anyActive = false;
+	for (const auto& [key,item] : playing) if (!item.paused) { anyActive = true; break; }
+	if (!anyActive) return;
+	bool anyChanged = false;
 	std::vector<std::string> finished;
 	for (auto it = playing.begin(); it != playing.end();) {
 		auto& item = it->second;
-		const double elapsedMs = std::max(0.0,((item.paused ? item.pauseAt : clock)-item.start)*1000);
+		if (item.paused) { ++it; continue; }
+		const double elapsedMs = std::max(0.0,(clock-item.start)*1000);
 		const bool done = item.iterations != 0 && elapsedMs >= item.durationMs*item.iterations;
 		if (elapsedMs >= item.durationMs) item.track.keys.front().value = item.repeatStart;
-		Writable()[it->first] = Sample(item.track,done ? item.durationMs : std::fmod(elapsedMs,item.durationMs));
-		Changed(it->first);
+		const Value next = Sample(item.track,done ? item.durationMs : (item.durationMs > 0.0 ? std::fmod(elapsedMs,item.durationMs) : 0.0));
+		const Value& prev = Values().at(it->first);
+		if (prev.type != next.type || prev.data != next.data || prev.unit != next.unit || prev.text != next.text) {
+			Writable()[it->first] = next;
+			Changed(it->first);
+			anyChanged = true;
+		}
 		if (done) { finished.push_back(item.owner); it = playing.erase(it); } else ++it;
 	}
+	if (anyChanged || !finished.empty()) Touch();
 	for (const auto& owner : finished) if (!IsPlaying(owner)) NoteCompleted(owner);
 }
 void Motion::NoteCompleted(const std::string& id) {
@@ -190,7 +204,14 @@ void Motion::SetReducedMotion(bool enabled, double seconds) {
 			jumped.push_back(item.owner);
 			it = playing.erase(it); continue;
 		}
-		const double remaining = item.durationMs-std::fmod(std::max(0.0,((item.paused ? item.pauseAt : clock)-item.start)*1000),item.durationMs);
+		const double elapsedMs = std::max(0.0,((item.paused ? item.pauseAt : clock)-item.start)*1000);
+		const double remaining = item.durationMs > 0.0 ? item.durationMs - std::fmod(elapsedMs,item.durationMs) : 0.0;
+		if (!std::isfinite(remaining) || remaining <= 0.0) {
+			Writable()[it->first] = item.track.keys.back().value;
+			Changed(it->first);
+			jumped.push_back(item.owner);
+			it = playing.erase(it); continue;
+		}
 		item.durationMs = std::min(80.0,remaining);
 		item.track.keys = {{0,Values().at(it->first),{}},{item.durationMs,item.track.keys.back().value,{}}};
 		item.start = clock; item.pauseAt = clock; item.iterations = 1;
@@ -225,7 +246,7 @@ MotionSnapshot Motion::Capture(double seconds) const {
 		double elapsed = std::max(0.0,((item.paused ? item.pauseAt : candidate.clock)-item.start)*1000);
 		// An unbounded repeat only needs its phase and whether retargeting's
 		// first iteration has ended. Avoid accumulating years of elapsed time.
-		if (!item.iterations && elapsed >= item.durationMs) elapsed = item.durationMs+std::fmod(elapsed,item.durationMs);
+		if (!item.iterations && item.durationMs > 0.0 && elapsed >= item.durationMs) elapsed = item.durationMs+std::fmod(elapsed,item.durationMs);
 		result.playing.push_back({item.owner,key.first,key.second,item.track.keys.front().value,elapsed,item.durationMs,item.paused,item.reduced});
 	}
 	return result;

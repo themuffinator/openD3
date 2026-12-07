@@ -49,6 +49,8 @@ idRenderEntityLocal::idRenderEntityLocal() {
 	cachedDynamicCollisionModel = NULL;
 	dynamicModelJointsHash	= 0;
 	dynamicModelJointsHashValid = false;
+	dynamicModelShadowOnly	= false;
+	dynamicModelHasTempCache = false;
 	referenceBounds			= bounds_zero;
 	viewCount				= 0;
 	viewEntity				= NULL;
@@ -106,6 +108,9 @@ idRenderLightLocal::idRenderLightLocal() {
 	shadowMapStencilFallbackSticky = false;
 	shadowMapStencilFallbackFrame = 0;
 	shadowMapStencilFallbackCleanViews = 0;
+	shadowMapReceiverCleanValid = false;
+	shadowMapReceiverCleanGeneration = -1;
+	shadowMapReceiverCleanEpoch = 0;
 	shadowMapPrelightCaster = NULL;
 	shadowMapPrelightCasterSource = NULL;
 	shadowMapPrelightCasterSourceIndexes = 0;
@@ -123,6 +128,8 @@ idRenderLightLocal::idRenderLightLocal() {
 	numShadowFrustums		= 0;
 	viewCount				= 0;
 	viewLight				= NULL;
+	portalFogViewCount		= -1;
+	portalFogAlpha			= 0.0f;
 	references				= NULL;
 	foggedPortals			= NULL;
 	firstInteraction		= NULL;

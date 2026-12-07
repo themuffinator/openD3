@@ -39,8 +39,9 @@ static idCVar r_glesD3ShaderPath( "r_glesD3ShaderPath", "", CVAR_RENDERER,
 
 // [id][slot]: slot 0 is the BASE variant, slot 1 the program's alternate
 // (see glesD3ProgramVariant_t). Programs with no alternate leave slot 1 empty.
+static const GLuint		GLESD3_PROGRAM_UNKNOWN = ~static_cast<GLuint>( 0 );
 static glesProgram_t	gles_programs[ GLESD3_PROGRAM_COUNT ][ 2 ];
-static GLuint			gles_currentProgram = 0;
+static GLuint			gles_currentProgram = GLESD3_PROGRAM_UNKNOWN;
 
 /*
 ====================
@@ -354,7 +355,8 @@ static bool GLESD3_BuildProgram( glesD3ProgramId_t id, glesD3ProgramVariant_t va
 		idStr::Copynz( program->name, programName, sizeof( program->name ) );
 	}
 	program->uMVP = program->uColor = program->uTextureMatrix = -1;
-	program->uAlphaTest = program->uAlphaTestFunc = program->uTexture0 = program->uTexture1 = -1;
+	program->uAlphaTest = program->uAlphaTestFunc = program->uTexture0 = program->uTexture1 = program->uTexture2 = -1;
+	program->uParms = -1;
 	program->uTexMatrixS = program->uTexMatrixT = program->uVertexColor = -1;
 	program->uLocalLightOrigin = program->uLocalViewOrigin = -1;
 	program->uLightProjectionS = program->uLightProjectionT = program->uLightProjectionQ = -1;
@@ -424,8 +426,11 @@ static bool GLESD3_BuildProgram( glesD3ProgramId_t id, glesD3ProgramVariant_t va
 R_GLESD3_Programs_Init
 ====================
 */
+static int gles_programsContextGeneration = -1;
+
 bool R_GLESD3_Programs_Init( void ) {
 	R_GLESD3_Programs_Shutdown();
+	gles_programsContextGeneration = tr.glContextGeneration;
 
 	int built = 0;
 	int failed = 0;
@@ -460,18 +465,22 @@ R_GLESD3_Programs_Shutdown
 ====================
 */
 void R_GLESD3_Programs_Shutdown( void ) {
+	const bool canDelete = glConfig.isInitialized && gles_programsContextGeneration == tr.glContextGeneration;
 	for ( int i = 0; i < GLESD3_PROGRAM_COUNT; i++ ) {
 		for ( int slot = 0; slot < 2; slot++ ) {
-			if ( gles_programs[ i ][ slot ].program != 0 ) {
+			if ( gles_programs[ i ][ slot ].program != 0 && canDelete ) {
 				glDeleteProgram( gles_programs[ i ][ slot ].program );
 			}
 			memset( &gles_programs[ i ][ slot ], 0, sizeof( gles_programs[ i ][ slot ] ) );
 		}
 	}
 	if ( gles_currentProgram != 0 ) {
-		glUseProgram( 0 );
+		if ( canDelete ) {
+			glUseProgram( 0 );
+		}
 		gles_currentProgram = 0;
 	}
+	gles_programsContextGeneration = -1;
 }
 
 /*
@@ -518,7 +527,7 @@ R_GLESD3_InvalidateProgramState
 ====================
 */
 void R_GLESD3_InvalidateProgramState( void ) {
-	gles_currentProgram = 0;
+	gles_currentProgram = GLESD3_PROGRAM_UNKNOWN;
 }
 
 /*

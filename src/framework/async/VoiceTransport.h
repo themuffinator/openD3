@@ -18,6 +18,7 @@ struct Mailbox {
 	uint32_t time[MaxTalkers] = {};
 	int count = 0;
 	void Clear() { count = 0; }
+	bool Empty() const { return count == 0; }
 	bool Push( const uint8_t* frame, int bytes, uint32_t now ) {
 		if ( !frame || bytes < 1 || bytes > MaxWireFrame || frame[0] >= 32 ) return false;
 		int slot = 0;
@@ -29,11 +30,13 @@ struct Mailbox {
 		time[slot] = now;
 		return true;
 	}
-	int Take( uint8_t* output, uint32_t now ) {
+	int Take( uint8_t* output, uint32_t now, int maxBytes = MaxBatch ) {
+		const int budget = ( maxBytes < MaxBatch ) ? maxBytes : MaxBatch;
 		int length = 1;
 		output[0] = 0;
 		for ( int i = 0; i < count; ++i ) {
 			if ( now - time[i] > 100 ) continue;
+			if ( length + 2 + size[i] > budget ) continue;
 			output[length++] = uint8_t( size[i] );
 			output[length++] = uint8_t( size[i] >> 8 );
 			std::memcpy( output + length, data[i], size[i] );

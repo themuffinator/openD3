@@ -273,6 +273,12 @@ static bool AsyncClient_IsSafeDownloadPath( const char *path ) {
 }
 
 static void AsyncClient_CloseBackgroundDownloadFile( backgroundDownload_t &download ) {
+	if ( !download.completed.load() ) {
+		download.url.status.store( DL_ABORTING );
+		while ( !download.completed.load() ) {
+			Sys_Sleep( 10 );
+		}
+	}
 	idFile *file = download.f;
 	download.f = NULL;
 	if ( file != NULL ) {
@@ -301,6 +307,7 @@ idAsyncClient::idAsyncClient
 idAsyncClient::idAsyncClient( void ) {
 	guiNetMenu = NULL;
 	resumeReconnectTime = 0;
+	hasSavedSyncedCVars = false;
 	Clear();
 }
 
@@ -445,10 +452,27 @@ void idAsyncClient::Clear( void ) {
 
 /*
 ==================
+idAsyncClient::RestoreSyncedCVars
+==================
+*/
+void idAsyncClient::RestoreSyncedCVars( void ) {
+	if ( !hasSavedSyncedCVars ) {
+		return;
+	}
+	if ( cvarSystem != NULL ) {
+		cvarSystem->SetCVarsFromDictByFlags( savedSyncedCVars, CVAR_NETWORKSYNC );
+	}
+	savedSyncedCVars.Clear();
+	hasSavedSyncedCVars = false;
+}
+
+/*
+==================
 idAsyncClient::Shutdown
 ==================
 */
 void idAsyncClient::Shutdown( void ) {
+	RestoreSyncedCVars();
 	guiNetMenu = NULL;
 	backgroundDownload.url.url.Clear();
 	dlList.Clear();
@@ -668,6 +692,13 @@ void idAsyncClient::DisconnectFromServer( void ) {
 		// if we were actually connected, clear the pure list
 		fileSystem->ClearPureChecksums();
 
+#if !defined( OPEND3 )
+		// OPEND3-GATED(D9): Doom 3's v8 idGame has no rcon admin page.
+		if ( game != NULL ) {
+			game->ResetRconGuiStatus();
+		}
+#endif
+
 		// send reliable disconnect to server
 		msg.Init( msgBuf, sizeof( msgBuf ) );
 		msg.WriteByte( CLIENT_RELIABLE_MESSAGE_DISCONNECT );
@@ -691,6 +722,44 @@ void idAsyncClient::DisconnectFromServer( void ) {
 	}
 
 	active = false;
+	RestoreSyncedCVars();
+
+	// Reset transient per-connection state while preserving serverAddress for reconnect.
+	clientPrediction = 0;
+	clientPredictTime = 0;
+	memset( connectCandidates, 0, sizeof( connectCandidates ) );
+	connectCandidateCount = 0;
+	connectCandidateIndex = 0;
+	connectChallengesSent = 0;
+	connectInfoRequests = 0;
+	connectProtocolKnown = false;
+	connectChallengeDeferred = false;
+	deferredServerInfo = false;
+	serverId = 0;
+	serverChallenge = 0;
+	serverMessageSequence = 0;
+	resumeProbeTime = -1;
+	snapshotGameFrame = 0;
+	snapshotGameTime = 0;
+	snapshotSequence = 0;
+	gameInitId = GAME_INIT_ID_INVALID;
+	gameFrame = 0;
+	gameTimeResidual = 0;
+	gameTime = 0;
+	predictionMargin.Clear();
+	usercmdsSentThisFrame = 0;
+	memset( userCmds, 0, sizeof( userCmds ) );
+	AsyncClient_CloseBackgroundDownloadFile( backgroundDownload );
+	backgroundDownload.completed = true;
+	backgroundDownload.url.expectedSize = 0;
+	backgroundDownload.url.url.Clear();
+	dlList.Clear();
+	dlRequest = -1;
+	dlCount = -1;
+	memset( dlChecksums, 0, sizeof( int ) * MAX_PURE_PAKS );
+	currentDlSize = 0;
+	totalDlSize = 0;
+	guiNetMenu = NULL;
 }
 
 /*
@@ -825,8 +894,15 @@ void idAsyncClient::GetNETServers( void ) {
 	// openD3 MP-19: the HTTPS list as well, where the player has one; the two merge
 	serverListFallback.Start( cvarSystem->GetCVarString( "net_serverListUrl" ) );
 
-	netadr_t adr;
-	if ( idAsyncNetwork::GetMasterAddress( 0, adr ) ) {
+	// Every configured master, not slot 0 alone: net_master1..4 used to reach
+	// only the server's heartbeats, so a player could add a master but never
+	// see its list (found by openD3-ios). IsServerListMaster accepts the
+	// replies; duplicate addresses merge in the list.
+	for ( int masterIndex = 0; masterIndex < MAX_MASTER_SERVERS; masterIndex++ ) {
+		netadr_t adr;
+		if ( !idAsyncNetwork::GetMasterAddress( masterIndex, adr ) ) {
+			continue;
+		}
 		clientPort.SendPacket( adr, msg.GetData(), msg.GetSize() );
 
 		// Ask for the address-family tagged list as well. A master that does
@@ -1778,6 +1854,11 @@ void idAsyncClient::ProcessReliableMessagePure( const idBitMsg &msg ) {
 
 	session->SetGUI( NULL, NULL );
 
+	if ( msg.GetRemainingReadBits() < 32 ) {
+		common->Warning( "SERVER_RELIABLE_MESSAGE_PURE: truncated pure message; disconnecting safely" );
+		AsyncClient_StopAfterProtocolError();
+		return;
+	}
 	serverGameInitId = msg.ReadLong();
 
 	if ( serverGameInitId != gameInitId ) {
@@ -1919,6 +2000,13 @@ void idAsyncClient::ProcessReliableServerMessages( void ) {
 					AsyncClient_StopAfterProtocolError();
 					return;
 				}
+				if ( !hasSavedSyncedCVars ) {
+					const idDict *localSynced = cvarSystem->MoveCVarsToDict( CVAR_NETWORKSYNC );
+					if ( localSynced != NULL ) {
+						savedSyncedCVars = *localSynced;
+						hasSavedSyncedCVars = true;
+					}
+				}
 				cvarSystem->SetCVarsFromDictByFlags( info, CVAR_NETWORKSYNC );
 				if ( !idAsyncNetwork::AreCheatsEnabled() ) {
 					cvarSystem->ResetFlaggedVariables( CVAR_CHEAT );
@@ -1936,6 +2024,11 @@ void idAsyncClient::ProcessReliableServerMessages( void ) {
 				char string[MAX_STRING_CHARS];
 				clientNum = msg.ReadLong( );
 				ReadLocalizedServerString( msg, string, MAX_STRING_CHARS );
+				if ( msg.IsReadOverflowed() ) {
+					common->Warning( "SERVER_RELIABLE_MESSAGE_DISCONNECT: truncated disconnect message" );
+					AsyncClient_StopAfterProtocolError();
+					return;
+				}
 				// openD3: wire value - see SERVER_RELIABLE_MESSAGE_CLIENTINFO above.
 				if ( clientNum < 0 || clientNum >= MAX_ASYNC_CLIENTS ) {
 					common->Warning( "SERVER_RELIABLE_MESSAGE_DISCONNECT: bad client number %d, ignored", clientNum );
@@ -1959,6 +2052,11 @@ void idAsyncClient::ProcessReliableServerMessages( void ) {
 			}
 			case SERVER_RELIABLE_MESSAGE_APPLYSNAPSHOT: {
 				int sequence;
+				if ( msg.GetRemainingReadBits() < 32 ) {
+					common->Warning( "SERVER_RELIABLE_MESSAGE_APPLYSNAPSHOT: truncated snapshot sequence" );
+					AsyncClient_StopAfterProtocolError();
+					return;
+				}
 				sequence = msg.ReadLong();
 				if ( gameInitId == GAME_INIT_ID_INVALID ) {
 					// no game to apply it to (see the snapshot case)
@@ -2018,10 +2116,20 @@ void idAsyncClient::ProcessChallengeResponseMessage( const netadr_t from, const 
 		return;
 	}
 
-	serverChallenge = msg.ReadLong();
-	serverId = msg.ReadShort();
+	if ( msg.GetRemainingReadBits() < 48 ) {
+		common->DPrintf( "Ignoring truncated challenge response from %s\n", Sys_NetAdrToString( from ) );
+		return;
+	}
+	const int incomingChallenge = msg.ReadLong();
+	const int incomingServerId = msg.ReadShort();
 	msg.ReadString( serverGameBase, MAX_STRING_CHARS );
 	msg.ReadString( serverGame, MAX_STRING_CHARS );
+	if ( msg.IsReadOverflowed() ) {
+		common->DPrintf( "Ignoring truncated challenge response from %s\n", Sys_NetAdrToString( from ) );
+		return;
+	}
+	serverChallenge = incomingChallenge;
+	serverId = incomingServerId;
 
 	const bool otherGameDirectory = idStr::Icmp( cvarSystem->GetCVarString( "fs_game_base" ), serverGameBase ) ||
 		idStr::Icmp( cvarSystem->GetCVarString( "fs_game" ), serverGame );
@@ -2367,7 +2475,9 @@ void idAsyncClient::ProcessPrintMessage( const netadr_t from, const idBitMsg &ms
 			return;
 		}
 	}
-	guiNetMenu->SetStateString( "status", string );
+	if ( guiNetMenu != NULL ) {
+		guiNetMenu->SetStateString( "status", string );
+	}
 	// openD3: a server sends a denial or a bad-challenge notice only in answer to a
 	// connection request. An out-of-band packet needs nothing but the server's address
 	// on it, so past the handshake these are printed and not obeyed: one forged packet
@@ -2377,7 +2487,9 @@ void idAsyncClient::ProcessPrintMessage( const netadr_t from, const idBitMsg &ms
 		if ( game_opcode == ALLOW_BADPASS ) {
 			retpass = session->MessageBox( MSG_PROMPT, common->GetLanguageDict()->GetString ( "#str_04321" ), string, true, "passprompt_ok" );
 			ClearPendingPackets();
-			guiNetMenu->SetStateString( "status",  common->GetLanguageDict()->GetString ( "#str_04322" ));
+			if ( guiNetMenu != NULL ) {
+				guiNetMenu->SetStateString( "status",  common->GetLanguageDict()->GetString ( "#str_04322" ));
+			}
 			if ( retpass ) {
 				// #790
 				cvarSystem->SetCVarString( "password", "" );
@@ -2402,7 +2514,7 @@ idAsyncClient::ProcessServersListMessage
 ==================
 */
 void idAsyncClient::ProcessServersListMessage( const netadr_t from, const idBitMsg &msg ) {
-	if ( !Sys_CompareNetAdrBase( idAsyncNetwork::GetMasterAddress(), from ) ) {
+	if ( !idAsyncNetwork::IsServerListMaster( from ) ) {
 		common->DPrintf( "received a server list from %s - not a valid master\n", Sys_NetAdrToString( from ) );
 		return;
 	}
@@ -2430,7 +2542,7 @@ assembled from explicit bytes rather than read as a short.
 ==================
 */
 void idAsyncClient::ProcessServersListExtMessage( const netadr_t from, const idBitMsg &msg ) {
-	if ( !Sys_CompareNetAdrBase( idAsyncNetwork::GetMasterAddress(), from ) ) {
+	if ( !idAsyncNetwork::IsServerListMaster( from ) ) {
 		common->DPrintf( "received an extended server list from %s - not a valid master\n", Sys_NetAdrToString( from ) );
 		return;
 	}
@@ -2544,6 +2656,10 @@ bool idAsyncClient::ValidatePureServerChecksums( const netadr_t from, const idBi
 	numChecksums = 0;
 	do {
 		i = msg.ReadLong( );
+		if ( msg.IsReadOverflowed() ) {
+			common->Warning( "truncated pure pak list from server; ignoring the list" );
+			return false;
+		}
 		// openD3: a list naming one pak twice passes every check here, asks for
 		// a pure restart, and the restart then cannot match the second copy to
 		// a pak and ends the client with a fatal error. Refuse the list.
@@ -2562,6 +2678,10 @@ bool idAsyncClient::ValidatePureServerChecksums( const netadr_t from, const idBi
 	} while ( i );
 	inChecksums[ numChecksums ] = 0;
 	inGamePakChecksum = msg.ReadLong();
+	if ( msg.IsReadOverflowed() ) {
+		common->Warning( "truncated pure game pak checksum from server; ignoring the list" );
+		return false;
+	}
 
 	fsPureReply_t reply = fileSystem->SetPureServerChecksums( inChecksums, inGamePakChecksum, missingChecksums, &missingGamePakChecksum );
 	// Images drawn from the generated image cache, or from an expanded loading
@@ -2709,20 +2829,21 @@ void idAsyncClient::ConnectionlessMessage( const netadr_t from, const idBitMsg &
 		return;
 	}
 
-	// from master server:
+	// server lists, from any master the list query asked
+	if ( idStr::Icmp( string, "servers" ) == 0 || idStr::Icmp( string, "serversExt" ) == 0 ) {
+		if ( idAsyncNetwork::IsServerListMaster( from ) ) {
+			if ( idStr::Icmp( string, "servers" ) == 0 ) {
+				ProcessServersListMessage( from, msg );
+			} else {
+				// extended, address-family tagged server list
+				ProcessServersListExtMessage( from, msg );
+			}
+			return;
+		}
+	}
+
+	// from the authorizing master (slot 0) only:
 	if ( Sys_CompareNetAdrBase( from, idAsyncNetwork::GetMasterAddress( ) ) ) {
-		// server list
-		if ( idStr::Icmp( string, "servers" ) == 0 ) {
-			ProcessServersListMessage( from, msg );
-			return;
-		}
-
-		// extended, address-family tagged server list
-		if ( idStr::Icmp( string, "serversExt" ) == 0 ) {
-			ProcessServersListExtMessage( from, msg );
-			return;
-		}
-
 		if ( idStr::Icmp( string, "authKey" ) == 0 ) {
 			ProcessAuthKeyMessage( from, msg );
 			return;
@@ -2768,6 +2889,10 @@ void idAsyncClient::ConnectionlessMessage( const netadr_t from, const idBitMsg &
 		// prints remain tied to the exact current-server endpoint.
 		if ( !fromCurrentServer && !fromPendingRconOutput ) {
 			common->DPrintf( "got print from bad source: %s\n", Sys_NetAdrToString( from ) );
+			return;
+		}
+		if ( msg.GetRemainingReadBits() < 32 ) {
+			common->DPrintf( "got truncated print from %s\n", Sys_NetAdrToString( from ) );
 			return;
 		}
 		ProcessPrintMessage( from, msg );
@@ -2965,7 +3090,7 @@ void idAsyncClient::SendReliableGameMessage( const idBitMsg &msg ) {
 	idBitMsg	outMsg;
 	byte		msgBuf[MAX_MESSAGE_SIZE];
 
-	if ( clientState < CS_INGAME ) {
+	if ( clientState < CS_INGAME || msg.GetSize() < 0 || msg.GetSize() > MAX_MESSAGE_SIZE - 1 ) {
 		return;
 	}
 
@@ -3308,6 +3433,10 @@ void idAsyncClient::HandleDownloads( void ) {
 					progress_end = 100;
 				}
 				session->DownloadProgressBox( &backgroundDownload, dltitle, progress_start, progress_end );
+				if ( dlList.Num() == 0 ) {
+					AsyncClient_CloseBackgroundDownloadFile( backgroundDownload );
+					return;
+				}
 				if ( backgroundDownload.url.status == DL_DONE ) {				
 					idFile		*saveas;
 					const int	CHUNK_SIZE = 1024 * 1024;
@@ -3340,28 +3469,48 @@ void idAsyncClient::HandleDownloads( void ) {
 						return;
 					}
 					buf = (byte*)Mem_Alloc( CHUNK_SIZE );
+					if ( !buf ) {
+						common->Warning( "could not allocate copy buffer for download '%s'", finalPath.c_str() );
+						AsyncClient_CloseBackgroundDownloadFile( backgroundDownload );
+						fileSystem->CloseFile( saveas );
+						fileSystem->RemoveExplicitFile( finalPath );
+						dlList.Clear();
+						session->MessageBox( MSG_OK, common->GetLanguageDict()->GetString( "#str_07215" ), common->GetLanguageDict()->GetString( "#str_07216" ), true );
+						return;
+					}
 					f->Seek( 0, FS_SEEK_END );
 					remainlen = f->Tell();
 					f->Seek( 0, FS_SEEK_SET );
-					while ( remainlen ) {
+					bool copyFailed = remainlen < 0;
+					while ( !copyFailed && remainlen > 0 ) {
 						readlen = Min( remainlen, CHUNK_SIZE );
 						retlen = f->Read( buf, readlen );
 						if ( retlen != readlen ) {
-							common->FatalError( "short read %d of %d in idFileSystem::HandleDownload", retlen, readlen );
+							common->Warning( "short read %d of %d while saving download '%s'", retlen, readlen, finalPath.c_str() );
+							copyFailed = true;
+							break;
 						}
 						retlen = saveas->Write( buf, readlen );
 						if ( retlen != readlen ) {
-							common->FatalError( "short write %d of %d in idFileSystem::HandleDownload", retlen, readlen );
+							common->Warning( "short write %d of %d while saving download '%s'", retlen, readlen, finalPath.c_str() );
+							copyFailed = true;
+							break;
 						}
 						remainlen -= readlen;
 					}
 					AsyncClient_CloseBackgroundDownloadFile( backgroundDownload );
 					fileSystem->CloseFile( saveas );
-					common->Printf( "saved as %s\n", finalPath.c_str() );
 					Mem_Free( buf );
+					if ( copyFailed ) {
+						fileSystem->RemoveExplicitFile( finalPath );
+						dlList.Clear();
+						session->MessageBox( MSG_OK, common->GetLanguageDict()->GetString( "#str_07215" ), common->GetLanguageDict()->GetString( "#str_07216" ), true );
+						return;
+					}
+					common->Printf( "saved as %s\n", finalPath.c_str() );
 					
-					// add that file to our paks list
-					checksum = fileSystem->AddZipFile( dlList[ 0 ].filename );
+					// verify the checksum before mounting the pk4 on searchPaths
+					checksum = FS_AddVerifiedZipFile( dlList[ 0 ].filename, dlList[ 0 ].checksum );
 
 					// verify the checksum to be what the server says
 					if ( !checksum || checksum != dlList[ 0 ].checksum ) {
@@ -3414,7 +3563,8 @@ idAsyncClient::CheckTimeout
 ===============
 */
 bool idAsyncClient::CheckTimeout( void ) {
-	if ( lastPacketTime > 0 && ( lastPacketTime + idAsyncNetwork::clientServerTimeout.GetInteger()*1000 < clientTime ) ) {
+	const int64 timeoutMsec = static_cast<int64>( Max( 1, idAsyncNetwork::clientServerTimeout.GetInteger() ) ) * 1000;
+	if ( lastPacketTime > 0 && ( static_cast<int64>( clientTime ) - static_cast<int64>( lastPacketTime ) > timeoutMsec ) ) {
 		session->StopBox();
 		session->MessageBox( MSG_OK, common->GetLanguageDict()->GetString ( "#str_04328" ), common->GetLanguageDict()->GetString ( "#str_04329" ), true );
 		cmdSystem->BufferCommandText( CMD_EXEC_NOW, "disconnect" );
@@ -3430,6 +3580,10 @@ idAsyncClient::ProcessDownloadInfoMessage
 */
 void idAsyncClient::ProcessDownloadInfoMessage( const netadr_t from, const idBitMsg &msg ) {
 	char			buf[ MAX_STRING_CHARS ];
+	if ( msg.GetRemainingReadBits() < 40 ) {
+		common->Warning( "truncated download info header from server, ignored" );
+		return;
+	}
 	int				srvDlRequest = msg.ReadLong();
 	int				infoType = msg.ReadByte();
 	int				pakDl;
@@ -3461,13 +3615,18 @@ void idAsyncClient::ProcessDownloadInfoMessage( const netadr_t from, const idBit
 			sys->OpenURL( buf, true );
 		}
 	} else if ( infoType == SERVER_DL_LIST ) {
+		// Copy the pending request metadata before disconnecting because
+		// disconnect invokes Clear(), which resets dlCount and dlChecksums.
+		const int requestedDlCount = dlCount;
+		int requestedChecksums[ MAX_PURE_PAKS ];
+		memcpy( requestedChecksums, dlChecksums, sizeof( requestedChecksums ) );
 		cmdSystem->BufferCommandText( CMD_EXEC_NOW, "disconnect" );
 		if ( dlList.Num() ) {
 			common->Warning( "tried to process a download list while already busy downloading things" );
 			return;
 		}
-		if ( dlCount < 0 || dlCount > MAX_PURE_PAKS ) {
-			common->Warning( "bad download count %d from pending request", dlCount );
+		if ( requestedDlCount < 0 || requestedDlCount > MAX_PURE_PAKS ) {
+			common->Warning( "bad download count %d from pending request", requestedDlCount );
 			return;
 		}
 		// read the URLs, check against what we requested, prompt for download
@@ -3476,16 +3635,31 @@ void idAsyncClient::ProcessDownloadInfoMessage( const netadr_t from, const idBit
 		do {
 			pakIndex++;
 			pakDl = msg.ReadByte();
-			if ( pakDl != SERVER_PAK_END && pakIndex >= dlCount ) {
+			if ( msg.IsReadOverflowed() ) {
+				common->Warning( "truncated download info message from server; download list ignored" );
+				dlList.Clear();
+				return;
+			}
+			if ( pakDl != SERVER_PAK_END && pakIndex >= requestedDlCount ) {
 				common->Warning( "server sent more download entries than requested" );
 				dlList.Clear();
 				return;
 			}
 			if ( pakDl == SERVER_PAK_YES ) {
+				if ( requestedChecksums[ pakIndex ] == 0 ) {
+					common->Warning( "server offered an unsolicited download entry at index %d; download list ignored", pakIndex );
+					dlList.Clear();
+					return;
+				}
 				if ( pakIndex == 0 ) {
 					gotGame = true;
 				}
 				msg.ReadString( buf, MAX_STRING_CHARS );
+				if ( msg.IsReadOverflowed() ) {
+					common->Warning( "truncated download filename from server; download list ignored" );
+					dlList.Clear();
+					return;
+				}
 				if ( !AsyncClient_IsSafeDownloadPath( buf ) ) {
 					common->Warning( "server sent unsafe download path '%s'; download list ignored", buf );
 					dlList.Clear();
@@ -3493,6 +3667,11 @@ void idAsyncClient::ProcessDownloadInfoMessage( const netadr_t from, const idBit
 				}
 				entry.filename = buf;
 				msg.ReadString( buf, MAX_STRING_CHARS );
+				if ( msg.IsReadOverflowed() ) {
+					common->Warning( "truncated download URL from server; download list ignored" );
+					dlList.Clear();
+					return;
+				}
 				if ( !idURLPolicy::IsAllowedHTTPURL( buf ) ) {
 					common->Warning( "server supplied a package URL outside the bounded HTTP/HTTPS policy; download list ignored" );
 					dlList.Clear();
@@ -3500,26 +3679,36 @@ void idAsyncClient::ProcessDownloadInfoMessage( const netadr_t from, const idBit
 				}
 				entry.url = buf;
 				entry.size = msg.ReadLong();
+				if ( msg.IsReadOverflowed() ) {
+					common->Warning( "truncated download size from server; download list ignored" );
+					dlList.Clear();
+					return;
+				}
 				if ( entry.size <= 0 || totalDlSize > idMath::INT_MAX - entry.size ) {
 					common->Warning( "server sent invalid download size %d for '%s'; download list ignored", entry.size, entry.filename.c_str() );
 					dlList.Clear();
 					return;
 				}
 				// checksums are not transmitted, we read them from the dl request we sent
-				entry.checksum = dlChecksums[ pakIndex ];
+				entry.checksum = requestedChecksums[ pakIndex ];
 				totalDlSize += entry.size;
 				dlList.Append( entry );
 				common->Printf( "download %s from %s ( 0x%x )\n", entry.filename.c_str(), entry.url.c_str(), entry.checksum );
 			} else if ( pakDl == SERVER_PAK_NO ) {
 				msg.ReadString( buf, MAX_STRING_CHARS );
+				if ( msg.IsReadOverflowed() ) {
+					common->Warning( "truncated download info entry from server; download list ignored" );
+					dlList.Clear();
+					return;
+				}
 				entry.filename = buf;
 				entry.url = "";
 				entry.size = 0;
 				entry.checksum = 0;
 				dlList.Append( entry );
 				// first pak is game pak, only fail it if we actually requested it
-				if ( pakIndex != 0 || dlChecksums[ 0 ] != 0 ) {
-					common->Printf( "no download offered for %s ( 0x%x )\n", entry.filename.c_str(), dlChecksums[ pakIndex ] );
+				if ( pakIndex != 0 || requestedChecksums[ 0 ] != 0 ) {
+					common->Printf( "no download offered for %s ( 0x%x )\n", entry.filename.c_str(), requestedChecksums[ pakIndex ] );
 					gotAllFiles = false;
 				}
 			} else if ( pakDl != SERVER_PAK_END ) {
@@ -3528,12 +3717,11 @@ void idAsyncClient::ProcessDownloadInfoMessage( const netadr_t from, const idBit
 				return;
 			}			
 		} while ( pakDl != SERVER_PAK_END );
-		if ( dlList.Num() < dlCount ) {
-			common->Printf( "%d files were ignored by the server\n", dlCount - dlList.Num() );
+		if ( dlList.Num() < requestedDlCount ) {
+			common->Printf( "%d files were ignored by the server\n", requestedDlCount - dlList.Num() );
 			gotAllFiles = false;
 		}
 		sizeStr.BestUnit( "%.2f", totalDlSize, MEASURE_SIZE );
-		cmdSystem->BufferCommandText( CMD_EXEC_NOW, "disconnect" );
 		if ( totalDlSize == 0 ) {
 			// was no downloadable stuff for us
 			// "Can't connect to the pure server: no downloads offered"

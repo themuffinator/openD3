@@ -26,6 +26,7 @@ If you have questions concerning this license or the applicable additional terms
 ===========================================================================
 */
 #include "../../idlib/precompiled.h"
+#include "../../framework/NativeInputDispatch.h"
 #include "../sys_local.h"
 
 #include <sys/types.h>
@@ -44,6 +45,7 @@ If you have questions concerning this license or the applicable additional terms
 #include <fcntl.h>
 #include <limits.h>
 #include <time.h>
+#include <atomic>
 
 #if defined( USE_SDL3 )
 #include <SDL3/SDL.h>
@@ -97,6 +99,7 @@ idCVar in_tty( "in_tty", "1", CVAR_BOOL | CVAR_INIT | CVAR_SYSTEM, "terminal tab
 
 static bool				tty_enabled = false;
 static struct termios	tty_tc;
+static int				tty_stdinFlags = -1;
 
 // pid - useful when you attach to gdb..
 idCVar com_pid( "com_pid", "0", CVAR_INTEGER | CVAR_INIT | CVAR_SYSTEM, "process id" );
@@ -170,6 +173,10 @@ void Posix_Exit(int ret) {
 	}
 	if ( tty_enabled ) {
 		Sys_Printf( "shutdown terminal support\n" );
+		if ( tty_stdinFlags != -1 ) {
+			(void)fcntl( STDIN_FILENO, F_SETFL, tty_stdinFlags );
+			tty_stdinFlags = -1;
+		}
 		if ( tcsetattr( 0, TCSADRAIN, &tty_tc ) == -1 ) {
 			Sys_Printf( "tcsetattr failed: %s\n", strerror( errno ) );
 		}
@@ -281,26 +288,33 @@ void Sys_Quit(void) {
 Sys_Milliseconds
 ================
 */
-static uint64_t sys_timeBaseNs = 0;
-static int sys_lastMilliseconds = 0;
+alignas( 64 ) static std::atomic<uint64_t> sys_timeBaseNs( 0 );
+alignas( 64 ) static std::atomic<int> sys_lastMilliseconds( 0 );
 
 int Sys_Milliseconds( void ) {
 	struct timespec ts;
 
 	if ( clock_gettime( CLOCK_MONOTONIC, &ts ) != 0 ) {
-		return sys_lastMilliseconds;
+		return sys_lastMilliseconds.load( std::memory_order_relaxed );
 	}
 
 	const uint64_t nowNs = static_cast<uint64_t>( ts.tv_sec ) * 1000000000ull + static_cast<uint64_t>( ts.tv_nsec );
 
-	if ( sys_timeBaseNs == 0 ) {
-		sys_timeBaseNs = nowNs;
-		sys_lastMilliseconds = 0;
-		return sys_lastMilliseconds;
+	uint64_t baseNs = sys_timeBaseNs.load( std::memory_order_acquire );
+	if ( baseNs == 0 ) {
+		uint64_t expected = 0;
+		if ( sys_timeBaseNs.compare_exchange_strong( expected, nowNs, std::memory_order_acq_rel ) ) {
+			sys_lastMilliseconds.store( 0, std::memory_order_relaxed );
+			return 0;
+		}
+		baseNs = expected;
 	}
 
-	sys_lastMilliseconds = static_cast<int>( ( nowNs - sys_timeBaseNs ) / 1000000ull );
-	return sys_lastMilliseconds;
+	const int elapsed = ( nowNs >= baseNs ) ? static_cast<int>( ( nowNs - baseNs ) / 1000000ull ) : 0;
+	if ( elapsed != sys_lastMilliseconds.load( std::memory_order_relaxed ) ) {
+		sys_lastMilliseconds.store( elapsed, std::memory_order_relaxed );
+	}
+	return elapsed;
 }
 
 /*
@@ -397,7 +411,7 @@ int Sys_ListFiles( const char *directory, const char *extension, idStrList &list
 	
 	list.Clear();
 
-	debug = cvarSystem->GetCVarBool( "fs_debug" );
+	debug = ( cvarSystem != NULL && cvarSystem->IsInitialized() ) && cvarSystem->GetCVarBool( "fs_debug" );
 
 	if ( directory == NULL || directory[0] == '\0' ) {
 		if (debug) {
@@ -414,6 +428,9 @@ int Sys_ListFiles( const char *directory, const char *extension, idStrList &list
 		extension = "";
 		dironly = true;
 	}
+
+	const char *expectedExt = ( extension[0] == '.' ) ? extension + 1 : extension;
+	const bool filterExt = !dironly && expectedExt[0] != '\0';
 	
 	if ((fdir = opendir(directory)) == NULL) {
 		if (debug) {
@@ -421,6 +438,9 @@ int Sys_ListFiles( const char *directory, const char *extension, idStrList &list
 		}
 		return -1;
 	}
+
+	idStr search( directory );
+	const int baseLen = search.Length();
 	
 	while ((d = readdir(fdir)) != NULL) {
 		// readdir() exposes navigation entries that FindFirstFile does not.
@@ -429,21 +449,35 @@ int Sys_ListFiles( const char *directory, const char *extension, idStrList &list
 			( d->d_name[1] == '\0' || ( d->d_name[1] == '.' && d->d_name[2] == '\0' ) ) ) {
 			continue;
 		}
-		idStr search = directory;
-		search.AppendPath( d->d_name );
-		if (stat(search.c_str(), &st) == -1)
-			continue;
-		if (!dironly) {
-			idStr look(search);
-			idStr ext;
-			look.ExtractFileExtension(ext);
-			if (extension[0] != '\0' && ext.Icmp(&extension[1]) != 0) {
+		if ( filterExt ) {
+			const char *dot = strrchr( d->d_name, '.' );
+			if ( dot == NULL || idStr::Icmp( dot + 1, expectedExt ) != 0 ) {
 				continue;
 			}
 		}
-		if ((dironly && !(st.st_mode & S_IFDIR)) ||
-			(!dironly && (st.st_mode & S_IFDIR)))
+
+		bool isDir = false;
+		bool needStat = true;
+#if defined( _DIRENT_HAVE_D_TYPE ) || defined( __APPLE__ ) || defined( __linux__ ) || defined( __ANDROID__ )
+		if ( d->d_type == DT_DIR ) {
+			isDir = true;
+			needStat = false;
+		} else if ( d->d_type == DT_REG ) {
+			isDir = false;
+			needStat = false;
+		}
+#endif
+		if ( needStat ) {
+			search.CapLength( baseLen );
+			search.AppendPath( d->d_name );
+			if ( stat( search.c_str(), &st ) == -1 ) {
+				continue;
+			}
+			isDir = ( ( st.st_mode & S_IFDIR ) != 0 );
+		}
+		if ( ( dironly && !isDir ) || ( !dironly && isDir ) ) {
 			continue;
+		}
 
 		list.Append(d->d_name);
 	}
@@ -513,6 +547,9 @@ void Posix_QueEvent( sysEventType_t type, int value, int value2,
 		if ( eventOverflowDropped++ == 0 ) {
 			common->Printf( "Posix_QueEvent: overflow, dropping the oldest events\n" );
 		}
+		// The oldest event goes even when it is tracked, as in the pushed queue:
+		// the invalidation above makes the loss observable first, and a changed
+		// token requires the native owner to retire (EventQueueContinuity.h).
 		// we are discarding an event, but don't leak memory
 		// TTimo: verbose dropped event types?
 		Sys_DiscardQueuedEvent( *ev );
@@ -972,7 +1009,7 @@ char *Sys_GetClipboardData(void) {
 	memcpy( data, clipboardText, clipboardLength + 1 );
 	SDL_free( clipboardText );
 
-	strtok( data, "\n\r\b" );
+	data[ strcspn( data, "\n\r\b" ) ] = '\0';
 	return data;
 #else
 	Sys_Printf( "TODO: Sys_GetClipboardData\n" );
@@ -1141,10 +1178,19 @@ bool Sys_AlreadyRunning( void ) {
 #ifdef O_CLOEXEC
 	openFlags |= O_CLOEXEC;
 #endif
+#ifdef O_NOFOLLOW
+	openFlags |= O_NOFOLLOW;
+#endif
 
 	posix_instanceLockFd = open( lockPath, openFlags, 0600 );
 	if ( posix_instanceLockFd == -1 ) {
 		common->Printf( "WARNING: failed to open instance lock '%s': %s\n", lockPath, strerror( errno ) );
+		return false;
+	}
+	struct stat lockStat;
+	if ( fstat( posix_instanceLockFd, &lockStat ) != 0 || !S_ISREG( lockStat.st_mode ) || lockStat.st_uid != geteuid() ) {
+		Posix_ReleaseInstanceLock();
+		common->Printf( "WARNING: refusing unsafe instance lock '%s'\n", lockPath );
 		return false;
 	}
 
@@ -1266,11 +1312,13 @@ void Posix_InitConsoleInput( void ) {
 			return;
 		}
 		// make the input non blocking
-		if ( fcntl( STDIN_FILENO, F_SETFL, fcntl( STDIN_FILENO, F_GETFL, 0 ) | O_NONBLOCK ) == -1 ) {
+		const int origFlags = fcntl( STDIN_FILENO, F_GETFL, 0 );
+		if ( origFlags == -1 || fcntl( STDIN_FILENO, F_SETFL, origFlags | O_NONBLOCK ) == -1 ) {
 			Sys_Printf( "fcntl STDIN non blocking failed.  disabling terminal support: %s\n", strerror( errno ) );
 			in_tty.SetBool( false );
 			return;
 		}
+		tty_stdinFlags = origFlags;
 		tc = tty_tc;
 		/*
 		  ECHO: don't echo input characters
@@ -1350,6 +1398,8 @@ static const char *tty_InputState( int &inputLength, int &inputCursor ) {
 	return buffer;
 }
 
+static pthread_mutex_t posix_ttyMutex = PTHREAD_MUTEX_INITIALIZER;
+
 // clear the display of the line currently edited
 // bring cursor back to beginning of line
 void tty_Hide() {
@@ -1358,8 +1408,10 @@ void tty_Hide() {
 	if ( !tty_enabled ) {
 		return;
 	}
+	pthread_mutex_lock( &posix_ttyMutex );
 	if ( input_hide ) {
 		input_hide++;
+		pthread_mutex_unlock( &posix_ttyMutex );
 		return;
 	}
 	(void)tty_InputState( buf_len, cursor );
@@ -1374,6 +1426,7 @@ void tty_Hide() {
 		buf_len--;
 	}
 	input_hide++;
+	pthread_mutex_unlock( &posix_ttyMutex );
 }
 
 // show the current line
@@ -1382,7 +1435,11 @@ void tty_Show() {
 	if ( !tty_enabled ) {
 		return;
 	}
-	assert( input_hide > 0 );
+	pthread_mutex_lock( &posix_ttyMutex );
+	if ( input_hide <= 0 ) {
+		pthread_mutex_unlock( &posix_ttyMutex );
+		return;
+	}
 	input_hide--;
 	if ( input_hide == 0 ) {
 		int bufferLength = 0;
@@ -1397,11 +1454,12 @@ void tty_Show() {
 			}
 		}
 	}
+	pthread_mutex_unlock( &posix_ttyMutex );
 }
 
 void tty_FlushIn() {
   char key;
-  while ( read(0, &key, 1) != -1 ) {
+  while ( read( STDIN_FILENO, &key, 1 ) > 0 ) {
 	  Sys_Printf( "'%d' ", key );
   }
   Sys_Printf( "\n" );
@@ -1451,9 +1509,14 @@ char *Posix_ConsoleInput( void ) {
 					const bool privateCommand = cvarSystem != NULL && cvarSystem->IsInitialized() &&
 						cvarSystem->CommandContainsPrivateCVar( input_ret );
 					assert( hidden );
+					if ( privateCommand ) {
+						input_field.Clear();
+					}
 					tty_Show();
 					write( STDOUT_FILENO, &key, 1 );
-					input_field.Clear();
+					if ( !privateCommand ) {
+						input_field.Clear();
+					}
 					if ( !privateCommand ) {
 						if ( history_count < COMMAND_HISTORY ) {
 							history[ history_count ] = input_ret;
@@ -1664,6 +1727,10 @@ char *Posix_ConsoleInput( void ) {
 		// I'm pretty sure it could be re-enabled if needed, and just handling the Finder failure case right (TTimo)
 #ifndef MACOS_X
 		// no terminal support - read only complete lines
+		static bool		stdinClosed = false;
+		if ( stdinClosed ) {
+			return NULL;
+		}
 		int				len;
 		fd_set			fdset;
 		struct timeval	timeout;
@@ -1676,22 +1743,26 @@ char *Posix_ConsoleInput( void ) {
 			return NULL;
 		}
 
-		len = read( 0, input_ret, sizeof( input_ret ) );
+		len = read( 0, input_ret, sizeof( input_ret ) - 1 );
 		if ( len == 0 ) {
-			// EOF
+			// EOF: stop polling a closed pipe every frame
+			stdinClosed = true;
 			return NULL;
 		}
 
-		if ( len < 1 ) {
+		if ( len < 0 ) {
 			Sys_Printf( "read failed: %s\n", strerror( errno ) );	// something bad happened, cancel this line and print an error
 			return NULL;
 		}
 
-		if ( len == sizeof( input_ret ) ) {
+		if ( len == static_cast<int>( sizeof( input_ret ) - 1 ) ) {
 			Sys_Printf( "read overflow\n" );	// things are likely to break, as input will be cut into pieces
 		}
 
-		input_ret[ len-1 ] = '\0';		// rip off the \n and terminate
+		while ( len > 0 && ( input_ret[ len - 1 ] == '\n' || input_ret[ len - 1 ] == '\r' ) ) {
+			len--;
+		}
+		input_ret[ len ] = '\0';
 		return input_ret;
 #endif
 	}
@@ -1703,6 +1774,16 @@ called during frame loops, pacifier updates etc.
 this polls console input and keeps SDL window/input state current
 */
 void Sys_GenerateEvents( void ) {
+	static bool entered = false;
+	if ( entered ) {
+		return;
+	}
+	struct reentrancyGuard_t {
+		bool &flag;
+		explicit reentrancyGuard_t( bool &f ) : flag( f ) { flag = true; }
+		~reentrancyGuard_t() { flag = false; }
+	} guard( entered );
+
 	char *s;
 
 #if defined( USE_SDL3 )
@@ -1827,7 +1908,8 @@ void Sys_VPrintf(const char *msg, va_list arg) {
 #endif
 }
 
-static char posix_fatalBreadcrumbPath[ MAX_OSPATH ];
+static const int POSIX_FATAL_BREADCRUMB_PATH_SIZE = 4096;
+static char posix_fatalBreadcrumbPath[ POSIX_FATAL_BREADCRUMB_PATH_SIZE ];
 
 /*
 ================
@@ -1960,6 +2042,13 @@ void Sys_Error(const char *error, ...) {
 		text[sizeof( text ) - 1] = '\0';
 	}
 	text[sizeof( text ) - 1] = '\0';
+
+#if defined( USE_SDL3 ) && !defined( ID_DEDICATED )
+	(void)NativeInput_FatalRetire();
+#endif
+	if ( Posix_IsMainThread() && asyncThread.threadHandle != 0 ) {
+		Sys_DestroyThread( asyncThread );
+	}
 
 	Sys_SetFatalError( text );
 	Posix_AppendFatalBreadcrumb( text );

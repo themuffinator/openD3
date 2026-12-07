@@ -30,6 +30,7 @@ If you have questions concerning this license or the applicable additional terms
 
 
 #include "tr_local.h"
+#include "GLStateCache.h"
 #include "LevelShotDepth.h"
 #include "Model_local.h"
 #include "simplex.h"	// line font definition
@@ -542,10 +543,22 @@ static GLuint RB_ResolveForReadback( GLuint source, GLenum format, int width, in
 		memset( &copy, 0, sizeof( copy ) );
 		copy.contextGeneration = tr.glContextGeneration;
 	}
-	if ( copy.framebuffer == 0 ) {
-		glGenFramebuffers( 1, &copy.framebuffer );
-		glGenRenderbuffers( 1, &copy.renderbuffer );
+	if ( copy.framebuffer == 0 || copy.renderbuffer == 0 ) {
+		if ( copy.framebuffer == 0 ) {
+			glGenFramebuffers( 1, &copy.framebuffer );
+		}
+		if ( copy.renderbuffer == 0 ) {
+			glGenRenderbuffers( 1, &copy.renderbuffer );
+		}
 		if ( copy.framebuffer == 0 || copy.renderbuffer == 0 ) {
+			if ( copy.framebuffer != 0 ) {
+				glDeleteFramebuffers( 1, &copy.framebuffer );
+				copy.framebuffer = 0;
+			}
+			if ( copy.renderbuffer != 0 ) {
+				glDeleteRenderbuffers( 1, &copy.renderbuffer );
+				copy.renderbuffer = 0;
+			}
 			RB_WarnReadbackResolve( format, "no framebuffer object for the copy" );
 			return 0;
 		}
@@ -689,7 +702,7 @@ void RB_ScanStencilBuffer( void ) {
 
 	// print some stats (not supposed to do from back end in SMP...)
 	common->Printf( "stencil values:\n" );
-	for ( i = 0 ; i < 255 ; i++ ) {
+	for ( i = 0 ; i < 256 ; i++ ) {
 		if ( counts[i] ) {
 			common->Printf( "%i: %i\n", i, counts[i] );
 		}
@@ -758,6 +771,7 @@ static void R_ColorByStencilBuffer( void ) {
 	};
 
 	// clear color buffer to white (>6 passes)
+	const GLboolean scissorWasEnabled = glIsEnabled( GL_SCISSOR_TEST );
 	glClearColor( 1, 1, 1, 1 );
 	glDisable( GL_SCISSOR_TEST );
 	glClear( GL_COLOR_BUFFER_BIT );
@@ -771,6 +785,9 @@ static void R_ColorByStencilBuffer( void ) {
 	}
 
 	glStencilFunc( GL_ALWAYS, 0, 255 );
+	if ( scissorWasEnabled ) {
+		glEnable( GL_SCISSOR_TEST );
+	}
 }
 
 //======================================================================
@@ -3207,7 +3224,7 @@ static void RB_CaptureLevelshotDepth( void ) {
 	}
 
 	idTempArray<float> windowDepth( width * height );
-	while ( glGetError() != GL_NO_ERROR ) {
+	for ( int errGuard = 0; errGuard < 64 && glGetError() != GL_NO_ERROR; ++errGuard ) {
 	}
 	GLint sampleBuffers = 0;
 	glGetIntegerv( GL_SAMPLE_BUFFERS, &sampleBuffers );
@@ -3315,5 +3332,21 @@ void RB_ShutdownDebugTools( void ) {
 	for ( int i = 0; i < MAX_DEBUG_POLYGONS; i++ ) {
 		rb_debugPolygons[i].winding.Clear();
 	}
+#if !defined( OPEND3_RENDERER_VK_MODULE )
+	for ( int i = 0; i < 2; i++ ) {
+		debugResolveCopy_t &copy = rb_debugResolveCopies[i];
+		if ( glConfig.isInitialized && copy.contextGeneration == tr.glContextGeneration ) {
+			if ( copy.framebuffer != 0 && glDeleteFramebuffers != NULL ) {
+				glDeleteFramebuffers( 1, &copy.framebuffer );
+				R_GLStateCache().NotifyFramebufferDeleted( copy.framebuffer );
+			}
+			if ( copy.renderbuffer != 0 && glDeleteRenderbuffers != NULL ) {
+				glDeleteRenderbuffers( 1, &copy.renderbuffer );
+			}
+		}
+		memset( &copy, 0, sizeof( copy ) );
+		copy.contextGeneration = -1;
+	}
+#endif
 	RB_ClearViewLightDebugVisuals();
 }

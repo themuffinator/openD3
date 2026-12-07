@@ -53,6 +53,7 @@ OUTPUTS = {
     "demos": PAK0 / "guis" / "menu" / "demos.rui",
     "arena": PAK0 / "guis" / "menu" / "arena.rui",
     "multiplayer": PAK0 / "guis" / "menu" / "multiplayer.rui",
+    "mp_preferences": PAK0 / "guis" / "menu" / "mp_preferences.rui",
     "createserver": PAK0 / "guis" / "menu" / "createserver.rui",
     "joingame": PAK0 / "guis" / "menu" / "joingame.rui",
     "audio": PAK0 / "guis" / "menu" / "settings" / "audio.rui",
@@ -65,6 +66,7 @@ OUTPUTS = {
     "mp_summary": PAK0 / "guis" / "menu" / "mp_summary.rui",
     "arena_pause": PAK0 / "guis" / "menu" / "arena_pause.rui",
     "keyboard": PAK0 / "guis" / "menu" / "keyboard.rui",
+    "console": PAK0 / "guis" / "console.rui",
 }
 
 U = 1.5            # dp per stock source unit at the 720 dp canvas
@@ -432,6 +434,7 @@ SUMMARY_SHOT = (395.0, 77.0, 140.0, 105.0)   # u: left, top, width, height
 # The sections' sentences, in every shipped language.
 SUMMARY_CAMPAIGN, SUMMARY_ARENA = "#str_231552", "#str_231553"
 SUMMARY_JOIN, SUMMARY_CREATE, SUMMARY_DEMOS, SUMMARY_SETUP = "#str_231554", "#str_231555", "#str_231556", "#str_231557"
+SUMMARY_PREFERENCES = "#str_234001"
 SUMMARY_CONTROLS, SUMMARY_GAME, SUMMARY_DISPLAY, SUMMARY_AUDIO = "#str_231571", "#str_231572", "#str_231573", "#str_231574"
 SUMMARY_NEWGAME, SUMMARY_CHAPTERS = "#str_231575", "#str_231576"
 
@@ -5498,7 +5501,7 @@ def render(document: dict) -> str:
 
 
 NOTICE_DOCUMENTS = ("title", "pause", "singleplayer", "campaigns", "skill", "loadgame", "savegame", "restartlevel", "demos",
-                    "restartmenu", "credits", "arena", "multiplayer", "createserver", "joingame", "arena_pause", "settings")
+                    "restartmenu", "credits", "arena", "multiplayer", "mp_preferences", "createserver", "joingame", "arena_pause", "settings")
 
 
 def main() -> int:
@@ -5519,6 +5522,7 @@ def main() -> int:
     from retained_credits import credits_document
     from retained_arena import arena_document
     from retained_mp_page import multiplayer_document
+    from retained_mp_preferences import mp_preferences_document
     from retained_create_server import create_server_document
     from retained_join_game import join_game_document
     from retained_arena_pause import arena_pause_document
@@ -5527,6 +5531,7 @@ def main() -> int:
     from retained_game import game_document
     from retained_controls import controls_document
     from retained_keyboard import keyboard_document
+    from retained_console import console_document
     from retained_settings_page import settings_page_document
     from retained_system import system_document
     documents = {"title": title_document(), "pause": pause_document(), "pause_strogg": pause_document(strogg=True),
@@ -5544,10 +5549,11 @@ def main() -> int:
                  "credits": credits_document(),
                  "arena": arena_document(),
                  "multiplayer": multiplayer_document(),
+                 "mp_preferences": mp_preferences_document(),
                  "createserver": create_server_document(),
                  "joingame": join_game_document(),
                  "mp_escape": escape_document(), "mp_welcome": welcome_document(), "mp_summary": summary_document(),
-                 "mp_buy": buy_document(), "keyboard": keyboard_document(),
+                 "mp_buy": buy_document(), "keyboard": keyboard_document(), "console": console_document(),
                  "arena_pause": arena_pause_document(), "audio": audio_document(),
                  "game": game_document(), "controls": controls_document(), "system": system_document(),
                  "settings": settings_page_document()}
@@ -5572,7 +5578,8 @@ def main() -> int:
     documents["touch_msgbox"] = touch_message_box()
     OUTPUTS["touch_msgbox"] = PAK0 / "guis" / "menu" / "touch" / "msgbox.rui"
     with touch_geometry():
-        builders = {"game": game_document, "controls": controls_document, "audio": audio_document, "system": system_document}
+        builders = {"game": game_document, "controls": controls_document, "audio": audio_document, "system": system_document,
+                    "mp_preferences": mp_preferences_document}
         for page, name in TOUCH_PAGES.items():
             documents[name] = builders[page](touch=True)
             OUTPUTS[name] = PAK0 / "guis" / "menu" / "touch" / f"{page}.rui"
@@ -5580,6 +5587,7 @@ def main() -> int:
         safe_frame(document)
         check_text_bindings(document)
     stale = []
+    max_source_bytes = 16 * 1024 * 1024
     for name, document in documents.items():
         output = OUTPUTS[name]
         rendered = render(document)
@@ -5591,8 +5599,14 @@ def main() -> int:
                 stale.append(str(output.relative_to(ROOT)))
             continue
         output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_bytes(rendered.encode("utf-8"))
-        print(f"wrote {output.relative_to(ROOT)} ({len(rendered)} bytes)")
+        payload = rendered.encode("utf-8")
+        keep_lf = output.exists() and b"\r\n" not in output.read_bytes()
+        if keep_lf or len(payload) > max_source_bytes:
+            payload = rendered.replace("\r\n", "\n").encode("utf-8")
+        if len(payload) > max_source_bytes:
+            raise SystemExit(f"{output.relative_to(ROOT)}: {len(payload)} bytes exceeds the {max_source_bytes}-byte source limit")
+        output.write_bytes(payload)
+        print(f"wrote {output.relative_to(ROOT)} ({len(payload)} bytes)")
     if stale:
         print("stale generated documents: " + ", ".join(stale), file=sys.stderr)
         return 1

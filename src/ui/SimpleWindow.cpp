@@ -76,15 +76,25 @@ static bool ShouldDrawSplashUnderlay( const idMaterial *background, const idRect
 }
 
 static void DrawCinematicUnderlay( idDeviceContext *dc ) {
+	const idMaterial *white = ( dc != NULL ) ? dc->GetWhiteImage() : NULL;
+	if ( white == NULL ) {
+		white = declManager->FindMaterial( "_white" );
+	}
+	if ( white == NULL ) {
+		return;
+	}
 	const bool previousUIViewportMode = renderSystem->GetUseUIViewportFor2D();
 	renderSystem->SetUseUIViewportFor2D( false );
 	renderSystem->SetColor( colorBlack );
-	renderSystem->DrawStretchPic( 0.0f, 0.0f, SCREEN_WIDTH, SCREEN_HEIGHT, 0.0f, 0.0f, 1.0f, 1.0f, declManager->FindMaterial( "_white" ) );
+	renderSystem->DrawStretchPic( 0.0f, 0.0f, SCREEN_WIDTH, SCREEN_HEIGHT, 0.0f, 0.0f, 1.0f, 1.0f, white );
 	renderSystem->SetColor( colorWhite );
 	renderSystem->SetUseUIViewportFor2D( previousUIViewportMode );
 }
 
 static void DrawSplashUnderlay( idDeviceContext *dc ) {
+	if ( dc == NULL ) {
+		return;
+	}
 	const idVec4 underlayColor( 24.0f / 255.0f, 26.0f / 255.0f, 8.0f / 255.0f, 1.0f );
 	dc->DrawFilledRect( 0.0f, 0.0f, 640.0f, 480.0f, underlayColor );
 }
@@ -230,7 +240,7 @@ idSimpleWindow::~idSimpleWindow() {
 }
 
 void idSimpleWindow::StateChanged( bool redraw ) {
-	if ( redraw && background && background->CinematicLength() ) { 
+	if ( redraw && gui != NULL && background && background->CinematicLength() ) { 
 		background->UpdateCinematic( gui->GetTime() );
 	}
 }
@@ -313,7 +323,7 @@ void idSimpleWindow::DrawBackground(const idRectangle &drawRect) {
 					}
 					dc->AdjustCoords( &drawX, &drawY, &drawW, &drawH );
 
-					renderSystem->SetColor( matColor );
+					dc->SetDrawColor( matColor, background );
 					dc->DrawStretchPic( drawX, drawY, drawW, drawH, s0, t0, s1, t1, background );
 					return;
 				}
@@ -363,7 +373,7 @@ void idSimpleWindow::DrawBackground(const idRectangle &drawRect) {
 					}
 					dc->AdjustCoords( &drawX, &drawY, &drawW, &drawH );
 
-					renderSystem->SetColor( matColor );
+					dc->SetDrawColor( matColor, background );
 					dc->DrawStretchPic( drawX, drawY, drawW, drawH, s0, t0, s1, t1, background );
 					return;
 				}
@@ -402,7 +412,7 @@ void idSimpleWindow::DrawBackground(const idRectangle &drawRect) {
 					}
 					dc->AdjustCoords( &drawX, &drawY, &drawW, &drawH );
 
-					renderSystem->SetColor( matColor );
+					dc->SetDrawColor( matColor, background );
 					dc->DrawStretchPic( drawX, drawY, drawW, drawH, s0, t0, s1, t1, background );
 					return;
 				}
@@ -410,8 +420,10 @@ void idSimpleWindow::DrawBackground(const idRectangle &drawRect) {
 
 			float scalex, scaley;
 			if ( flags & WIN_NATURALMAT ) {
-				scalex = drawRect.w / background->GetImageWidth();
-				scaley = drawRect.h / background->GetImageHeight();
+				const int imgW = background->GetImageWidth();
+				const int imgH = background->GetImageHeight();
+				scalex = ( imgW > 0 ) ? ( drawRect.w / imgW ) : matScalex;
+				scaley = ( imgH > 0 ) ? ( drawRect.h / imgH ) : matScaley;
 			} else {
 				scalex = matScalex;
 				scaley = matScaley;
@@ -502,7 +514,7 @@ void idSimpleWindow::CalcClientRect(float xofs, float yofs) {
 
 void idSimpleWindow::Redraw(float x, float y) {
 	
-	if (!visible) {
+	if (!visible || dc == NULL) {
 		return;
 	}
 
@@ -569,13 +581,16 @@ intptr_t idSimpleWindow::GetWinVarOffset( idWinVar *wv, drawWin_t* owner) {
 		ret = (intptr_t)&( ( idSimpleWindow * ) 0 )->rotate;
 	}
 
-	if ( ret != -1 ) {
+	if ( ret != -1 && owner != NULL ) {
 		owner->simp = this;
 	}
 	return ret;
 }
 
 idWinVar *idSimpleWindow::GetWinVarByName(const char *_name) {
+	if ( _name == NULL ) {
+		return NULL;
+	}
 	idWinVar *retVar = NULL;
 	if (idStr::Icmp(_name, "background") == 0) {
 		retVar = &backGroundName;
@@ -706,6 +721,10 @@ idSimpleWindow::ReadFromSaveGame
 ========================
 */
 void idSimpleWindow::ReadFromSaveGame( idFile *savefile ) {
+	if ( savefile == NULL ) {
+		common->Error( "idSimpleWindow::ReadFromSaveGame: invalid input file for window '%s'", name.c_str() );
+		return;
+	}
 	int savedFlags;
 	idRectangle savedDrawRect;
 	idRectangle savedClientRect;
@@ -823,7 +842,7 @@ size_t idSimpleWindow::Size() {
 
 // jmarshall - quake 4 gui
 void idSimpleWindow::ResetCinematics(void) {
-	if (background) {
+	if (background && gui != NULL) {
 		background->ResetCinematicTime(gui->GetTime());
 	}
 }
