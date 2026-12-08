@@ -177,3 +177,7 @@ is limited to what the [rebase record](../doom3-rebase.md#verified) covers. See
   the network protocol stays 2.42. Upstream's new AAS validation refused
   every Doom 3 navigation file; it now accepts them. The shadow-map and depth
   of field shaders that the previous sync missed are merged.
+- Draw a brush model that meets its room along only one face. The renderer
+  left such a model out of every room, so it was invisible though it still
+  blocked you: in `game/mp/d3dm4` the floor `nkd_func_static_441` showed
+  black where you stand. From openPR06, thanks to Zekken01.

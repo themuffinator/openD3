@@ -1070,6 +1070,14 @@ run a map.
   keyboard and a simulated controller (`testPromptDevice`, `in_promptStyle`,
   `in_swapConfirmBack`), and a click on BACK closes CONTROLS
   (`docs/dev/ui/retained-menus.md`, Verified). No physical controller.
+- Brush models touching an area plane (2026-12-08, OpenGL, hidden window):
+  `listRenderEntityDefs` on a `game/mp/d3dm4` listen server. The staged
+  build of 29 November placed the floor `nkd_func_static_441` (-768 0 -160)
+  in no area; with the renderer change taken from openPR06 it is in one,
+  with two light interactions. Two `airtank.lwo` models at (-1127 -631 96)
+  and (-1143 -631 96) are in no area on either build, and neither log has an
+  error. The floor was not looked
+  at on screen, and Vulkan was not run.
 
 ## Open items
 

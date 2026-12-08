@@ -850,6 +850,7 @@ def python_checks(root: Path, every_host: bool = False) -> list[tuple[Path, list
         (root / "tools" / "tests" / "renderer_vulkan_static_geometry.py", []),
         (root / "tools" / "tests" / "renderer_vulkan_world_interaction_compatibility.py", []),
         (root / "tools" / "tests" / "renderer_hardening_contract.py", []),
+        (root / "tools" / "tests" / "entity_ref_touching_plane.py", []),
         (root / "tools" / "tests" / "renderer_shadow_cache_worlds.py", []),
         (root / "tools" / "tests" / "renderer_shared_domain_targets.py", []),
         (root / "tools" / "tests" / "savegame_corruption_contract.py", []),
