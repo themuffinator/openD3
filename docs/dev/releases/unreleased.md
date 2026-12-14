@@ -45,7 +45,8 @@ is limited to what the [rebase record](../doom3-rebase.md#verified) covers. See
   pre-rebase tree do not share saves or configs with this one.
 - Saves load only in the build that wrote them. A damaged save is refused
   with a message instead of being loaded.
-- Launch with `ui_retained 0`. openQ4's retained interface has no Doom 3 pages.
+- `ui_retained 1` is the default and presents nineteen Doom 3 retained
+  documents (`+set ui_retained 0` selects the stock menus throughout).
 - Only Windows x64 has been built and run.
 - A settings file written by an earlier build keeps `g_showPlayerShadow 0`,
   `r_correctspecular 1` and `r_normalizebumpmap 1`. Set the new defaults
@@ -78,6 +79,19 @@ is limited to what the [rebase record](../doom3-rebase.md#verified) covers. See
   shows instead. Buttons inside a stretched menu container now take the
   pointer where they are drawn; they had answered a whole expansion to the
   left.
+- Add the Doom 3 retained Demo Library (`guis/menu/demos.rui`, opened from
+  `MULTIPLAYER -> DEMOS` or `demoMenu`) and live two-line dialogue subtitles
+  overlay (`guis/hud/subtitles.rui` + `GAME OPTIONS -> SUBTITLES`), expanding
+  the generated Doom 3 retained suite to 19 documents.
+- Add controller aim assist (`GAME-05` / `PAD-03`, exposed on `CONTROLS ->
+  CONTROLLER`), Late Look presentation-view rotation (`in_presentationView`,
+  exposed on `CONTROLS -> MOUSE`), and `benchmarkViewSweep` /
+  `g_autoExecAfterMapLoad` / 6-argument `setviewpos` identically across both
+  `src/game/` and `src/d3xp/`.
+- Fix the remaining Android host defects (`PackageStorage.java`,
+  `openD3Activity.java` Quest headset support; `android_build.py` promoted to
+  passing) and clean remaining Quake 4/Prey image aliases, menu state flags,
+  levelshot fallbacks, `ArenaCampaign.cpp` module checks, and campaign strings.
 - Expand the Doom 3 retained menus (`SYSTEM` 5-tab display/lighting/post-fx/experimental/audio,
   `GAME OPTIONS` gameplay + UserStorage Phase 2 `FILES & STORAGE` modal,
   `CONTROLS` Mouse + Controller tabs, `LOAD GAME` / `SAVE GAME` Open Folder

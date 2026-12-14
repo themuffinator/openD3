@@ -4496,16 +4496,20 @@ void idSessionLocal::SetMainMenuGuiVars( bool refreshCatalogs ) {
 	guiMainMenu->SetStateString( "ingame", inGameState );
 	// the in-game Difficulty page opens on the difficulty being played
 	guiMainMenu->SetStateInt( "currentSkill", idMath::ClampInt( 0, 4, cvarSystem->GetCVarInteger( "g_skill" ) ) );
+#if !defined( OPEND3 )
 	guiMainMenu->SetStateInt( "ui_hitscanTint_idx", idStr::RailTintToRainbowIndex( cvarSystem->GetCVarString( "ui_hitscanTint" ) ) );
+#endif
 
 #ifdef ID_DEMO_BUILD
 	guiMainMenu->SetStateString( "nightmare", "0" );
 #else
 	guiMainMenu->SetStateString( "nightmare", cvarSystem->GetCVarBool( "g_nightmare" ) ? "1" : "0" );
 #endif
+#if !defined( OPEND3 )
 	guiMainMenu->SetStateString( "roadhouseCompleted", cvarSystem->GetCVarBool( "g_roadhouseCompleted" ) ? "1" : "0" );
 	guiMainMenu->SetStateString( "wicked", cvarSystem->GetCVarBool( "g_wicked" ) ? "1" : "0" );
 	guiMainMenu->SetStateString( "casino", cvarSystem->GetCVarBool( "g_casino" ) ? "1" : "0" );
+#endif
 #if defined( OPEND3 )
 	// Doom 3's server browser picture before a server is chosen.
 	guiMainMenu->SetStateString( "browser_levelshot", "guis/assets/splash/pdtempa" );
@@ -9234,6 +9238,26 @@ void idSessionLocal::HandleRetainedSessionRequest( idUserInterface *gui, const c
 		}
 		return;
 	}
+#if defined( OPEND3 )
+	if ( !idStr::Icmp( request, "multiplayerDemos" ) ) {
+		if ( mapSpawned || retainedPagePending != NULL ) {
+			return;
+		}
+		if ( idUserInterface *demos = RetainedDemosPage() ) {
+			HandleMainMenuCommands( "play main_menu_selection" );
+			retainedDemoFilter = 0;
+			PublishRetainedDemosPage( demos, NULL, 0, NULL );
+			if ( guiRetainedHome != NULL ) {
+				retainedPageHome = guiRetainedHome;
+				retainedPageHome->HandleNamedEvent( "depart" );
+			}
+			OpenRetainedDemos();
+			return;
+		}
+		OpenDemoMenu( true );
+		return;
+	}
+#endif
 	if ( !idStr::Icmpn( request, "options", 7 ) ) {
 		const bool controls = !idStr::Icmp( request, "optionsControls" ), gameOptions = !idStr::Icmp( request, "optionsGame" );
 		const char *stockItem = controls ? "ControlsBtnText" : gameOptions ? "GameOptionsBtnText" :
@@ -9534,6 +9558,7 @@ bool idSessionLocal::RetainedPageActive() const {
 		// from the home's list.
 		( guiRetainedJoin != NULL && guiActive == guiRetainedJoin ) ||
 		( guiRetainedCreate != NULL && guiActive == guiRetainedCreate ) ||
+		( guiRetainedDemos != NULL && guiActive == guiRetainedDemos ) ||
 #endif
 		( guiRetainedSettingsPage != NULL && guiActive == guiRetainedSettingsPage ) );
 }
@@ -11272,7 +11297,7 @@ void idSessionLocal::PublishRetainedJoinGame( idUserInterface *gui ) {
 		// the rows look none up.
 		const char *rowMap = server != NULL ? server->serverInfo.GetString( "si_map" ) : "";
 		gui->SetStateString( va( "join.row%d.shot", row ), server == NULL || ui_browserView.GetInteger() != 1 ? "" :
-			idServerScan::ValidMapPath( rowMap ) ? RetainedPauseShot( rowMap ).c_str() : "gfx/guis/loadscreens/generic" );
+			idServerScan::ValidMapPath( rowMap ) ? RetainedPauseShot( rowMap ).c_str() : RETAINED_LOAD_GENERIC_SHOT );
 		gui->SetStateString( va( "join.row%d.name", row ), name.c_str() );
 		gui->SetStateString( va( "join.row%d.ping", row ), ping.c_str() );
 		// The browser hears no packet loss, so the ping alone sets the bars.
@@ -11291,7 +11316,7 @@ void idSessionLocal::PublishRetainedJoinGame( idUserInterface *gui ) {
 		retainedJoinShot.Clear();
 	} else if ( retainedJoinShot.Length() == 0 || retainedJoinShotMap.Cmp( chosenMap ) != 0 ) {
 		retainedJoinShotMap = chosenMap;
-		retainedJoinShot = idServerScan::ValidMapPath( chosenMap ) ? RetainedPauseShot( chosenMap ) : idStr( "gfx/guis/loadscreens/generic" );
+		retainedJoinShot = idServerScan::ValidMapPath( chosenMap ) ? RetainedPauseShot( chosenMap ) : idStr( RETAINED_LOAD_GENERIC_SHOT );
 		UI_RetainedPrecacheImage( retainedJoinShot.c_str() );
 	}
 	gui->SetStateString( "join.shot", chosen >= 0 ? retainedJoinShot.c_str() : RETAINED_LOAD_GENERIC_SHOT );
@@ -12590,6 +12615,12 @@ void idSessionLocal::OpenRetainedDemos() {
 		}
 		return;
 	}
+#if defined( OPEND3 )
+	if ( retainedPageHome == NULL && guiRetainedHome != NULL && ( guiActive == guiRetainedHome || guiActive == guiMainMenu ) ) {
+		retainedPageHome = guiRetainedHome;
+		retainedPageHome->HandleNamedEvent( "depart" );
+	}
+#endif
 	SetGUI( page, NULL );
 #endif
 }
@@ -12706,7 +12737,11 @@ void idSessionLocal::HandleRetainedDemosRequest( idUserInterface *gui, const cha
 	const bool chosen = retainedDemoSelected >= 0 && retainedDemoSelected < count;
 	const idStr selectedPath = chosen ? demoLibrary[ retainedDemoRows[ retainedDemoSelected ] ].path : idStr();
 	if ( !idStr::Icmp( request, "demosBack" ) ) {
+#if defined( OPEND3 )
+		ReturnRetainedPage();
+#else
 		BeginRetainedSubpage( gui, false, RETAINED_SUBPAGE_DEMOS );
+#endif
 		return;
 	}
 	if ( !idStr::Icmp( request, "demosOpenFolder" ) ) {

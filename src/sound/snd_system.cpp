@@ -713,7 +713,7 @@ void idSoundSystemLocal::Init()
 	cmdSystem->AddCommand( "listSounds", ListSounds_f, CMD_FL_SOUND, "lists all sounds" );
 	cmdSystem->AddCommand( "listPlayingSounds", ListPlayingSounds_f, CMD_FL_SOUND, "lists currently playing sounds" );
 	cmdSystem->AddCommand( "s_dialogueVoices", SoundDialogueVoices_f, CMD_FL_SOUND, "reports current game-channel dialogue routing and OpenAL gain without printing transcripts" );
-	// listSubtitles is openD3's Prey subtitle table listing (registered below).
+	// listSubtitles lists registered subtitle table entries (registered below).
 	cmdSystem->AddCommand( "listActiveSubtitles", ListActiveSubtitles_f, CMD_FL_SOUND, "lists active subtitle identifiers and sample times without printing transcripts" );
 	cmdSystem->AddCommand( "s_soundDistances", SoundDistances_f, CMD_FL_SOUND,
 		"reports authored ranges, mixed distances and OpenAL spatial state", idCmdSystem::ArgCompletion_SoundName );
@@ -725,7 +725,7 @@ void idSoundSystemLocal::Init()
 	cmdSystem->AddCommand( "reloadSounds", ReloadSounds_f, CMD_FL_SOUND | CMD_FL_CHEAT, "reloads all sounds" );
 	cmdSystem->AddCommand( "s_restart", RestartSound_f, CMD_FL_SOUND, "restarts the sound system" );
 	cmdSystem->AddCommand( "listSamples", ListSamples_f, CMD_FL_SOUND, "lists all loaded sound samples" );
-	cmdSystem->AddCommand( "listSubtitles", ListSubtitles_f, CMD_FL_SOUND, "lists registered Prey subtitle entries" );
+	cmdSystem->AddCommand( "listSubtitles", ListSubtitles_f, CMD_FL_SOUND, "lists registered subtitle entries" );
 	cmdSystem->AddCommand( "listReverbs", ListReverbs_f, CMD_FL_SOUND, "lists the reverb presets, the map's area reverbs and the active reverb slots" );
 
 	idLib::Printf( "sound system initialized.\n" );

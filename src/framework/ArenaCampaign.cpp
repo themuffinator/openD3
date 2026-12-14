@@ -1079,6 +1079,17 @@ static bool ArenaHasProgressReveal( const arenaCampaignState_t *state ) {
 		state->resultUnlockedCampaign );
 }
 
+static bool ArenaIsMultiplayerModuleName( const char *moduleName ) {
+	if ( moduleName == NULL ) {
+		return false;
+	}
+#if defined( OPEND3 )
+	return idStr::Icmp( moduleName, "game" ) == 0 || idStr::Icmp( moduleName, "game-d3xp" ) == 0;
+#else
+	return idStr::Icmp( moduleName, "game_mp" ) == 0;
+#endif
+}
+
 static void ArenaSaveCurrentCVars( arenaCampaignState_t *state ) {
 	if ( state == NULL ) {
 		return;
@@ -1106,7 +1117,7 @@ static void ArenaSaveCurrentCVars( arenaCampaignState_t *state ) {
 		// the single-player front end must return this to game_mp's own default,
 		// rather than preserving game_sp's unrelated value.
 		if ( idStr::Icmp( name, "si_pure" ) == 0 &&
-			 idStr::Icmp( cvarSystem->GetCVarString( "com_activeGameModule" ), "game_mp" ) != 0 ) {
+			 !ArenaIsMultiplayerModuleName( cvarSystem->GetCVarString( "com_activeGameModule" ) ) ) {
 			state->resetCVars.Append( name );
 			state->cvarsSaved = true;
 			continue;
@@ -1437,7 +1448,7 @@ void idArenaCampaign::Init() {
 	// spawn command is later lost, a subsequent reload will abort and restore
 	// settings instead of preserving a stranded launch indefinitely.
 	if ( state->moduleTransitionPending &&
-		 idStr::Icmp( cvarSystem->GetCVarString( "com_activeGameModule" ), "game_mp" ) == 0 ) {
+		 ArenaIsMultiplayerModuleName( cvarSystem->GetCVarString( "com_activeGameModule" ) ) ) {
 		state->moduleTransitionPending = false;
 	}
 
@@ -1520,7 +1531,7 @@ void idArenaCampaign::Shutdown() {
 	const bool enteringArenaModule =
 		IsActive() &&
 		state->moduleTransitionPending &&
-		idStr::Icmp( cvarSystem->GetCVarString( "com_nextGameModule" ), "game_mp" ) == 0;
+		ArenaIsMultiplayerModuleName( cvarSystem->GetCVarString( "com_nextGameModule" ) );
 	if ( !enteringArenaModule ) {
 		AbortMatch();
 	}
@@ -2610,7 +2621,7 @@ bool idArenaCampaign::PrepareServer() {
 	}
 
 	state->moduleTransitionPending =
-		idStr::Icmp( cvarSystem->GetCVarString( "com_activeGameModule" ), "game_mp" ) != 0;
+		!ArenaIsMultiplayerModuleName( cvarSystem->GetCVarString( "com_activeGameModule" ) );
 
 	// The second call happens after game_mp has registered its CVAR_GAME vars,
 	// so this incremental save also captures settings unavailable in game_sp.
@@ -2815,7 +2826,7 @@ bool idArenaCampaign::RestartMatchInPlace( int token ) {
 #else
 	const arenaMatch_t *match = ArenaMatchForToken( state, token );
 	if ( match == NULL || !state->botsPopulated || game == NULL || !sessLocal.IsMapSpawned() ||
-		 idStr::Icmp( cvarSystem->GetCVarString( "com_activeGameModule" ), "game_mp" ) != 0 ||
+		 !ArenaIsMultiplayerModuleName( cvarSystem->GetCVarString( "com_activeGameModule" ) ) ||
 		 !idAsyncNetwork::server.IsActive() ) {
 		common->Printf( "arena campaign: match %d has no running server to restart\n", token );
 		return false;
@@ -2914,7 +2925,7 @@ void idArenaCampaign::PopulateBots() {
 	if ( !IsActive() || state->botsPopulated ) {
 		return;
 	}
-	if ( idStr::Icmp( cvarSystem->GetCVarString( "com_activeGameModule" ), "game_mp" ) != 0 ||
+	if ( !ArenaIsMultiplayerModuleName( cvarSystem->GetCVarString( "com_activeGameModule" ) ) ||
 		 !idAsyncNetwork::server.IsActive() ) {
 		common->Warning(
 			"arena campaign: could not populate match %d (module='%s', server=%d)",

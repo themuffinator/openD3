@@ -43,11 +43,11 @@ roadmap.
 | --- | ---: | --- |
 | [Upstream sync (SYNC)](#upstream-sync) | 0 | The next merge |
 | [Play evidence (PLAY)](#play-evidence) | 2 | Resurrection of Evil, a real match |
-| [Game library and API (GAME)](#game-library-and-api) | 10 | Interpolation, stamped saves, remaining engine services |
-| [Interface and settings (MENU)](#interface-and-settings) | 5 | Retained HUD, demo library, remaining stock pages, follow-ups |
-| [Rendering and performance (GFX)](#rendering-and-performance) | 7 | A measurement harness, Vulkan on Doom 3, the default renderer |
+| [Game library and API (GAME)](#game-library-and-api) | 8 | Interpolation, stamped saves, remaining engine services |
+| [Interface and settings (MENU)](#interface-and-settings) | 4 | Retained HUD, remaining stock pages, playback controls, follow-ups |
+| [Rendering and performance (GFX)](#rendering-and-performance) | 6 | Doom 3 measurement scenarios, Vulkan on Doom 3, the default renderer |
 | [Platforms and release (PLAT)](#platforms-and-release) | 6 | Linux and Steam Deck, a first release, the master server |
-| [Tooling and documentation (QA)](#tooling-and-documentation) | 4 | CI, the start-up warnings, the last Quake 4 and Prey handling |
+| [Tooling and documentation (QA)](#tooling-and-documentation) | 3 | CI, the start-up warnings, the last Quake 4 and Prey handling |
 
 ## Priorities and sequence
 
@@ -93,13 +93,11 @@ These need openD3's own GPL code in `src/game` and `src/d3xp`; some need new
   240 and auto-detection sets it to the display's refresh rate, so on 90,
   144 or 165 Hz screens each tick is shown an uneven number of times, which
   judders. `idGameLocal::Draw` draws the last tick's state; upstream's
-  interpolation is in its SDK-licensed game. Late look
-  (`in_presentationView`, `UsercmdGen.cpp`) is archived and described, but
-  nothing in either game tree calls `GetPresentationViewAngles`. Done when
-  both trees interpolate the camera, view weapon, entity transforms and
-  skeletons and remote views between ticks without changing saves, demos or
-  network play, and late look has a caller. Until then, cap gameplay
-  presentation at a multiple of 60 and hide late look.
+  interpolation is in its SDK-licensed game. Late look (`in_presentationView`)
+  is now bridged from `Session.cpp` into `PlayerView.cpp` across both
+  `src/game` and `src/d3xp` and exposed on `CONTROLS -> MOUSE` (2026-12-14).
+  Done when both trees also interpolate entity transforms, skeletons and remote
+  views between ticks without changing saves, demos or network play.
 - **GAME-02** Write a stamped savegame payload. *P1, Game.* Open item 2: saves
   load only in the build that wrote them. Done when the game writes a
   versioned, checksummed payload, written for openD3, that a later build
@@ -109,30 +107,23 @@ These need openD3's own GPL code in `src/game` and `src/d3xp`; some need new
   and the loading screen has no server roster (`Session.cpp`,
   `Doom3GameCompat.h`). (`GAME-03` closed 2026-12-14: `g_inCinematicState` in
   both game trees now feeds `Doom3Game_InCinematic()`.)
-- **GAME-05** Pick aim-assist targets. *P2, Game; upstream PAD-03.* The engine
-  applies `in_aimAssistSlow`, `in_aimAssistYaw` and `in_aimAssistPitch`;
-  only upstream's game sets them.
-- **GAME-06** Verify controller haptics on hardware. *P2, Game; upstream
-  PAD-08.* Weapon-fire rumble/trigger pulses (`ControllerRumblePulse`,
-  `ControllerTriggerPulse`), directional damage haptics
-  (`ControllerDirectionalPulse`) and per-frame weapon/health adaptive-trigger
-  state (`ControllerSetPlayerState`) are now wired in `Player.cpp` and
-  `PlayerView.cpp` across both `src/game` and `src/d3xp` (2026-12-14);
-  physical-controller feel verification remains open. (`GAME-07` comfort CVars
-  — archived `g_fov`, `g_viewKick`, `g_screenShake` — closed 2026-12-14; a
-  Last Weapon impulse remains P3.)
+- **GAME-06** Verify controller haptics and aim assist on hardware. *P2, Game;
+  upstream PAD-03, PAD-08.* Weapon-fire rumble/trigger pulses
+  (`ControllerRumblePulse`, `ControllerTriggerPulse`), directional damage
+  haptics (`ControllerDirectionalPulse`), per-frame adaptive-trigger state
+  (`ControllerSetPlayerState`), and controller aim assist (`GAME-05`,
+  `ControllerAimAssist.h` slowdown/follow targeting exposed on `CONTROLS ->
+  CONTROLLER`) are now wired in `Player.cpp` and `PlayerView.cpp` across both
+  `src/game` and `src/d3xp` (2026-12-14); physical-controller feel verification
+  remains open. (`GAME-07` comfort CVars — archived `g_fov`, `g_viewKick`,
+  `g_screenShake` — and `GAME-09` live retained subtitles overlay
+  `guis/hud/subtitles.rui` + `GAME OPTIONS -> SUBTITLES` tab closed 2026-12-14;
+  community Doom 3 caption packs and a Last Weapon impulse remain optional P3.)
 - **GAME-08** Server moderation. *P2, Game; upstream MP-18.* Doom 3's game has
   votes and kick only. The engine's ban list is always empty and its admin
   log has nothing to show. Done when text mutes, a chat flood window, a name
   policy and address bans feed `Doom3Game_PopulateBanList`, and kicks and
   bans are logged.
-- **GAME-09** Subtitles. *P2, Game and Reach; upstream AUD-07.* The engine
-  collects caption cues (`ui_subtitles`, `GetSubtitles`); only upstream's
-  game draws them, and the Prey path needs a `guis/subtitles.gui` openD3
-  lacks. Retail Doom 3 has no lip-sync text, and only 18 of its 593 speech
-  shaders have a usable description, so coverage depends on caption packs,
-  which must not be extracted transcripts. Done when a GPL overlay draws
-  them, a pack template lists Doom 3's speech and the setting has a row.
 - **GAME-10** The features behind gate D9. *Game.* Voice chat (*P2*): the
   microphone capture works but nothing sends or plays it. Multi-view and
   network demos (*P2*): no command exists. Bots (*P3*): need a GPL bot AI
@@ -150,11 +141,13 @@ These need openD3's own GPL code in `src/game` and `src/d3xp`; some need new
 openD3's menus are generated by `tools/ui/doom3_menu_*.py`. On 2026-12-14,
 `MENU-01` (Doom 3 retained on-screen keyboard `guis/menu/keyboard.rui`),
 `MENU-02`/`MENU-03` (FOV, comfort scales, mouse & controller tabs, UserStorage
-Phase 2 modal and folder buttons), `MENU-04` (5-tab `SYSTEM` covering display,
-renderer, shadow/lighting, post-processing, HDR, stereo 3D, experimental
-previews and full audio mix), and `MENU-09` (dropping Quake 4 `buymenu` and
-`_voicechat` context actions) landed and were verified on OpenGL and Vulkan.
-Remaining interface work:
+Phase 2 modal and folder buttons), `MENU-04` (5-tab `SYSTEM` covering display, renderer, shadow/lighting,
+post-processing, HDR, stereo 3D, experimental previews and full audio mix),
+`MENU-07` (Doom 3 retained Demo Library `guis/menu/demos.rui` reachable from
+`MULTIPLAYER -> DEMOS` and `demoMenu`), live subtitles
+(`guis/hud/subtitles.rui` + `GAME OPTIONS -> SUBTITLES`), and `MENU-09`
+(dropping Quake 4 `buymenu` and `_voicechat` context actions) landed and were
+verified on OpenGL and Vulkan. Remaining interface work:
 
 - **MENU-05** Listen-test Doom 3 EAX reverb. *P2, Reach; upstream AUD-01,
   AUD-04, AUD-06.* `SND_IsMusicSamplePath` now classifies Doom 3's
@@ -162,14 +155,14 @@ Remaining interface work:
   AUDIO` exposes Music, Voice, EAX Reverb, HRTF, Speakers and Original Game
   Sound (2026-12-14); listening to Doom 3's 31 base and 20 RoE `efxs/*.efx`
   reverb zones against dhewm3 remains open.
-- **MENU-06** Retained HUD documents. *P2, Reach.* Open item 5: the HUD is the
-  stock one, so retained HUD settings (`ui_hudScale`, `ui_reducedFlashing`)
-  do nothing.
-- **MENU-07** A demo library and playback controls. *P2, Reach.* `demoMenu`
-  opens a document only when a mod ships one; the console commands work.
-- **MENU-08** The remaining stock pages and retained console. *P2, Reach.* Open
-  item 5 lists which pages have no retained document; `guis/console.rui` is
-  also unshipped (`console_presentation_contract.py` stays pending).
+- **MENU-06** Retained HUD documents. *P2, Reach.* Open item 5: outside the
+  retained subtitles overlay (`guis/hud/subtitles.rui`), the HUD is the stock
+  one, so retained HUD settings (`ui_hudScale`, `ui_reducedFlashing`) do
+  nothing.
+- **MENU-08** The remaining stock pages, playback controls and retained
+  console. *P2, Reach.* Open item 5 lists which pages have no retained
+  document; a dedicated demo playback-controls overlay and `guis/console.rui`
+  remain unshipped (`console_presentation_contract.py` stays pending).
 - **MENU-10** Controller-only OSK and ultrawide/tall menu sweeps. *P2.* Verify
   `guis/menu/keyboard.rui` end-to-end from a physical controller across save
   naming, player name and server password, plus 21:9/tall checks of the new
@@ -189,18 +182,17 @@ Remaining interface work:
   when every map is swept on both renderers with validation layers clean
   and the contact sheets match.
 - **GFX-03** Measure Doom 3. *P0, Game and Process; upstream FPS-01, FPS-09.*
-  `tools/tests/performance_suite.py` drives its scenarios with
-  `g_autoExecAfterMapLoad` and `benchmarkViewSweep`, which exist only in
-  upstream's game, and its baselines name Quake 4 maps. Both game trees now
-  run a config as each map starts (`opend3_mapExec`, written for the
-  campaign run; see "Verified"), which can take the first one's place. Done when GPL
-  equivalents exist in both trees, Doom 3 scenarios and GL and Vulkan
-  budgets are declared on one reference machine, and the presets (Enhanced
-  maps point lights for Doom 3 and was never re-timed), the Steam Deck and
-  the integrated-GPU ceilings are timed on Doom 3.
+  Clean GPLv3 `g_autoExecAfterMapLoad`, `g_autoExecAfterMapLoadDelayMs`,
+  `benchmarkViewSweep` and 6-argument `setviewpos` now exist in both `src/game`
+  and `src/d3xp` (2026-12-14), alongside `opend3_mapExec`. Done when Doom 3
+  scenarios and GL and Vulkan budgets are declared in
+  `tools/tests/performance_suite.py` and `docs/dev/performance-cvar-defaults.json`
+  on one reference machine, and the presets (Enhanced maps point lights for
+  Doom 3 and was never re-timed), the Steam Deck and the integrated-GPU
+  ceilings are timed on Doom 3.
 - **GFX-04** Draw while a Vulkan window is minimized. *P2.* Open item 11.
-- **GFX-05** Shadow-map follow-ups. *P2.* Open item 10.
-- **GFX-06** Stop the light-grid bake's false warning. *P3.* Open item 9.
+- **GFX-05** Shadow-map follow-ups. *P2.* Open item 10. (`GFX-06` light-grid
+  bake readback warning closed 2026-12-14; verified on `game/mp/d3dm1`.)
 - **GFX-07** Upstream's experimental renderer features on Doom 3. *P3, Reach;
   upstream REN-14, RT-01 to RT-07.* The `dd7c826e5` sync brought
   shape-preserving MD5 mesh refinement (`r_md5Subdivision`) and Vulkan
@@ -221,12 +213,12 @@ Remaining interface work:
   Steam library, and runs `mars_city1` and `d3dm1` on both renderers.
 - **PLAT-02** macOS arm64 and Linux ARM64. *P2.*
 - **PLAT-03** Adapt or remove the Android host. *P2; upstream AND-01, AND-03.*
-  It still checks Quake 4's pak CRCs (`RetailData.java`), loads `quake4`
-  from a `q4base` folder, uses Quake 4's icon and packs no `game-d3xp`
-  module. The Quake 4 checks go by the project's rule; a qualified APK
-  that reaches `mars_city1` is P3. `renderer_gles_symbol_closure.py` now passes
-  (2026-12-14); `android_build.py` stays pending on the remaining Android host
-  defects in open item 15.
+  `renderer_gles_symbol_closure.py` and `android_build.py` (17/17 checks,
+  `PackageStorage.java` and `openD3Activity.java` Quest headset support fixed
+  2026-12-14) now pass in `checks`. The host still checks Quake 4's pak CRCs
+  (`RetailData.java`), loads `quake4` from a `q4base` folder, uses Quake 4's
+  icon and packs no `game-d3xp` module. The Quake 4 checks go by the project's
+  rule; a qualified APK that reaches `mars_city1` is P3.
 - **PLAT-04** Prepare the first release. *P1 before 0.1, Process; upstream
   REL-01 to REL-04, PKG-06.* The packager and installer have not been run
   for openD3, upstream's release-qualification tooling was not kept, the
@@ -256,8 +248,12 @@ Remaining interface work:
   `#str_104350` keys and large-BAR Vulkan startup vertex-ring overflows were
   cleared on 2026-12-14; retail content warnings (`guisounds`, `s_driver`) and
   map-script "non pre-cached decl" notices remain.
-- **QA-04** Remove the remaining Quake 4 and Prey handling. *P2.* Open item 3
-  and the smaller items in 13: Prey image aliases, Quake 4 HUD routes,
+- **QA-04** Remove the remaining Quake 4 and Prey handling. *P2.* Open item 3:
+  `PREY_RETAIL_IMAGE_ALIASES` / `PREY_RETAIL_KNOWN_MISSING_IMAGES`, Prey/Quake 4
+  menu state writes in `Session_menu.cpp`, `ArenaCampaign.cpp` module names,
+  `RetainedPauseShot` generic levelshots and `#str_41584`/`#str_41585` campaign
+  strings were cleaned on 2026-12-14; Quake 4 HUD routes, language-pack listing
+  and remaining font fallbacks stay open.
   language-pack listing, image and font fallbacks, `ArenaCampaign.cpp`'s
   module names, `g_roadhouseCompleted` and `ui_hitscanTint`, the Prey
   subtitle table behind `listSubtitles`, Prey wording in the macOS

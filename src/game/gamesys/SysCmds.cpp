@@ -681,14 +681,20 @@ void Cmd_SetViewpos_f( const idCmdArgs &args ) {
 		return;
 	}
 
-	if ( ( args.Argc() != 4 ) && ( args.Argc() != 5 ) ) {
-		gameLocal.Printf( "usage: setviewpos <x> <y> <z> <yaw>\n" );
+	if ( args.Argc() < 4 || args.Argc() > 7 ) {
+		gameLocal.Printf( "usage: setviewpos <x> <y> <z> [yaw [pitch [roll]]]\n" );
 		return;
 	}
 
 	angles.Zero();
-	if ( args.Argc() == 5 ) {
+	if ( args.Argc() >= 5 ) {
 		angles.yaw = atof( args.Argv( 4 ) );
+	}
+	if ( args.Argc() >= 6 ) {
+		angles.pitch = atof( args.Argv( 5 ) );
+	}
+	if ( args.Argc() >= 7 ) {
+		angles.roll = atof( args.Argv( 6 ) );
 	}
 
 	for ( i = 0 ; i < 3 ; i++ ) {
@@ -2306,8 +2312,20 @@ static idCVar opend3_autoFight( "opend3_autoFight", "0", CVAR_GAME | CVAR_BOOL,
 	"single player: turn to the nearest hostile AI in sight and hold attack, for scripted runs" );
 static idCVar opend3_logCombat( "opend3_logCombat", "0", CVAR_GAME | CVAR_BOOL,
 	"logs AI that appear, take a new state, move command or enemy, or die, and hits on the player, for scripted runs" );
+static idCVar g_autoExecAfterMapLoad( "g_autoExecAfterMapLoad", "", CVAR_GAME,
+	"optional config file to exec once after a map loads" );
+static idCVar g_autoExecAfterMapLoadDelayMs( "g_autoExecAfterMapLoadDelayMs", "0", CVAR_GAME | CVAR_INTEGER,
+	"delay in milliseconds before running g_autoExecAfterMapLoad", 0, 60000 );
 
 static idStr	opend3PendingExec;		// run on the first frame that has a local player
+static idStr	opend3AutoExecCfg;		// g_autoExecAfterMapLoad latched on map start
+static int		opend3AutoExecAtTime = -1;
+static bool		opend3SweepActive = false;
+static float	opend3SweepStartYaw = 0.0f;
+static float	opend3SweepPitch = 0.0f;
+static float	opend3SweepDegrees = 0.0f;
+static int		opend3SweepStartTime = 0;
+static int		opend3SweepDurationMs = 0;
 static int		opend3PressDelay;		// frames until a scripted press of the attack button
 static int		opend3PressFrames;		// frames the press is held
 
@@ -2412,12 +2430,20 @@ Game_local.cpp, as a map is spawned or a savegame restored.
 */
 void OpenD3_NoteMapStart( bool restored ) {
 	opend3PendingExec.Clear();
+	opend3AutoExecCfg.Clear();
+	opend3AutoExecAtTime = -1;
+	opend3SweepActive = false;
 	opend3PressDelay = 0;
 	opend3PressFrames = 0;
 	for ( int i = 0; i < MAX_GENTITIES; i++ ) {
 		opend3AITracks[ i ].spawnId = 0;
 	}
 	opend3TracksPrimed = false;
+	const char *autoExec = g_autoExecAfterMapLoad.GetString();
+	if ( autoExec[ 0 ] != '\0' ) {
+		opend3AutoExecCfg = autoExec;
+		opend3AutoExecAtTime = gameLocal.time + Max( 0, g_autoExecAfterMapLoadDelayMs.GetInteger() );
+	}
 	if ( gameLocal.isMultiplayer ) {
 		return;
 	}
@@ -2515,11 +2541,28 @@ Game_local.cpp, at the start of every game frame.
 ================
 */
 void OpenD3_RunFrame( void ) {
-	if ( gameLocal.isMultiplayer ) {
-		return;
-	}
 	idPlayer *player = gameLocal.GetLocalPlayer();
 	if ( player == NULL ) {
+		return;
+	}
+	if ( opend3AutoExecCfg.Length() && gameLocal.time >= opend3AutoExecAtTime ) {
+		cmdSystem->BufferCommandText( CMD_EXEC_APPEND, va( "exec %s\n", opend3AutoExecCfg.c_str() ) );
+		opend3AutoExecCfg.Clear();
+		opend3AutoExecAtTime = -1;
+	}
+	if ( opend3SweepActive ) {
+		const int elapsed = gameLocal.time - opend3SweepStartTime;
+		const float t = ( opend3SweepDurationMs > 0 )
+			? idMath::ClampFloat( 0.0f, 1.0f, static_cast<float>( elapsed ) / static_cast<float>( opend3SweepDurationMs ) )
+			: 1.0f;
+		idAngles angles( opend3SweepPitch, idMath::AngleNormalize180( opend3SweepStartYaw + opend3SweepDegrees * t ), 0.0f );
+		player->SetViewAngles( angles );
+		if ( elapsed >= opend3SweepDurationMs ) {
+			opend3SweepActive = false;
+			gameLocal.Printf( "benchmarkViewSweep: complete, %.1f degrees over %d ms\n", opend3SweepDegrees, elapsed );
+		}
+	}
+	if ( gameLocal.isMultiplayer ) {
 		return;
 	}
 	if ( opend3PendingExec.Length() ) {
@@ -3319,6 +3362,34 @@ static void OpenD3_Pda_f( const idCmdArgs &args ) {
 	gameLocal.Printf( "usage: opend3_pda open|close|report|click <x> <y>|get <name>\n" );
 }
 
+static void OpenD3_BenchmarkViewSweep_f( const idCmdArgs &args ) {
+	if ( args.Argc() == 2 && !idStr::Icmp( args.Argv( 1 ), "stop" ) ) {
+		opend3SweepActive = false;
+		gameLocal.Printf( "benchmarkViewSweep: stopped\n" );
+		return;
+	}
+	if ( args.Argc() < 3 ) {
+		gameLocal.Printf( "usage: benchmarkViewSweep <degrees> <durationMs> | stop\n" );
+		return;
+	}
+	idPlayer *player = gameLocal.GetLocalPlayer();
+	if ( player == NULL || !gameLocal.CheatsOk() ) {
+		return;
+	}
+	const float degrees = static_cast<float>( atof( args.Argv( 1 ) ) );
+	const int durationMs = atoi( args.Argv( 2 ) );
+	if ( durationMs <= 0 ) {
+		gameLocal.Printf( "benchmarkViewSweep: durationMs must be positive\n" );
+		return;
+	}
+	opend3SweepActive = true;
+	opend3SweepStartYaw = player->viewAngles.yaw;
+	opend3SweepPitch = player->viewAngles.pitch;
+	opend3SweepDegrees = degrees;
+	opend3SweepStartTime = gameLocal.time;
+	opend3SweepDurationMs = durationMs;
+}
+
 /*
 =================
 idGameLocal::InitConsoleCommands
@@ -3444,6 +3515,7 @@ void idGameLocal::InitConsoleCommands( void ) {
 	cmdSystem->AddCommand( "opend3_weapon",			OpenD3_Weapon_f,			CMD_FL_GAME|CMD_FL_CHEAT,	"selects an owned weapon as its key does: <slot|weapon def>" );
 	cmdSystem->AddCommand( "opend3_quitAfterExit",	OpenD3_QuitAfterExit_f,		CMD_FL_GAME,				"quits once the map has changed, holding nothing meanwhile: <msec> [map]" );
 	cmdSystem->AddCommand( "opend3_pda",			OpenD3_Pda_f,				CMD_FL_GAME|CMD_FL_CHEAT,	"opens, closes, clicks and reports the PDA: open|close|report|click <x> <y>|get <name>" );
+	cmdSystem->AddCommand( "benchmarkViewSweep",	OpenD3_BenchmarkViewSweep_f,CMD_FL_GAME|CMD_FL_CHEAT,	"rotates the local player's yaw smoothly over time: <degrees> <durationMs> | stop" );
 }
 
 /*

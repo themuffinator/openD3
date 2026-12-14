@@ -32,7 +32,8 @@ STR = {
     "yes": "#str_00836", "no": "#str_00837", "off": "#str_00641",
     "done": "#str_232772", "browse": "#str_235126", "open": "#str_234165",
     "tab.mouse": "#str_231777", "tab.controller": "#str_229924",
-    "tab.gameplay": "#str_235117", "tab.storage": "#str_234200",
+    "tab.gameplay": "#str_235117", "tab.storage": "#str_234200", "tab.subtitles": "#str_232554",
+    "low": "#str_235160", "standard": "#str_231980", "high": "#str_235137",
     "invert.v": "#str_235120", "invert.h": "#str_235121", "invert.both": "#str_235122",
     "layout.custom": "#str_233303", "layout.classic": "#str_235144", "layout.bumper": "#str_235145",
     "layout.left": "#str_235146", "layout.right": "#str_235147",
@@ -233,7 +234,7 @@ def controls_document() -> dict:
     content.append(category_tab(doc, "controls", "controls.tab", 4, STR["tab.mouse"]))
     for cvar, init in (("sensitivity", 5), ("m_smooth", 1), ("m_filter", 0), ("cl_mouseAccel", 0)):
         doc.state[f"cvar.{cvar}"] = {"type": "number", "initial": init, "cvar": cvar}
-    for cvar in ("in_freeLook", "in_toggleCrouch", "in_toggleZoom", "in_alwaysRun"):
+    for cvar in ("in_freeLook", "in_toggleCrouch", "in_toggleZoom", "in_alwaysRun", "in_presentationView"):
         doc.state[f"cvar.{cvar}"] = {"type": "boolean", "initial": False, "cvar": cvar}
     mouse_rows = [
         enum_row(doc, "ctrl_invert", "#str_229933", 48, "m_invertLook",
@@ -246,6 +247,7 @@ def controls_document() -> dict:
         choice_row(doc, "ctrl_togglecrouch", "#str_232745", 48 + 23 * 6, "in_toggleCrouch", True, False, {"state": "cvar.in_toggleCrouch"}, left=130, width=320),
         choice_row(doc, "ctrl_togglezoom", "#str_02120", 48 + 23 * 7, "in_toggleZoom", True, False, {"state": "cvar.in_toggleZoom"}, left=130, width=320),
         choice_row(doc, "ctrl_alwaysrun", "#str_232746", 48 + 23 * 8, "in_alwaysRun", True, False, {"state": "cvar.in_alwaysRun"}, left=130, width=320),
+        choice_row(doc, "ctrl_latelook", "#str_235159", 48 + 23 * 9, "in_presentationView", True, False, {"state": "cvar.in_presentationView"}, left=130, width=320),
     ]
     mouse_holder = group("controls-rows-4", {**absolute(left=0, top=0, height=0), "width": length(100, "%"), "display": keyword("none")}, mouse_rows)
     doc.bind("controls-rows-4.display", "controls-rows-4", "display",
@@ -273,6 +275,9 @@ def controls_document() -> dict:
         choice_row(doc, "pad_triggers", "#str_232737", 48 + 23 * 7, "in_joystickAdaptiveTriggers", True, False, {"state": "cvar.in_joystickAdaptiveTriggers"}, left=130, width=320),
         choice_row(doc, "pad_gyro", "#str_229964", 48 + 23 * 8, "in_gyro", True, False, {"state": "cvar.in_gyro"}, left=130, width=320),
         slider_row(doc, "pad_gyrosens", "#str_229965", 48 + 23 * 9, "in_gyroSensitivity", "cvar.in_gyroSensitivity", 0.1, 4.0, 0.1, 1, left=130, width=320),
+        enum_row(doc, "pad_aimassist", "#str_232712", 48 + 23 * 10, "in_aimAssist", [
+            (0, STR["off"]), (1, STR["low"]), (2, STR["standard"]), (3, STR["high"]),
+        ], initial=0),
     ]
     pad_holder = group("controls-rows-5", {**absolute(left=0, top=0, height=0), "width": length(100, "%"), "display": keyword("none")}, pad_rows)
     doc.bind("controls-rows-5.display", "controls-rows-5", "display",
@@ -434,11 +439,14 @@ def game_options_document() -> dict:
     doc.state["cvar.g_fov"] = {"type": "number", "initial": 90, "cvar": "g_fov"}
     doc.state["cvar.g_viewKick"] = {"type": "number", "initial": 1, "cvar": "g_viewKick"}
     doc.state["cvar.g_screenShake"] = {"type": "number", "initial": 1, "cvar": "g_screenShake"}
+    doc.state["cvar.ui_subtitleScale"] = {"type": "number", "initial": 1.0, "cvar": "ui_subtitleScale"}
+    doc.state["cvar.ui_subtitleBackground"] = {"type": "number", "initial": 0.6, "cvar": "ui_subtitleBackground"}
 
     content = [
         *title_and_rule("game", STR["game"], 448),
         category_tab(doc, "game", "game.tab", 0, STR["tab.gameplay"]),
         category_tab(doc, "game", "game.tab", 1, STR["tab.storage"]),
+        category_tab(doc, "game", "game.tab", 2, STR["tab.subtitles"]),
     ]
 
     # Tab 0: GAMEPLAY
@@ -456,7 +464,6 @@ def game_options_document() -> dict:
         flag("game_decals", "#str_02132", 42 + 23 * 7, "g_decals", initial=True),
         slider_row(doc, "game_viewkick", "#str_231773", 42 + 23 * 8, "g_viewKick", "cvar.g_viewKick", 0, 1, 0.05, 2, left=130, width=320),
         slider_row(doc, "game_screenshake", "#str_231774", 42 + 23 * 9, "g_screenShake", "cvar.g_screenShake", 0, 1, 0.05, 2, left=130, width=320),
-        flag("game_subtitles", "#str_231308", 42 + 23 * 10, "ui_subtitles", initial=False),
     ]
     h0 = group("game-rows-0", {**absolute(left=0, top=0, height=0), "width": length(100, "%"), "display": keyword("block")}, t0)
     doc.bind("game-rows-0.display", "game-rows-0", "display",
@@ -487,6 +494,19 @@ def game_options_document() -> dict:
     doc.bind("game-rows-1.display", "game-rows-1", "display",
              {"op": "select", "args": [{"op": "==", "args": [{"state": "game.tab"}, 1]}, "block", "none"]})
     content.append(h1)
+
+    # Tab 2: SUBTITLES
+    t2 = [
+        flag("game_subtitles", "#str_231308", 42, "ui_subtitles", initial=False),
+        slider_row(doc, "game_subscale", "#str_231309", 42 + 23 * 1, "ui_subtitleScale", "cvar.ui_subtitleScale", 1.0, 2.0, 0.1, 1, left=130, width=320),
+        slider_row(doc, "game_subback", "#str_231310", 42 + 23 * 2, "ui_subtitleBackground", "cvar.ui_subtitleBackground", 0.0, 1.0, 0.05, 2, left=130, width=320),
+        flag("game_subspeakers", "#str_231311", 42 + 23 * 3, "ui_subtitleSpeakers", initial=True),
+        flag("game_subuntranscribed", "#str_231313", 42 + 23 * 4, "ui_subtitleUntranscribed", initial=False),
+    ]
+    h2 = group("game-rows-2", {**absolute(left=0, top=0, height=0), "width": length(100, "%"), "display": keyword("none")}, t2)
+    doc.bind("game-rows-2.display", "game-rows-2", "display",
+             {"op": "select", "args": [{"op": "==", "args": [{"state": "game.tab"}, 2]}, "block", "none"]})
+    content.append(h2)
 
     storage_modal = _storage_modal(doc)
 

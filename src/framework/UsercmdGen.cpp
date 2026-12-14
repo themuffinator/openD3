@@ -627,6 +627,13 @@ idCVar idUsercmdGenLocal::in_presentationView( "in_presentationView", "0", CVAR_
 idCVar idUsercmdGenLocal::in_presentationViewProbe( "in_presentationViewProbe", "0", CVAR_SYSTEM | CVAR_CHEAT | CVAR_FLOAT, "development probe: synthetic horizontal mouse counts per second, delivered through the ordinary mouse path for no-input latency measurements; requires cheats" );
 idCVar idUsercmdGenLocal::in_presentationViewProbeZoom( "in_presentationViewProbeZoom", "0", CVAR_SYSTEM | CVAR_CHEAT | CVAR_BOOL, "development probe: hold the zoom button, for no-input zoomed late-look measurements; requires cheats" );
 idCVar idUsercmdGenLocal::in_presentationViewProbeAttack( "in_presentationViewProbeAttack", "0", CVAR_SYSTEM | CVAR_CHEAT | CVAR_BOOL, "development probe: hold the attack button, so muzzle flashes, view lights and tracers can be reviewed under late look without input; requires cheats" );
+#if defined( OPEND3 )
+// Internal read-only bridge so Doom 3's v8 game module can read per-frame late-look
+// angles without extending gameImport_t or GAME_API_VERSION.
+static idCVar in_presentationViewValid( "in_presentationViewValid", "0", CVAR_SYSTEM | CVAR_BOOL | CVAR_ROM | CVAR_NOCHEAT, "internal: presentation view angles published for the current draw frame" );
+static idCVar in_presentationViewYaw( "in_presentationViewYaw", "0", CVAR_SYSTEM | CVAR_FLOAT | CVAR_ROM | CVAR_NOCHEAT, "internal: presentation view yaw in degrees for the current draw frame" );
+static idCVar in_presentationViewPitch( "in_presentationViewPitch", "0", CVAR_SYSTEM | CVAR_FLOAT | CVAR_ROM | CVAR_NOCHEAT, "internal: presentation view pitch in degrees for the current draw frame" );
+#endif
 idCVar idUsercmdGenLocal::in_movementProbe( "in_movementProbe", "", CVAR_SYSTEM | CVAR_CHEAT, "development probe: hold the named movement buttons (_forward, _back, _moveLeft, _moveRight, _moveUp and _moveDown, separated by spaces) the way held keys would, so swimming and wading can be qualified without input; requires cheats" );
 
 static idUsercmdGenLocal localUsercmdGen;

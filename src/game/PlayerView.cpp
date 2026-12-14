@@ -735,6 +735,49 @@ void idPlayerView::RenderPlayerView( idUserInterface *hud ) {
 		gameLocal.CalcFov( player->CalcFov( true ), mutableView->fov_x, mutableView->fov_y );
 	}
 
+	// openD3 late look (in_presentationView): apply the unapplied presentation
+	// yaw/pitch delta to the drawn camera and view weapon without modifying
+	// simulation angles, saves, demos or network play.
+	bool appliedLateLook = false;
+	idMat3 savedViewAxis = mutableView->viewaxis;
+	idWeapon *lateWeapon = NULL;
+	int lateWeaponHandle = -1;
+	idVec3 savedWeaponOrigin = vec3_origin;
+	idMat3 savedWeaponAxis = mat3_identity;
+	if ( !camera && !pm_thirdPerson.GetBool() && player->health > 0 && !gameLocal.inCinematic &&
+		 !player->objectiveSystemOpen && !player->GuiActive() && !player->weaponWheel.IsShown() &&
+		 ( !gameLocal.isMultiplayer || !player->spectating ) &&
+		 cvarSystem != NULL && cvarSystem->GetCVarBool( "in_presentationViewValid" ) ) {
+		const float presYaw = cvarSystem->GetCVarFloat( "in_presentationViewYaw" );
+		const float presPitch = cvarSystem->GetCVarFloat( "in_presentationViewPitch" );
+		const float deltaYaw = idMath::AngleNormalize180( presYaw - SHORT2ANGLE( player->usercmd.angles[ YAW ] ) );
+		const float deltaPitch = idMath::AngleNormalize180( presPitch - SHORT2ANGLE( player->usercmd.angles[ PITCH ] ) );
+		if ( ( idMath::Fabs( deltaYaw ) > 1e-4f || idMath::Fabs( deltaPitch ) > 1e-4f ) &&
+			 idMath::Fabs( deltaYaw ) < 45.0f && idMath::Fabs( deltaPitch ) < 45.0f ) {
+			idAngles drawAngles = savedViewAxis.ToAngles();
+			drawAngles.yaw = idMath::AngleNormalize180( drawAngles.yaw + deltaYaw );
+			drawAngles.pitch = idMath::ClampFloat( -89.0f, 89.0f, drawAngles.pitch + deltaPitch );
+			mutableView->viewaxis = drawAngles.ToMat3();
+			appliedLateLook = true;
+
+			idWeapon *w = player->weapon.GetEntity();
+			if ( w != NULL ) {
+				const int handle = w->GetModelDefHandle();
+				renderEntity_t *we = w->GetRenderEntity();
+				if ( handle != -1 && we != NULL && we->hModel != NULL ) {
+					savedWeaponOrigin = we->origin;
+					savedWeaponAxis = we->axis;
+					const idMat3 rot = savedViewAxis.Transpose() * mutableView->viewaxis;
+					we->origin = mutableView->vieworg + ( savedWeaponOrigin - mutableView->vieworg ) * rot;
+					we->axis = savedWeaponAxis * rot;
+					gameRenderWorld->UpdateEntityDef( handle, we );
+					lateWeapon = w;
+					lateWeaponHandle = handle;
+				}
+			}
+		}
+	}
+
 	const renderView_t *view = mutableView;
 
 	// openD3: the weapon wheel's focus is asked for before the world renders.
@@ -762,6 +805,18 @@ void idPlayerView::RenderPlayerView( idUserInterface *hud ) {
 			SingleView( hud, view );
 		}
 		ScreenFade();
+	}
+
+	if ( appliedLateLook ) {
+		mutableView->viewaxis = savedViewAxis;
+		if ( lateWeapon != NULL && lateWeaponHandle != -1 ) {
+			renderEntity_t *we = lateWeapon->GetRenderEntity();
+			if ( we != NULL ) {
+				we->origin = savedWeaponOrigin;
+				we->axis = savedWeaponAxis;
+				gameRenderWorld->UpdateEntityDef( lateWeaponHandle, we );
+			}
+		}
 	}
 
 	if ( net_clientLagOMeter.GetBool() && lagoMaterial && gameLocal.isClient ) {

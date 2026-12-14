@@ -848,9 +848,10 @@ void idSessionLocal::InitDemoSystem() {
 
 #ifndef ID_DEDICATED
 #if defined(OPEND3)
-	// Retail Prey ships no demo library GUI.  Direct demo playback commands
-	// remain available; a mod-authored replacement is still loaded and parsed
-	// normally, so a real GUI failure is not hidden.
+	// Retail Doom 3 ships no legacy demo library GUI. Direct demo playback
+	// commands and the retained Demo Library (guis/menu/demos.rui) remain
+	// available; a mod-authored replacement guis/demo_menu.gui is still loaded
+	// and parsed normally, so a real GUI failure is not hidden.
 	if ( fileSystem->ReadFile( "guis/demo_menu.gui", NULL, NULL ) >= 0 ) {
 		guiDemoMenu = uiManager->FindGui( "guis/demo_menu.gui", true, false, true );
 		guiDemoList = uiManager->AllocListGUI();
@@ -1241,6 +1242,16 @@ void idSessionLocal::OpenDemoMenu( bool browser ) {
 #ifdef ID_DEDICATED
 	return;
 #else
+#if defined( OPEND3 )
+	if ( browser && !IsDemoPlaybackActive() && !mapSpawned ) {
+		if ( idUserInterface *demos = RetainedDemosPage() ) {
+			retainedDemoFilter = 0;
+			PublishRetainedDemosPage( demos, NULL, 0, NULL );
+			OpenRetainedDemos();
+			return;
+		}
+	}
+#endif
 	if ( guiDemoMenu == NULL ) {
 		return;
 	}

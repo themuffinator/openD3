@@ -28,6 +28,7 @@ from doom3_menu_kit import (
 
 from doom3_menu_credits import credits_document, mods_panel
 from doom3_menu_death import death_document
+from doom3_menu_demos import demos_document
 from doom3_menu_init import initialization_document
 from doom3_menu_keyboard import keyboard_document
 from doom3_menu_loading import loading_document
@@ -36,6 +37,7 @@ from doom3_menu_multiplayer import create_server_document, join_game_document, m
 from doom3_menu_options import controls_document, game_options_document
 from doom3_menu_presetcheck import preset_check_document
 from doom3_menu_pages import FIRST_PLACE, SECOND_PLACE, load_game_document, save_game_document
+from doom3_menu_subtitles import subtitles_document
 from doom3_menu_system import system_document
 from doom3_menu_prompts import STANDARD
 
@@ -58,6 +60,8 @@ OUTPUTS = {
     "loading": PAK0 / "guis" / "loading" / "loading.rui",
     "initialization": PAK0 / "guis" / "loading" / "initialization.rui",
     "keyboard": PAK0 / "guis" / "menu" / "keyboard.rui",
+    "demos": PAK0 / "guis" / "menu" / "demos.rui",
+    "subtitles": PAK0 / "guis" / "hud" / "subtitles.rui",
     "mp_escape": PAK0 / "guis" / "menu" / "mp_escape.rui",
 }
 
@@ -71,7 +75,7 @@ STR = {
     "options": "#str_00186", "options.hint": "#str_02206", "options.close": "#str_02205",
     "opt.controls": "#str_02164", "opt.controls.hint": "#str_02166", "opt.game": "#str_02129", "opt.game.hint": "#str_02168",
     "mp.browser": "#str_02198", "mp.browser.hint": "#str_02199", "mp.create": "#str_02200", "mp.create.hint": "#str_02201",
-    "mp.settings": "#str_04100", "mp.close": "#str_02214",
+    "mp.settings": "#str_04100", "mp.demos": "#str_41500", "mp.demos.hint": "#str_231556", "mp.close": "#str_02214",
     "opt.system": "#str_00167", "opt.system.hint": "#str_02170", "opt.defaults": "#str_04086", "opt.defaults.hint": "#str_04087",
     "defaults.title": "#str_04130", "defaults.body": "#str_04131", "defaults.yes.hint": "#str_04133",
     "cancel": "#str_00124", "defaults.cancel.hint": "#str_04134",
@@ -229,12 +233,12 @@ def options_list(doc: Document) -> dict:
 
 
 def multiplayer_list(doc: Document) -> dict:
-    """Section 9.6: MULTIPLAYER's sub-list, three sub-menu items rising above
+    """Section 9.6: MULTIPLAYER's sub-list, four sub-menu items rising above
     the button at the trailing edge (section 3): FIND MULTIPLAYER GAME, CREATE
-    SERVER and MULTIPLAYER SETTINGS, on a plate in chrome.fill.open. It opens
-    as the other lists do: the plate grows upward as a flash that settles and
-    the items arrive 50 ms apart."""
-    height = U * 65
+    SERVER, MULTIPLAYER SETTINGS and DEMOS, on a plate in chrome.fill.open. It
+    opens as the other lists do: the plate grows upward as a flash that settles
+    and the items arrive 50 ms apart."""
+    height = U * 85
     shape = [(U * 7, 0), (U * 214, 0), (U * 216, U * 2), (U * 216, height), (0, height), (0, U * 7)]
     tab = vector("mp-tab", {**FULL, **NO_POINTER, "transform": transform()}, [path("tab", shape, fill=solid(token("chrome.fill.open")))])
     tab_flash = vector("mp-tab-flash", {**FULL, **NO_POINTER, "opacity": number(0)}, [path("tab", shape, fill=solid([1, 1, 1, 1]))])
@@ -243,13 +247,15 @@ def multiplayer_list(doc: Document) -> dict:
     rows = []
     for row, (ident, name, request, hint) in enumerate((("mp_browser", "browser", "mpBrowser", STR["mp.browser.hint"]),
                                                         ("mp_create", "create", "mpCreate", STR["mp.create.hint"]),
-                                                        ("mp_settings", "settings", "mpSettings", None))):
-        item = menu_item(doc, ident, STR[f"mp.{name}"], absolute(left=0, top=0), 208, action=doc.session(request), hint=hint, inset=6)
+                                                        ("mp_settings", "settings", "mpSettings", None),
+                                                        ("mp_demos", "demos", None, STR["mp.demos.hint"]))):
+        how = {"event": "mpDemosGo"} if ident == "mp_demos" else {"action": doc.session(request)}
+        item = menu_item(doc, ident, STR[f"mp.{name}"], absolute(left=0, top=0), 208, hint=hint, inset=6, **how)
         flash = vector(f"{ident}-arrive", {**FULL, **NO_POINTER, "opacity": number(0)},
                        [path("flash", [(0, 0), (U * 203, 0), (U * 208, U * 5), (U * 208, U * 19), (0, U * 19)], fill=solid([1, 1, 1, 1]))])
         rows.append(group(f"{ident}-row", {**box(4, 3 + 20 * row, 208, 19), "opacity": number(1)}, [item, flash]))
         enter += arrival(ident, row)
-    node = group("mp-list", {**absolute(right=U * 6, top=U * 350, width=U * 216, height=U * 65), "display": keyword("none")}, [tab, tab_flash, *rows])
+    node = group("mp-list", {**absolute(right=U * 6, top=U * 330, width=U * 216, height=U * 85), "display": keyword("none")}, [tab, tab_flash, *rows])
     sub_list(doc, "mp", "mp-tab", [row["id"] for row in rows], height, enter, "mp_browser", "nav_third", "navThirdOpen")
     doc.bind("mp-list.display", "mp-list", "display", {"op": "select", "args": [{"state": "mp.shown"}, "block", "none"]})
     return node
@@ -369,6 +375,8 @@ def home_document(pause: bool) -> dict:
         doc.events["saveGameGo"] = leaving("saveGame")
         third = nav_button(doc, "nav_third", STR["quitgame"], third_place, event="quitGameAsk", hint=STR["quitgame.hint"])
     else:
+        doc.session("multiplayerDemos")
+        doc.events["mpDemosGo"] = leaving("multiplayerDemos")
         first = nav_button(doc, "nav_first", STR["newgame"], first_place, event="newGameToggle", hint=STR["newgame.hint"])
         third = nav_button(doc, "nav_third", STR["multiplayer"], third_place, event="mpToggle", hint=STR["multiplayer.hint"])
     second = nav_button(doc, "nav_second", STR["loadgame"], {**SECOND_PLACE, "opacity": number(1)}, event="loadGameGo", hint=STR["loadgame.hint"])
@@ -643,6 +651,7 @@ def main() -> int:
                  "createserver": create_server_document(), "restartmenu": death_document(),
                  "loading": loading_document(), "mp_escape": multiplayer_menu_document(),
                  "initialization": initialization_document(), "keyboard": keyboard_document(),
+                 "demos": demos_document(), "subtitles": subtitles_document(),
                  "presetcheck": preset_check_document()}
     stale = []
     for name, document in documents.items():

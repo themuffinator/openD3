@@ -61,6 +61,7 @@
   "cvar.in_toggleCrouch": {"type": "boolean", "initial": false, "cvar": "in_toggleCrouch"},
   "cvar.in_toggleZoom": {"type": "boolean", "initial": false, "cvar": "in_toggleZoom"},
   "cvar.in_alwaysRun": {"type": "boolean", "initial": false, "cvar": "in_alwaysRun"},
+  "cvar.in_presentationView": {"type": "boolean", "initial": false, "cvar": "in_presentationView"},
   "cvar.m_invertLook": {"type": "number", "initial": 0, "cvar": "m_invertLook"},
   "cvar.in_joystickLookSensitivity": {"type": "number", "initial": 1.0, "cvar": "in_joystickLookSensitivity"},
   "cvar.in_joystickLookDeadZone": {"type": "number", "initial": 0.15, "cvar": "in_joystickLookDeadZone"},
@@ -72,6 +73,7 @@
   "cvar.in_joystickAdaptiveTriggers": {"type": "boolean", "initial": true, "cvar": "in_joystickAdaptiveTriggers"},
   "cvar.in_gyro": {"type": "boolean", "initial": false, "cvar": "in_gyro"},
   "cvar.in_joystickLayout": {"type": "number", "initial": 1, "cvar": "in_joystickLayout"},
+  "cvar.in_aimAssist": {"type": "number", "initial": 0, "cvar": "in_aimAssist"},
   "page.shown": {"type": "boolean", "initial": false},
   "page.closing": {"type": "boolean", "initial": false},
   "page.lift": {"type": "number", "initial": 0},
@@ -118,6 +120,8 @@
   "ctrl_togglezoomOff": {"operation": "settings.player.set", "arguments": {"cvar": "in_toggleZoom", "value": false}},
   "ctrl_alwaysrunOn": {"operation": "settings.player.set", "arguments": {"cvar": "in_alwaysRun", "value": true}},
   "ctrl_alwaysrunOff": {"operation": "settings.player.set", "arguments": {"cvar": "in_alwaysRun", "value": false}},
+  "ctrl_latelookOn": {"operation": "settings.player.set", "arguments": {"cvar": "in_presentationView", "value": true}},
+  "ctrl_latelookOff": {"operation": "settings.player.set", "arguments": {"cvar": "in_presentationView", "value": false}},
   "pad_enableOn": {"operation": "settings.player.set", "arguments": {"cvar": "in_joystick", "value": true}},
   "pad_enableOff": {"operation": "settings.player.set", "arguments": {"cvar": "in_joystick", "value": false}},
   "pad_layoutV0": {"operation": "settings.player.set", "arguments": {"cvar": "in_joystickLayout", "value": 0}},
@@ -152,7 +156,11 @@
    "operation": "settings.player.set",
    "input": "number",
    "arguments": {"cvar": "in_gyroSensitivity", "value": {"input": "value"}}
-  }
+  },
+  "pad_aimassistV0": {"operation": "settings.player.set", "arguments": {"cvar": "in_aimAssist", "value": 0}},
+  "pad_aimassistV3": {"operation": "settings.player.set", "arguments": {"cvar": "in_aimAssist", "value": 3}},
+  "pad_aimassistV2": {"operation": "settings.player.set", "arguments": {"cvar": "in_aimAssist", "value": 2}},
+  "pad_aimassistV1": {"operation": "settings.player.set", "arguments": {"cvar": "in_aimAssist", "value": 1}}
  },
  "events": {
   "controlsTab0": [
@@ -230,6 +238,14 @@
     "else": [{"op": "action", "action": "ctrl_alwaysrunOn"}]
    }
   ],
+  "ctrl_latelookStep": [
+   {
+    "op": "if",
+    "condition": {"state": "cvar.in_presentationView"},
+    "then": [{"op": "action", "action": "ctrl_latelookOff"}],
+    "else": [{"op": "action", "action": "ctrl_latelookOn"}]
+   }
+  ],
   "controlsTab5": [{"op": "setState", "values": {"controls.tab": 5}}, {"op": "action", "action": "soundForward"}],
   "pad_enableStep": [
    {
@@ -298,6 +314,28 @@
     "condition": {"state": "cvar.in_gyro"},
     "then": [{"op": "action", "action": "pad_gyroOff"}],
     "else": [{"op": "action", "action": "pad_gyroOn"}]
+   }
+  ],
+  "pad_aimassistStep": [
+   {
+    "op": "if",
+    "condition": {"op": "==", "args": [{"state": "cvar.in_aimAssist"}, 0]},
+    "then": [{"op": "action", "action": "pad_aimassistV1"}],
+    "else": [
+     {
+      "op": "if",
+      "condition": {"op": "==", "args": [{"state": "cvar.in_aimAssist"}, 1]},
+      "then": [{"op": "action", "action": "pad_aimassistV2"}],
+      "else": [
+       {
+        "op": "if",
+        "condition": {"op": "==", "args": [{"state": "cvar.in_aimAssist"}, 2]},
+        "then": [{"op": "action", "action": "pad_aimassistV3"}],
+        "else": [{"op": "action", "action": "pad_aimassistV0"}]
+       }
+      ]
+     }
+    ]
    }
   ],
   "onSecondary": [
@@ -1242,6 +1280,18 @@
    "value": {"op": "select", "args": [{"state": "cvar.in_alwaysRun"}, "none", "block"]}
   },
   {
+   "id": "ctrl_latelook-yes.display",
+   "node": "ctrl_latelook-yes",
+   "property": "display",
+   "value": {"op": "select", "args": [{"state": "cvar.in_presentationView"}, "block", "none"]}
+  },
+  {
+   "id": "ctrl_latelook-no.display",
+   "node": "ctrl_latelook-no",
+   "property": "display",
+   "value": {"op": "select", "args": [{"state": "cvar.in_presentationView"}, "none", "block"]}
+  },
+  {
    "id": "controls-rows-4.display",
    "node": "controls-rows-4",
    "property": "display",
@@ -1342,6 +1392,30 @@
    "node": "pad_gyro-no",
    "property": "display",
    "value": {"op": "select", "args": [{"state": "cvar.in_gyro"}, "none", "block"]}
+  },
+  {
+   "id": "pad_aimassist-v0.display",
+   "node": "pad_aimassist-v0",
+   "property": "display",
+   "value": {"op": "select", "args": [{"op": "==", "args": [{"state": "cvar.in_aimAssist"}, 0]}, "block", "none"]}
+  },
+  {
+   "id": "pad_aimassist-v1.display",
+   "node": "pad_aimassist-v1",
+   "property": "display",
+   "value": {"op": "select", "args": [{"op": "==", "args": [{"state": "cvar.in_aimAssist"}, 1]}, "block", "none"]}
+  },
+  {
+   "id": "pad_aimassist-v2.display",
+   "node": "pad_aimassist-v2",
+   "property": "display",
+   "value": {"op": "select", "args": [{"op": "==", "args": [{"state": "cvar.in_aimAssist"}, 2]}, "block", "none"]}
+  },
+  {
+   "id": "pad_aimassist-v3.display",
+   "node": "pad_aimassist-v3",
+   "property": "display",
+   "value": {"op": "select", "args": [{"op": "==", "args": [{"state": "cvar.in_aimAssist"}, 3]}, "block", "none"]}
   },
   {
    "id": "controls-rows-5.display",
@@ -6129,6 +6203,116 @@
    ]
   },
   {
+   "id": "ctrl_latelook.default",
+   "durationMs": 100,
+   "tracks": [
+    {
+     "node": "ctrl_latelook-yes",
+     "property": "color",
+     "keys": [
+      {"atMs": 0, "value": {"type": "color", "value": [0.6, 0.8, 0.8, 1.0]}},
+      {"atMs": 100, "value": {"type": "color", "value": [0.6, 0.8, 0.8, 1.0]}}
+     ]
+    },
+    {
+     "node": "ctrl_latelook-no",
+     "property": "color",
+     "keys": [
+      {"atMs": 0, "value": {"type": "color", "value": [0.6, 0.8, 0.8, 1.0]}},
+      {"atMs": 100, "value": {"type": "color", "value": [0.6, 0.8, 0.8, 1.0]}}
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ctrl_latelook.hover",
+   "durationMs": 50,
+   "tracks": [
+    {
+     "node": "ctrl_latelook-yes",
+     "property": "color",
+     "keys": [
+      {"atMs": 0, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}},
+      {"atMs": 50, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}}
+     ]
+    },
+    {
+     "node": "ctrl_latelook-no",
+     "property": "color",
+     "keys": [
+      {"atMs": 0, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}},
+      {"atMs": 50, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}}
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ctrl_latelook.focus",
+   "durationMs": 50,
+   "tracks": [
+    {
+     "node": "ctrl_latelook-yes",
+     "property": "color",
+     "keys": [
+      {"atMs": 0, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}},
+      {"atMs": 50, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}}
+     ]
+    },
+    {
+     "node": "ctrl_latelook-no",
+     "property": "color",
+     "keys": [
+      {"atMs": 0, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}},
+      {"atMs": 50, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}}
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ctrl_latelook.pressed",
+   "durationMs": 200,
+   "tracks": [
+    {
+     "node": "ctrl_latelook-yes",
+     "property": "color",
+     "keys": [
+      {"atMs": 0, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}},
+      {"atMs": 200, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}}
+     ]
+    },
+    {
+     "node": "ctrl_latelook-no",
+     "property": "color",
+     "keys": [
+      {"atMs": 0, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}},
+      {"atMs": 200, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}}
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ctrl_latelook.disabled",
+   "durationMs": 150,
+   "tracks": [
+    {
+     "node": "ctrl_latelook-yes",
+     "property": "color",
+     "keys": [
+      {"atMs": 0, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 0.5]}},
+      {"atMs": 150, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 0.5]}}
+     ]
+    },
+    {
+     "node": "ctrl_latelook-no",
+     "property": "color",
+     "keys": [
+      {"atMs": 0, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 0.5]}},
+      {"atMs": 150, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 0.5]}}
+     ]
+    }
+   ]
+  },
+  {
    "id": "controls_tab_5.default",
    "durationMs": 400,
    "tracks": [
@@ -7275,6 +7459,196 @@
    "tracks": [
     {
      "node": "pad_gyrosens-value",
+     "property": "color",
+     "keys": [
+      {"atMs": 0, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 0.5]}},
+      {"atMs": 150, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 0.5]}}
+     ]
+    }
+   ]
+  },
+  {
+   "id": "pad_aimassist.default",
+   "durationMs": 100,
+   "tracks": [
+    {
+     "node": "pad_aimassist-v0",
+     "property": "color",
+     "keys": [
+      {"atMs": 0, "value": {"type": "color", "value": [0.6, 0.8, 0.8, 1.0]}},
+      {"atMs": 100, "value": {"type": "color", "value": [0.6, 0.8, 0.8, 1.0]}}
+     ]
+    },
+    {
+     "node": "pad_aimassist-v1",
+     "property": "color",
+     "keys": [
+      {"atMs": 0, "value": {"type": "color", "value": [0.6, 0.8, 0.8, 1.0]}},
+      {"atMs": 100, "value": {"type": "color", "value": [0.6, 0.8, 0.8, 1.0]}}
+     ]
+    },
+    {
+     "node": "pad_aimassist-v2",
+     "property": "color",
+     "keys": [
+      {"atMs": 0, "value": {"type": "color", "value": [0.6, 0.8, 0.8, 1.0]}},
+      {"atMs": 100, "value": {"type": "color", "value": [0.6, 0.8, 0.8, 1.0]}}
+     ]
+    },
+    {
+     "node": "pad_aimassist-v3",
+     "property": "color",
+     "keys": [
+      {"atMs": 0, "value": {"type": "color", "value": [0.6, 0.8, 0.8, 1.0]}},
+      {"atMs": 100, "value": {"type": "color", "value": [0.6, 0.8, 0.8, 1.0]}}
+     ]
+    }
+   ]
+  },
+  {
+   "id": "pad_aimassist.hover",
+   "durationMs": 50,
+   "tracks": [
+    {
+     "node": "pad_aimassist-v0",
+     "property": "color",
+     "keys": [
+      {"atMs": 0, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}},
+      {"atMs": 50, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}}
+     ]
+    },
+    {
+     "node": "pad_aimassist-v1",
+     "property": "color",
+     "keys": [
+      {"atMs": 0, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}},
+      {"atMs": 50, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}}
+     ]
+    },
+    {
+     "node": "pad_aimassist-v2",
+     "property": "color",
+     "keys": [
+      {"atMs": 0, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}},
+      {"atMs": 50, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}}
+     ]
+    },
+    {
+     "node": "pad_aimassist-v3",
+     "property": "color",
+     "keys": [
+      {"atMs": 0, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}},
+      {"atMs": 50, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}}
+     ]
+    }
+   ]
+  },
+  {
+   "id": "pad_aimassist.focus",
+   "durationMs": 50,
+   "tracks": [
+    {
+     "node": "pad_aimassist-v0",
+     "property": "color",
+     "keys": [
+      {"atMs": 0, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}},
+      {"atMs": 50, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}}
+     ]
+    },
+    {
+     "node": "pad_aimassist-v1",
+     "property": "color",
+     "keys": [
+      {"atMs": 0, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}},
+      {"atMs": 50, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}}
+     ]
+    },
+    {
+     "node": "pad_aimassist-v2",
+     "property": "color",
+     "keys": [
+      {"atMs": 0, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}},
+      {"atMs": 50, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}}
+     ]
+    },
+    {
+     "node": "pad_aimassist-v3",
+     "property": "color",
+     "keys": [
+      {"atMs": 0, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}},
+      {"atMs": 50, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}}
+     ]
+    }
+   ]
+  },
+  {
+   "id": "pad_aimassist.pressed",
+   "durationMs": 200,
+   "tracks": [
+    {
+     "node": "pad_aimassist-v0",
+     "property": "color",
+     "keys": [
+      {"atMs": 0, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}},
+      {"atMs": 200, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}}
+     ]
+    },
+    {
+     "node": "pad_aimassist-v1",
+     "property": "color",
+     "keys": [
+      {"atMs": 0, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}},
+      {"atMs": 200, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}}
+     ]
+    },
+    {
+     "node": "pad_aimassist-v2",
+     "property": "color",
+     "keys": [
+      {"atMs": 0, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}},
+      {"atMs": 200, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}}
+     ]
+    },
+    {
+     "node": "pad_aimassist-v3",
+     "property": "color",
+     "keys": [
+      {"atMs": 0, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}},
+      {"atMs": 200, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}}
+     ]
+    }
+   ]
+  },
+  {
+   "id": "pad_aimassist.disabled",
+   "durationMs": 150,
+   "tracks": [
+    {
+     "node": "pad_aimassist-v0",
+     "property": "color",
+     "keys": [
+      {"atMs": 0, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 0.5]}},
+      {"atMs": 150, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 0.5]}}
+     ]
+    },
+    {
+     "node": "pad_aimassist-v1",
+     "property": "color",
+     "keys": [
+      {"atMs": 0, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 0.5]}},
+      {"atMs": 150, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 0.5]}}
+     ]
+    },
+    {
+     "node": "pad_aimassist-v2",
+     "property": "color",
+     "keys": [
+      {"atMs": 0, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 0.5]}},
+      {"atMs": 150, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 0.5]}}
+     ]
+    },
+    {
+     "node": "pad_aimassist-v3",
      "property": "color",
      "keys": [
       {"atMs": 0, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 0.5]}},
@@ -17481,6 +17855,134 @@
               "disabled": "ctrl_alwaysrun.disabled"
              }
             }
+           },
+           {
+            "id": "ctrl_latelook",
+            "type": "group",
+            "properties": {
+             "position": {"type": "keyword", "value": "absolute"},
+             "left": {"type": "length", "value": 195.0, "unit": "dp"},
+             "top": {"type": "length", "value": 382.5, "unit": "dp"},
+             "width": {"type": "length", "value": 480.0, "unit": "dp"},
+             "height": {"type": "length", "value": 24.0, "unit": "dp"}
+            },
+            "children": [
+             {
+              "id": "ctrl_latelook-plate",
+              "type": "vector",
+              "properties": {
+               "position": {"type": "keyword", "value": "absolute"},
+               "left": {"type": "length", "value": 0, "unit": "dp"},
+               "top": {"type": "length", "value": 0, "unit": "dp"},
+               "width": {"type": "length", "value": 100, "unit": "%"},
+               "height": {"type": "length", "value": 100, "unit": "%"},
+               "pointer-events": {"type": "keyword", "value": "none"}
+              },
+              "paths": [
+               {
+                "id": "plate",
+                "commands": [
+                 {"id": "p0", "op": "move", "points": [[0, 0]]},
+                 {"id": "p1", "op": "line", "points": [[472.5, 0]]},
+                 {"id": "p2", "op": "line", "points": [[480.0, 7.5]]},
+                 {"id": "p3", "op": "line", "points": [[480.0, 24.0]]},
+                 {"id": "p4", "op": "line", "points": [[0, 24.0]]},
+                 {"id": "close", "op": "close"}
+                ],
+                "fill": {"type": "solid", "color": {"type": "color", "value": [0.0, 0.0, 0.0, 0.6]}}
+               },
+               {
+                "id": "rim",
+                "commands": [
+                 {"id": "p0", "op": "move", "points": [[1.5, 1.5]]},
+                 {"id": "p1", "op": "line", "points": [[471.9, 1.5]]},
+                 {"id": "p2", "op": "line", "points": [[478.5, 8.1]]},
+                 {"id": "p3", "op": "line", "points": [[478.5, 22.5]]},
+                 {"id": "p4", "op": "line", "points": [[1.5, 22.5]]},
+                 {"id": "close", "op": "close"}
+                ],
+                "stroke": {
+                 "paint": {"type": "solid", "color": {"type": "color", "value": [0.0, 0.0, 0.0, 0.33]}},
+                 "widthDp": 3.0,
+                 "minimumPixels": 1,
+                 "join": "miter",
+                 "cap": "butt"
+                }
+               }
+              ]
+             },
+             {
+              "id": "ctrl_latelook-label",
+              "type": "text",
+              "properties": {
+               "text": {"type": "text", "value": "#str_235159"},
+               "position": {"type": "keyword", "value": "absolute"},
+               "left": {"type": "length", "value": 6.0, "unit": "dp"},
+               "top": {"type": "length", "value": 0.0, "unit": "dp"},
+               "width": {"type": "length", "value": 297.0, "unit": "dp"},
+               "height": {"type": "length", "value": 24.0, "unit": "dp"},
+               "font-family": {"type": "font", "value": "bank"},
+               "font-size": {"type": "length", "value": 19.44, "unit": "dp"},
+               "line-height": {"type": "length", "value": 24.0, "unit": "dp"},
+               "color": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]},
+               "text-align": {"type": "keyword", "value": "right"},
+               "white-space": {"type": "keyword", "value": "nowrap"},
+               "pointer-events": {"type": "keyword", "value": "none"}
+              }
+             },
+             {
+              "id": "ctrl_latelook-yes",
+              "type": "text",
+              "properties": {
+               "text": {"type": "text", "value": "#str_00836"},
+               "position": {"type": "keyword", "value": "absolute"},
+               "left": {"type": "length", "value": 327.0, "unit": "dp"},
+               "top": {"type": "length", "value": 0.0, "unit": "dp"},
+               "width": {"type": "length", "value": 144.0, "unit": "dp"},
+               "height": {"type": "length", "value": 24.0, "unit": "dp"},
+               "font-family": {"type": "font", "value": "bank"},
+               "font-size": {"type": "length", "value": 19.44, "unit": "dp"},
+               "line-height": {"type": "length", "value": 24.0, "unit": "dp"},
+               "color": {"type": "color", "value": [0.6, 0.8, 0.8, 1.0]},
+               "text-align": {"type": "keyword", "value": "left"},
+               "white-space": {"type": "keyword", "value": "nowrap"},
+               "pointer-events": {"type": "keyword", "value": "none"},
+               "display": {"type": "keyword", "value": "none"}
+              }
+             },
+             {
+              "id": "ctrl_latelook-no",
+              "type": "text",
+              "properties": {
+               "text": {"type": "text", "value": "#str_00837"},
+               "position": {"type": "keyword", "value": "absolute"},
+               "left": {"type": "length", "value": 327.0, "unit": "dp"},
+               "top": {"type": "length", "value": 0.0, "unit": "dp"},
+               "width": {"type": "length", "value": 144.0, "unit": "dp"},
+               "height": {"type": "length", "value": 24.0, "unit": "dp"},
+               "font-family": {"type": "font", "value": "bank"},
+               "font-size": {"type": "length", "value": 19.44, "unit": "dp"},
+               "line-height": {"type": "length", "value": 24.0, "unit": "dp"},
+               "color": {"type": "color", "value": [0.6, 0.8, 0.8, 1.0]},
+               "text-align": {"type": "keyword", "value": "left"},
+               "white-space": {"type": "keyword", "value": "nowrap"},
+               "pointer-events": {"type": "keyword", "value": "none"},
+               "display": {"type": "keyword", "value": "block"}
+              }
+             }
+            ],
+            "control": {
+             "role": "button",
+             "label": "#str_235159",
+             "event": "ctrl_latelookStep",
+             "states": {
+              "default": "ctrl_latelook.default",
+              "hover": "ctrl_latelook.hover",
+              "focus": "ctrl_latelook.focus",
+              "pressed": "ctrl_latelook.pressed",
+              "disabled": "ctrl_latelook.disabled"
+             }
+            }
            }
           ]
          },
@@ -19965,6 +20467,178 @@
               "fill": "pad_gyrosens-fill",
               "thumb": "pad_gyrosens-thumb",
               "value": "pad_gyrosens-value"
+             }
+            }
+           },
+           {
+            "id": "pad_aimassist",
+            "type": "group",
+            "properties": {
+             "position": {"type": "keyword", "value": "absolute"},
+             "left": {"type": "length", "value": 195.0, "unit": "dp"},
+             "top": {"type": "length", "value": 417.0, "unit": "dp"},
+             "width": {"type": "length", "value": 480.0, "unit": "dp"},
+             "height": {"type": "length", "value": 24.0, "unit": "dp"}
+            },
+            "children": [
+             {
+              "id": "pad_aimassist-plate",
+              "type": "vector",
+              "properties": {
+               "position": {"type": "keyword", "value": "absolute"},
+               "left": {"type": "length", "value": 0, "unit": "dp"},
+               "top": {"type": "length", "value": 0, "unit": "dp"},
+               "width": {"type": "length", "value": 100, "unit": "%"},
+               "height": {"type": "length", "value": 100, "unit": "%"},
+               "pointer-events": {"type": "keyword", "value": "none"}
+              },
+              "paths": [
+               {
+                "id": "plate",
+                "commands": [
+                 {"id": "p0", "op": "move", "points": [[0, 0]]},
+                 {"id": "p1", "op": "line", "points": [[472.5, 0]]},
+                 {"id": "p2", "op": "line", "points": [[480.0, 7.5]]},
+                 {"id": "p3", "op": "line", "points": [[480.0, 24.0]]},
+                 {"id": "p4", "op": "line", "points": [[0, 24.0]]},
+                 {"id": "close", "op": "close"}
+                ],
+                "fill": {"type": "solid", "color": {"type": "color", "value": [0.0, 0.0, 0.0, 0.6]}}
+               },
+               {
+                "id": "rim",
+                "commands": [
+                 {"id": "p0", "op": "move", "points": [[1.5, 1.5]]},
+                 {"id": "p1", "op": "line", "points": [[471.9, 1.5]]},
+                 {"id": "p2", "op": "line", "points": [[478.5, 8.1]]},
+                 {"id": "p3", "op": "line", "points": [[478.5, 22.5]]},
+                 {"id": "p4", "op": "line", "points": [[1.5, 22.5]]},
+                 {"id": "close", "op": "close"}
+                ],
+                "stroke": {
+                 "paint": {"type": "solid", "color": {"type": "color", "value": [0.0, 0.0, 0.0, 0.33]}},
+                 "widthDp": 3.0,
+                 "minimumPixels": 1,
+                 "join": "miter",
+                 "cap": "butt"
+                }
+               }
+              ]
+             },
+             {
+              "id": "pad_aimassist-label",
+              "type": "text",
+              "properties": {
+               "text": {"type": "text", "value": "#str_232712"},
+               "position": {"type": "keyword", "value": "absolute"},
+               "left": {"type": "length", "value": 6.0, "unit": "dp"},
+               "top": {"type": "length", "value": 0.0, "unit": "dp"},
+               "width": {"type": "length", "value": 273.0, "unit": "dp"},
+               "height": {"type": "length", "value": 24.0, "unit": "dp"},
+               "font-family": {"type": "font", "value": "bank"},
+               "font-size": {"type": "length", "value": 19.44, "unit": "dp"},
+               "line-height": {"type": "length", "value": 24.0, "unit": "dp"},
+               "color": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]},
+               "text-align": {"type": "keyword", "value": "right"},
+               "white-space": {"type": "keyword", "value": "nowrap"},
+               "pointer-events": {"type": "keyword", "value": "none"}
+              }
+             },
+             {
+              "id": "pad_aimassist-v0",
+              "type": "text",
+              "properties": {
+               "text": {"type": "text", "value": "#str_00641"},
+               "position": {"type": "keyword", "value": "absolute"},
+               "left": {"type": "length", "value": 297.0, "unit": "dp"},
+               "top": {"type": "length", "value": 0.0, "unit": "dp"},
+               "width": {"type": "length", "value": 174.0, "unit": "dp"},
+               "height": {"type": "length", "value": 24.0, "unit": "dp"},
+               "font-family": {"type": "font", "value": "bank"},
+               "font-size": {"type": "length", "value": 19.44, "unit": "dp"},
+               "line-height": {"type": "length", "value": 24.0, "unit": "dp"},
+               "color": {"type": "color", "value": [0.6, 0.8, 0.8, 1.0]},
+               "text-align": {"type": "keyword", "value": "left"},
+               "white-space": {"type": "keyword", "value": "nowrap"},
+               "pointer-events": {"type": "keyword", "value": "none"},
+               "display": {"type": "keyword", "value": "none"},
+               "overflow": {"type": "keyword", "value": "hidden"}
+              }
+             },
+             {
+              "id": "pad_aimassist-v1",
+              "type": "text",
+              "properties": {
+               "text": {"type": "text", "value": "#str_235160"},
+               "position": {"type": "keyword", "value": "absolute"},
+               "left": {"type": "length", "value": 297.0, "unit": "dp"},
+               "top": {"type": "length", "value": 0.0, "unit": "dp"},
+               "width": {"type": "length", "value": 174.0, "unit": "dp"},
+               "height": {"type": "length", "value": 24.0, "unit": "dp"},
+               "font-family": {"type": "font", "value": "bank"},
+               "font-size": {"type": "length", "value": 19.44, "unit": "dp"},
+               "line-height": {"type": "length", "value": 24.0, "unit": "dp"},
+               "color": {"type": "color", "value": [0.6, 0.8, 0.8, 1.0]},
+               "text-align": {"type": "keyword", "value": "left"},
+               "white-space": {"type": "keyword", "value": "nowrap"},
+               "pointer-events": {"type": "keyword", "value": "none"},
+               "display": {"type": "keyword", "value": "none"},
+               "overflow": {"type": "keyword", "value": "hidden"}
+              }
+             },
+             {
+              "id": "pad_aimassist-v2",
+              "type": "text",
+              "properties": {
+               "text": {"type": "text", "value": "#str_231980"},
+               "position": {"type": "keyword", "value": "absolute"},
+               "left": {"type": "length", "value": 297.0, "unit": "dp"},
+               "top": {"type": "length", "value": 0.0, "unit": "dp"},
+               "width": {"type": "length", "value": 174.0, "unit": "dp"},
+               "height": {"type": "length", "value": 24.0, "unit": "dp"},
+               "font-family": {"type": "font", "value": "bank"},
+               "font-size": {"type": "length", "value": 19.44, "unit": "dp"},
+               "line-height": {"type": "length", "value": 24.0, "unit": "dp"},
+               "color": {"type": "color", "value": [0.6, 0.8, 0.8, 1.0]},
+               "text-align": {"type": "keyword", "value": "left"},
+               "white-space": {"type": "keyword", "value": "nowrap"},
+               "pointer-events": {"type": "keyword", "value": "none"},
+               "display": {"type": "keyword", "value": "none"},
+               "overflow": {"type": "keyword", "value": "hidden"}
+              }
+             },
+             {
+              "id": "pad_aimassist-v3",
+              "type": "text",
+              "properties": {
+               "text": {"type": "text", "value": "#str_235137"},
+               "position": {"type": "keyword", "value": "absolute"},
+               "left": {"type": "length", "value": 297.0, "unit": "dp"},
+               "top": {"type": "length", "value": 0.0, "unit": "dp"},
+               "width": {"type": "length", "value": 174.0, "unit": "dp"},
+               "height": {"type": "length", "value": 24.0, "unit": "dp"},
+               "font-family": {"type": "font", "value": "bank"},
+               "font-size": {"type": "length", "value": 19.44, "unit": "dp"},
+               "line-height": {"type": "length", "value": 24.0, "unit": "dp"},
+               "color": {"type": "color", "value": [0.6, 0.8, 0.8, 1.0]},
+               "text-align": {"type": "keyword", "value": "left"},
+               "white-space": {"type": "keyword", "value": "nowrap"},
+               "pointer-events": {"type": "keyword", "value": "none"},
+               "display": {"type": "keyword", "value": "none"},
+               "overflow": {"type": "keyword", "value": "hidden"}
+              }
+             }
+            ],
+            "control": {
+             "role": "button",
+             "label": "#str_232712",
+             "event": "pad_aimassistStep",
+             "states": {
+              "default": "pad_aimassist.default",
+              "hover": "pad_aimassist.hover",
+              "focus": "pad_aimassist.focus",
+              "pressed": "pad_aimassist.pressed",
+              "disabled": "pad_aimassist.disabled"
              }
             }
            }

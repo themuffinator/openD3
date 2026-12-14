@@ -30,6 +30,7 @@ If you have questions concerning this license or the applicable additional terms
 #pragma hdrstop
 
 #include "Game_local.h"
+#include "../framework/ControllerAimAssist.h"
 
 /*
 ===============================================================================
@@ -2785,6 +2786,131 @@ static void Doom3_WeaponFireHaptics( const idDict *weaponDef, float &low, float 
 	} else {
 		low = 0.45f; high = 0.45f; trigger = 0.50f; durationMsec = 85;
 	}
+}
+
+static opend3::AimAssistTrack doom3AimAssistTrack;
+static int doom3AimAssistLastTime = -1;
+
+static void Doom3_ResetControllerAimAssist( void ) {
+	doom3AimAssistTrack = opend3::AimAssistTrack();
+	doom3AimAssistLastTime = -1;
+	if ( cvarSystem != NULL ) {
+		cvarSystem->SetCVarFloat( "in_aimAssistSlow", 1.0f );
+		cvarSystem->SetCVarFloat( "in_aimAssistYaw", 0.0f );
+		cvarSystem->SetCVarFloat( "in_aimAssistPitch", 0.0f );
+	}
+}
+
+static void Doom3_UpdateControllerAimAssist( idPlayer *player ) {
+	if ( cvarSystem == NULL || player == NULL ) {
+		return;
+	}
+	const int chosen = cvarSystem->GetCVarInteger( "in_aimAssist" );
+	const int serverCap = gameLocal.isMultiplayer
+		? gameLocal.serverInfo.GetInt( "si_aimAssist", "0" )
+		: opend3::AIM_ASSIST_HIGH;
+	const int strength = opend3::AimAssistAllowed( chosen, serverCap );
+	const opend3::AimAssistLevel level = opend3::AimAssistForStrength( strength );
+	if ( strength <= opend3::AIM_ASSIST_OFF || player->health <= 0 || player->spectating ||
+			gameLocal.inCinematic || player->objectiveSystemOpen || player->GetInfluenceLevel() != 0 ) {
+		Doom3_ResetControllerAimAssist();
+		return;
+	}
+
+	if ( player->GuiActive() ) {
+		doom3AimAssistTrack.target = -1;
+		doom3AimAssistLastTime = gameLocal.time;
+		cvarSystem->SetCVarFloat( "in_aimAssistSlow", level.guiSlow < 1.0f ? level.guiSlow : 1.0f );
+		cvarSystem->SetCVarFloat( "in_aimAssistYaw", 0.0f );
+		cvarSystem->SetCVarFloat( "in_aimAssistPitch", 0.0f );
+		return;
+	}
+
+	const idVec3 eyePos = player->GetEyePosition();
+	const idVec3 viewForward = player->viewAxis[0];
+
+	int bestEntNum = -1;
+	opend3::AimAssistTarget bestTarget;
+	idVec3 bestDir = vec3_origin;
+
+	for ( idEntity *ent = gameLocal.spawnedEntities.Next(); ent != NULL; ent = ent->spawnNode.Next() ) {
+		if ( ent == player || ent->IsHidden() ) {
+			continue;
+		}
+		if ( ent->IsType( idAI::Type ) ) {
+			const idAI *ai = static_cast<const idAI *>( ent );
+			if ( ai->health <= 0 || ai->team == player->team ) {
+				continue;
+			}
+		} else if ( gameLocal.isMultiplayer && ent->IsType( idPlayer::Type ) ) {
+			const idPlayer *other = static_cast<const idPlayer *>( ent );
+			if ( other->health <= 0 || other->spectating ) {
+				continue;
+			}
+			if ( gameLocal.gameType == GAME_TDM && other->team == player->team ) {
+				continue;
+			}
+		} else {
+			continue;
+		}
+
+		const idBounds &absBounds = ent->GetPhysics()->GetAbsBounds();
+		const idVec3 aimPoint = absBounds.GetCenter();
+		const idVec3 delta = aimPoint - eyePos;
+		const float dist = delta.Length();
+		if ( dist <= 1.0f || dist > level.range ) {
+			continue;
+		}
+		const idVec3 dir = delta * ( 1.0f / dist );
+		const float cosAngle = idMath::ClampFloat( -1.0f, 1.0f, viewForward * dir );
+		const float offsetDeg = RAD2DEG( idMath::ACos( cosAngle ) );
+		const idVec3 halfExtents = ( absBounds[1] - absBounds[0] ) * 0.5f;
+		const float worldRadius = Max( 8.0f, Max( halfExtents.x, halfExtents.y ) * 0.85f );
+		const float radiusDeg = RAD2DEG( idMath::ATan( worldRadius, dist ) );
+
+		opend3::AimAssistTarget candidate;
+		candidate.offset = offsetDeg;
+		candidate.radius = radiusDeg;
+		candidate.distance = dist;
+		if ( !opend3::AimAssistInReach( level, candidate ) ) {
+			continue;
+		}
+		if ( bestEntNum >= 0 && ( candidate.offset > bestTarget.offset + 0.05f ||
+				( idMath::Fabs( candidate.offset - bestTarget.offset ) <= 0.05f && candidate.distance >= bestTarget.distance ) ) ) {
+			continue;
+		}
+
+		trace_t trace;
+		gameLocal.clip.TracePoint( trace, eyePos, aimPoint, MASK_OPAQUE | CONTENTS_BODY, player );
+		if ( trace.fraction < 1.0f && trace.c.entityNum != ent->entityNumber ) {
+			continue;
+		}
+
+		bestEntNum = ent->entityNumber;
+		bestTarget = candidate;
+		bestDir = dir;
+	}
+
+	const float dt = ( doom3AimAssistLastTime >= 0 && gameLocal.time > doom3AimAssistLastTime )
+		? ( gameLocal.time - doom3AimAssistLastTime ) * 0.001f
+		: 0.0f;
+	doom3AimAssistLastTime = gameLocal.time;
+
+	if ( bestEntNum < 0 ) {
+		doom3AimAssistTrack.target = -1;
+		cvarSystem->SetCVarFloat( "in_aimAssistSlow", 1.0f );
+		cvarSystem->SetCVarFloat( "in_aimAssistYaw", 0.0f );
+		cvarSystem->SetCVarFloat( "in_aimAssistPitch", 0.0f );
+		return;
+	}
+
+	const float slow = opend3::AimAssistSlowdown( level, bestTarget );
+	const idAngles targetAngles = bestDir.ToAngles();
+	const opend3::AimAssistFollow follow = opend3::UpdateAimAssistFollow(
+		doom3AimAssistTrack, level, bestEntNum, targetAngles.yaw, targetAngles.pitch, dt );
+	cvarSystem->SetCVarFloat( "in_aimAssistSlow", slow );
+	cvarSystem->SetCVarFloat( "in_aimAssistYaw", follow.yaw );
+	cvarSystem->SetCVarFloat( "in_aimAssistPitch", follow.pitch );
 }
 
 void idPlayer::WeaponFireFeedback( const idDict *weaponDef ) {
@@ -8176,6 +8302,7 @@ void idPlayer::ClientPredictionThink( void ) {
 	LinkCombat();
 
 	if ( gameLocal.isNewFrame && entityNumber == gameLocal.localClientNum ) {
+		Doom3_UpdateControllerAimAssist( this );
 		playerView.CalculateShake();
 	}
 }

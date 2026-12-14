@@ -148,9 +148,6 @@ LEGACY_RETAIL_GAME_MODULE_NAMES = frozenset(
 # Scripts kept under tools/tests that are not in the passing set yet, each
 # with what it waits for (docs/dev/testing.md, "Pending").
 PENDING_TESTS = {
-    "android_build.py": (
-        "roadmap PLAT-03: adapted to openD3, and fails on two defects in the Android host: `PackageStorage.java` requires `pak1.pk4`, which openD3 does not ship, and `LauncherActivity.java` calls `openD3Activity.headsetBuild()`, which upstream's Quest change added and the renamed activity lacks"
-    ),
     "campaign_runtime.py": (
         "the campaign run of roadmap PLAY-01 (closed; see \"Verified\" in the rebase record): "
         "one launch plays all 27 maps in about 22 minutes with a window parked off the desktop, "
@@ -720,6 +717,7 @@ def python_checks(root: Path, every_host: bool = False) -> list[tuple[Path, list
         (root / "tools" / "tests" / "android_document_export.py", []),
         (root / "tools" / "tests" / "image_block_mips.py", []),
         (root / "tools" / "tests" / "android_async.py", []),
+        (root / "tools" / "tests" / "android_build.py", []),
         (root / "tools" / "tests" / "android_basepath.py", []),
         (root / "tools" / "tests" / "android_console_input.py", []),
         (root / "tools" / "tests" / "android_lifecycle.py", []),

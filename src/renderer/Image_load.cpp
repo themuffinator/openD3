@@ -45,6 +45,11 @@ struct preyRetailImageAlias_t {
 // preserves material identity while the resolved name supplies the pixels and
 // source timestamp.  Full tokens (rather than numbered-family heuristics) are
 // intentional: nearby numbered textures are usually different artwork.
+#if !defined( OPEND3 )
+// Exact source tokens referenced by shipped materials/maps but absent from the
+// audited retail image set.  These retain a usage-neutral renderer fallback;
+// guessing a neighboring numbered texture would silently substitute different
+// art.  Unknown missing images remain warnings.
 static const preyRetailImageAlias_t PREY_RETAIL_IMAGE_ALIASES[] = {
 	{ "textures/roadhouse/barside_cap_d", "textures/roadhouse/barside1_d" },
 	{ "textures/roadhouse/barside_cap_s", "textures/roadhouse/barside1_s" },
@@ -173,9 +178,13 @@ static bool R_ReplaceExactImageProgramToken( idStr &program, const char *missing
 
 	return replaced;
 }
+#endif
 
 static bool R_ResolvePreyRetailImageSourceInternal( const char *logicalName, idStr &resolvedName ) {
 	resolvedName = logicalName != NULL ? logicalName : "";
+#if defined( OPEND3 )
+	return false;
+#else
 	bool replaced = false;
 	for ( int i = 0; i < static_cast<int>( sizeof( PREY_RETAIL_IMAGE_ALIASES ) / sizeof( PREY_RETAIL_IMAGE_ALIASES[0] ) ); ++i ) {
 		replaced |= R_ReplaceExactImageProgramToken(
@@ -184,6 +193,7 @@ static bool R_ResolvePreyRetailImageSourceInternal( const char *logicalName, idS
 			PREY_RETAIL_IMAGE_ALIASES[i].replacementName );
 	}
 	return replaced;
+#endif
 }
 
 static bool R_IsImageProgramOperatorToken( const idToken &token ) {
@@ -229,11 +239,13 @@ static bool R_IsKnownMissingRetailImageLeaf( const char *leafName ) {
 	if ( idStr::FindText( leafName, "_lightgrid_" ) >= 0 ) {
 		return true;
 	}
+#if !defined( OPEND3 )
 	for ( int i = 0; i < static_cast<int>( sizeof( PREY_RETAIL_KNOWN_MISSING_IMAGES ) / sizeof( PREY_RETAIL_KNOWN_MISSING_IMAGES[0] ) ); ++i ) {
 		if ( R_ImageLeafMatchesKnownLogicalName( leafName, PREY_RETAIL_KNOWN_MISSING_IMAGES[i] ) ) {
 			return true;
 		}
 	}
+#endif
 	return false;
 }
 

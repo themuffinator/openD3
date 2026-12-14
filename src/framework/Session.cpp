@@ -8408,21 +8408,58 @@ idStr idSessionLocal::RetainedPauseShot( const char *mapPath, const char *entity
 	if ( entityFilter == NULL ) {
 		entityFilter = mapSpawnData.serverInfo.GetString( "si_entityFilter", "" );
 	}
-	if ( Session_GetMapDeclDict( mapPath, entityFilter, mapDeclDict ) ) {
+	idStr resolvedMap = mapPath != NULL ? mapPath : "";
+	if ( Session_GetMapDeclDict( resolvedMap.c_str(), entityFilter, mapDeclDict ) ) {
 		candidates.Append( mapDeclDict.GetString( "loadimage", "" ) );
 		if ( !idStr::Icmp( mapDeclDict.GetString( "loadgui", "" ), "guis/loading/intro.gui" ) ) {
 			candidates.Append( "gfx/guis/loadscreens/e3_load" );
 		}
 	}
+#if defined( OPEND3 )
+	else if ( !resolvedMap.IsEmpty() ) {
+		// Demo entries store localized map display names (e.g. "Alpha Labs Sector 1");
+		// resolve back to the mapDef so Doom 3's guis/assets/splash/<map> levelshot shows.
+		const int numMaps = declManager->GetNumDecls( DECL_MAPDEF );
+		for ( int i = 0; i < numMaps; ++i ) {
+			const idDeclEntityDef *mapDef = static_cast<const idDeclEntityDef *>( declManager->DeclByIndex( DECL_MAPDEF, i, false ) );
+			if ( mapDef == NULL ) {
+				continue;
+			}
+			const char *rawName = mapDef->dict.GetString( "name", "" );
+			const char *locName = rawName[0] != '\0' ? common->GetLanguageDict()->GetString( rawName ) : "";
+			if ( !resolvedMap.Icmp( rawName ) || !resolvedMap.Icmp( locName ) || !resolvedMap.Icmp( mapDef->GetName() ) ) {
+				resolvedMap = mapDef->GetName();
+				const char *loadImg = mapDef->dict.GetString( "loadimage", "" );
+				if ( loadImg[0] != '\0' ) {
+					candidates.Append( loadImg );
+				}
+				break;
+			}
+		}
+	}
+	if ( !resolvedMap.IsEmpty() ) {
+		idStr base = resolvedMap;
+		base.BackSlashesToSlashes();
+		base.StripFileExtension();
+		base.StripPath();
+		if ( !base.IsEmpty() ) {
+			candidates.Append( va( "guis/assets/splash/%s", base.c_str() ) );
+		}
+	}
+#endif
 	char screenshot[ MAX_STRING_CHARS ];
-	fileSystem->FindMapScreenshot( mapPath, screenshot, sizeof( screenshot ) );
+	fileSystem->FindMapScreenshot( resolvedMap.c_str(), screenshot, sizeof( screenshot ) );
 	candidates.Append( screenshot );
 	for ( int i = 0; i < candidates.Num(); ++i ) {
 		if ( candidates[i].Length() > 0 && UI_RetainedImageSource( candidates[i].c_str() ) && Session_ImageInstalled( candidates[i].c_str() ) ) {
 			return candidates[i];
 		}
 	}
+#if defined( OPEND3 )
+	return "guis/assets/blankLevelShot";
+#else
 	return "gfx/guis/loadscreens/generic";
+#endif
 }
 
 /*
@@ -11627,6 +11664,290 @@ void idSessionLocal::ShowSaveGuiMessage( int messageType, int durationMsec, cons
 	saveGuiExpireTime = common->GetPresentationTime() + Max( 0, durationMsec );
 }
 
+#if defined( OPEND3 )
+// Doom 3 retained subtitle overlay (guis/hud/subtitles.rui, roadmap GAME-09).
+// Polls soundSystem->GetSoundWorldFromId( SOUNDWORLD_GAME )->GetSubtitles(),
+// paginates long transcripts by playback progress, and also accepts explicit
+// ShowSubtitle() calls and the testSubtitle preview command.
+static idStr	retainedManualSubLine[2];
+static int		retainedManualSubCount = 0;
+static idStr	retainedTestSubSpeaker[2];
+static idStr	retainedTestSubLine[2];
+static int		retainedTestSubCount = 0;
+static int		retainedTestSubUntil = -1;
+
+struct retainedSubStateCache_t {
+	bool	initialized;
+	bool	visible;
+	int		lines;
+	float	background;
+	float	size;
+	float	pitch;
+	float	indent[2];
+	idStr	speaker[2];
+	idStr	line[2];
+};
+static retainedSubStateCache_t retainedSubCache = { false, false, 0, -1.0f, -1.0f, -1.0f, { -1.0f, -1.0f }, {}, {} };
+
+static idStr Session_PaginateSubtitleText( const char *rawText, int timeMsec, int durationMsec, int maxChars ) {
+	if ( rawText == NULL || rawText[0] == '\0' ) {
+		return idStr();
+	}
+	// Collapse embedded newlines and repeated whitespace into clean single spaces.
+	idStr clean;
+	bool prevSpace = true;
+	for ( const char *p = rawText; *p != '\0'; ++p ) {
+		const unsigned char ch = static_cast<unsigned char>( *p );
+		if ( ch == '\r' || ch == '\n' || ch == '\t' || ch == ' ' ) {
+			if ( !prevSpace ) {
+				clean.Append( ' ' );
+				prevSpace = true;
+			}
+		} else {
+			clean.Append( static_cast<char>( ch ) );
+			prevSpace = false;
+		}
+	}
+	clean.StripTrailingWhitespace();
+	if ( clean.Length() <= maxChars || maxChars < 16 ) {
+		return clean;
+	}
+
+	idStrList pages;
+	int pos = 0;
+	const int len = clean.Length();
+	while ( pos < len ) {
+		if ( len - pos <= maxChars ) {
+			pages.Append( clean.Mid( pos, len - pos ) );
+			break;
+		}
+		int cut = pos + maxChars;
+		int space = cut;
+		while ( space > pos + maxChars / 2 && clean[space] != ' ' ) {
+			--space;
+		}
+		if ( clean[space] == ' ' ) {
+			cut = space;
+		}
+		idStr chunk = clean.Mid( pos, cut - pos );
+		chunk.StripTrailingWhitespace();
+		if ( chunk.Length() > 0 ) {
+			pages.Append( chunk );
+		}
+		pos = cut;
+		while ( pos < len && clean[pos] == ' ' ) {
+			++pos;
+		}
+	}
+	if ( pages.Num() <= 0 ) {
+		return clean;
+	}
+	int pageIndex = 0;
+	if ( durationMsec > 0 && timeMsec > 0 ) {
+		const float frac = idMath::ClampFloat( 0.0f, 0.9999f, static_cast<float>( timeMsec ) / static_cast<float>( durationMsec ) );
+		pageIndex = idMath::ClampInt( 0, pages.Num() - 1, static_cast<int>( frac * pages.Num() ) );
+	}
+	return pages[pageIndex];
+}
+
+static void Session_SetManualRetainedSubtitles( const idStrList &lines ) {
+	retainedManualSubCount = 0;
+	for ( int i = 0; i < lines.Num() && retainedManualSubCount < 2; ++i ) {
+		if ( lines[i].Length() > 0 ) {
+			retainedManualSubLine[retainedManualSubCount++] = common->GetLanguageDict()->GetString( lines[i] );
+		}
+	}
+}
+
+static void Session_ClearRetainedSubtitles( idUserInterface *gui ) {
+	retainedManualSubCount = 0;
+	retainedManualSubLine[0].Clear();
+	retainedManualSubLine[1].Clear();
+	retainedTestSubCount = 0;
+	retainedTestSubUntil = -1;
+	retainedSubCache.initialized = false;
+	if ( gui != NULL ) {
+		gui->SetStateBool( "sub.visible", false );
+		gui->SetStateInt( "sub.lines", 1 );
+		gui->SetStateString( "sub.speaker0", "" );
+		gui->SetStateString( "sub.line0", "" );
+		gui->SetStateString( "sub.speaker1", "" );
+		gui->SetStateString( "sub.line1", "" );
+		gui->SetStateFloat( "sub.indent0", 0.0f );
+		gui->SetStateFloat( "sub.indent1", 0.0f );
+		gui->StateChanged( common->GetPresentationTime() );
+	}
+}
+
+#ifndef ID_DEDICATED
+static void Session_TestSubtitle_f( const idCmdArgs &args ) {
+	if ( args.Argc() < 2 || !idStr::Icmp( args.Argv( 1 ), "clear" ) ) {
+		retainedTestSubCount = 0;
+		retainedTestSubUntil = -1;
+		retainedTestSubSpeaker[0].Clear();
+		retainedTestSubLine[0].Clear();
+		retainedTestSubSpeaker[1].Clear();
+		retainedTestSubLine[1].Clear();
+		if ( args.Argc() < 2 ) {
+			common->Printf( "usage: testSubtitle [speaker |] <text> [|| [speaker2 |] <text2>] | clear\n" );
+		}
+		return;
+	}
+	idStr full = args.Args( 1, -1 );
+	retainedTestSubCount = 0;
+	retainedTestSubSpeaker[0].Clear();
+	retainedTestSubLine[0].Clear();
+	retainedTestSubSpeaker[1].Clear();
+	retainedTestSubLine[1].Clear();
+
+	idStr parts[2];
+	int numParts = 1;
+	const int split2 = full.Find( "||" );
+	if ( split2 >= 0 ) {
+		parts[0] = full.Left( split2 );
+		parts[1] = full.Right( full.Length() - split2 - 2 );
+		numParts = 2;
+	} else {
+		parts[0] = full;
+	}
+	for ( int i = 0; i < numParts && retainedTestSubCount < 2; ++i ) {
+		idStr piece = parts[i];
+		piece.StripLeading( ' ' );
+		piece.StripTrailing( ' ' );
+		if ( piece.IsEmpty() ) {
+			continue;
+		}
+		const int pipe = piece.Find( '|' );
+		if ( pipe >= 0 ) {
+			idStr spk = piece.Left( pipe );
+			idStr txt = piece.Right( piece.Length() - pipe - 1 );
+			spk.StripLeading( ' ' ); spk.StripTrailing( ' ' );
+			txt.StripLeading( ' ' ); txt.StripTrailing( ' ' );
+			if ( !spk.IsEmpty() && spk[spk.Length() - 1] != ':' ) {
+				spk += ":";
+			}
+			retainedTestSubSpeaker[retainedTestSubCount] = spk;
+			retainedTestSubLine[retainedTestSubCount] = txt;
+		} else {
+			retainedTestSubLine[retainedTestSubCount] = piece;
+		}
+		++retainedTestSubCount;
+	}
+	retainedTestSubUntil = common->GetPresentationTime() + 8000;
+}
+#endif
+
+static void Session_UpdateRetainedSubtitles( idUserInterface *gui, int presentationTime, bool menuActive ) {
+	if ( gui == NULL || idStr::Icmp( gui->Name(), "guis/hud/subtitles.rui" ) != 0 ) {
+		return;
+	}
+	const bool enabled = cvarSystem != NULL && cvarSystem->GetCVarBool( "ui_subtitles" );
+	const bool showSpeakers = cvarSystem == NULL || cvarSystem->GetCVarBool( "ui_subtitleSpeakers" );
+	const float scale = cvarSystem != NULL ? idMath::ClampFloat( 1.0f, 2.0f, cvarSystem->GetCVarFloat( "ui_subtitleScale" ) ) : 1.0f;
+	const float background = cvarSystem != NULL ? idMath::ClampFloat( 0.0f, 1.0f, cvarSystem->GetCVarFloat( "ui_subtitleBackground" ) ) : 0.6f;
+	const float size = 18.0f * scale;
+	const float pitch = static_cast<float>( idMath::FtoiFast( 26.0f * scale + 0.5f ) );
+	const int maxChars = Max( 34, idMath::FtoiFast( 74.0f / scale ) );
+
+	idStr speaker[2];
+	idStr line[2];
+	int count = 0;
+
+	if ( enabled && !menuActive ) {
+		if ( retainedTestSubCount > 0 && presentationTime < retainedTestSubUntil ) {
+			for ( int i = 0; i < retainedTestSubCount && count < 2; ++i ) {
+				speaker[count] = showSpeakers ? retainedTestSubSpeaker[i] : idStr();
+				line[count] = retainedTestSubLine[i];
+				++count;
+			}
+		} else if ( retainedTestSubCount > 0 && presentationTime >= retainedTestSubUntil ) {
+			retainedTestSubCount = 0;
+			retainedTestSubUntil = -1;
+		}
+
+		if ( count < 2 && soundSystem != NULL ) {
+			idSoundWorld *world = soundSystem->GetSoundWorldFromId( SOUNDWORLD_GAME );
+			soundSubtitle_t cues[2];
+			const int numCues = world != NULL ? world->GetSubtitles( cues, 2 ) : 0;
+			for ( int i = 0; i < numCues && count < 2; ++i ) {
+				const soundSubtitle_t &cue = cues[i];
+				idStr text;
+				if ( cue.transcribed && cue.text != NULL && cue.text[0] != '\0' ) {
+					text = Session_PaginateSubtitleText( cue.text, cue.timeMsec, cue.durationMsec, maxChars );
+				} else {
+					text = common->GetLanguageDict()->GetString( "#str_231314" );
+				}
+				if ( text.IsEmpty() ) {
+					continue;
+				}
+				if ( showSpeakers && cue.radio ) {
+					speaker[count] = va( "%s:", common->GetLanguageDict()->GetString( "#str_231312" ) );
+				}
+				line[count] = text;
+				++count;
+			}
+		}
+
+		if ( count == 0 && retainedManualSubCount > 0 ) {
+			for ( int i = 0; i < retainedManualSubCount && count < 2; ++i ) {
+				line[count] = retainedManualSubLine[i];
+				++count;
+			}
+		}
+	}
+
+	const bool visible = count > 0;
+	const int displayLines = visible ? count : 1;
+	float indent[2] = { 0.0f, 0.0f };
+	for ( int i = 0; i < 2; ++i ) {
+		if ( !speaker[i].IsEmpty() ) {
+			indent[i] = idMath::ClampFloat( 56.0f, 260.0f, static_cast<float>( speaker[i].Length() ) * ( size * 0.64f ) + 16.0f );
+		}
+	}
+
+	if ( retainedSubCache.initialized &&
+			retainedSubCache.visible == visible &&
+			retainedSubCache.lines == displayLines &&
+			idMath::Fabs( retainedSubCache.background - background ) < 0.001f &&
+			idMath::Fabs( retainedSubCache.size - size ) < 0.01f &&
+			idMath::Fabs( retainedSubCache.pitch - pitch ) < 0.01f &&
+			idMath::Fabs( retainedSubCache.indent[0] - indent[0] ) < 0.5f &&
+			idMath::Fabs( retainedSubCache.indent[1] - indent[1] ) < 0.5f &&
+			retainedSubCache.speaker[0] == speaker[0] &&
+			retainedSubCache.speaker[1] == speaker[1] &&
+			retainedSubCache.line[0] == line[0] &&
+			retainedSubCache.line[1] == line[1] ) {
+		return;
+	}
+
+	retainedSubCache.initialized = true;
+	retainedSubCache.visible = visible;
+	retainedSubCache.lines = displayLines;
+	retainedSubCache.background = background;
+	retainedSubCache.size = size;
+	retainedSubCache.pitch = pitch;
+	retainedSubCache.indent[0] = indent[0];
+	retainedSubCache.indent[1] = indent[1];
+	retainedSubCache.speaker[0] = speaker[0];
+	retainedSubCache.speaker[1] = speaker[1];
+	retainedSubCache.line[0] = line[0];
+	retainedSubCache.line[1] = line[1];
+
+	gui->SetStateBool( "sub.visible", visible );
+	gui->SetStateInt( "sub.lines", displayLines );
+	gui->SetStateFloat( "sub.background", background );
+	gui->SetStateFloat( "sub.size", size );
+	gui->SetStateFloat( "sub.pitch", pitch );
+	gui->SetStateFloat( "sub.indent0", indent[0] );
+	gui->SetStateFloat( "sub.indent1", indent[1] );
+	gui->SetStateString( "sub.speaker0", speaker[0].c_str() );
+	gui->SetStateString( "sub.line0", line[0].c_str() );
+	gui->SetStateString( "sub.speaker1", speaker[1].c_str() );
+	gui->SetStateString( "sub.line1", line[1].c_str() );
+	gui->StateChanged( presentationTime );
+}
+#endif
+
 void idSessionLocal::Draw() {
 	// a recording tells consecutive gameplay frames from ones a menu or a load came between
 	renderDemoDrawSerial++;
@@ -11807,6 +12128,16 @@ void idSessionLocal::Draw() {
 		bool gameDraw = false;
 		// normal drawing for both single and multi player
 		if ( !com_skipGameDraw.GetBool() && GetLocalClientNum() >= 0 ) {
+#if defined( OPEND3 )
+			float presYaw = 0.0f;
+			float presPitch = 0.0f;
+			const bool presValid = ( usercmdGen != NULL ) && usercmdGen->GetPresentationViewAngles( presYaw, presPitch );
+			cvarSystem->SetCVarBool( "in_presentationViewValid", presValid );
+			if ( presValid ) {
+				cvarSystem->SetCVarFloat( "in_presentationViewYaw", presYaw );
+				cvarSystem->SetCVarFloat( "in_presentationViewPitch", presPitch );
+			}
+#endif
 			// draw the game view
 			int	start = Sys_Milliseconds();
 			gameDraw = game->Draw( GetLocalClientNum() );
@@ -11902,6 +12233,9 @@ void idSessionLocal::Draw() {
 	}
 
 	if ( guiSubtitles != NULL && mapSpawned && !insideExecuteMapChange && !readDemo ) {
+#if defined( OPEND3 )
+		Session_UpdateRetainedSubtitles( guiSubtitles, presentationTime, guiActive != NULL );
+#endif
 		guiSubtitles->Redraw( presentationTime );
 	}
 	if ( mapSpawned && !insideExecuteMapChange && guiActive == NULL && !readDemo ) {
@@ -12559,6 +12893,9 @@ void idSessionLocal::Init() {
 	cmdSystem->AddCommand( "loadGame", LoadGame_f, CMD_FL_SYSTEM|CMD_FL_CHEAT, "loads a game", idCmdSystem::ArgCompletion_SaveGame );
 	cmdSystem->AddCommand( "loadNewestGame", LoadNewestGame_f, CMD_FL_SYSTEM|CMD_FL_CHEAT, "loads the newest saved game when no game is running, as the title's CONTINUE does" );
 	cmdSystem->AddCommand( "resumeAfterRendererRestart", Session_ResumeAfterRendererRestart_f, CMD_FL_SYSTEM|CMD_FL_CHEAT, "loads the game that a renderer restart saved" );
+#if defined( OPEND3 )
+	cmdSystem->AddCommand( "testSubtitle", Session_TestSubtitle_f, CMD_FL_SYSTEM|CMD_FL_CHEAT, "shows a timed preview caption on the Doom 3 subtitle overlay: [speaker |] <text> | clear" );
+#endif
 #endif
 
 	cmdSystem->AddCommand( "takeViewNotes", TakeViewNotes_f, CMD_FL_SYSTEM, "take notes about the current map from the current view" );
@@ -12634,7 +12971,17 @@ void idSessionLocal::Init() {
 		guiMsgRetained = NULL;
 		guiTakeNotes = uiManager->FindGui( "guis/takeNotes.gui", true, false, true );
 		guiIntro = uiManager->FindGui( "guis/intro.gui", true, false, true );
+#if defined( OPEND3 )
+		guiSubtitles = NULL;
+		if ( cvarSystem->GetCVarBool( "ui_retained" ) && uiManager->CheckGui( "guis/hud/subtitles.rui" ) ) {
+			guiSubtitles = uiManager->FindGui( "guis/hud/subtitles.rui", true, false, true );
+		}
+		if ( guiSubtitles == NULL && uiManager->CheckGui( "guis/subtitles.gui" ) ) {
+			guiSubtitles = uiManager->FindGui( "guis/subtitles.gui", true, false, true );
+		}
+#else
 		guiSubtitles = uiManager->CheckGui( "guis/subtitles.gui" ) ? uiManager->FindGui( "guis/subtitles.gui", true, false, true ) : NULL;
+#endif
 		guiSave = uiManager->CheckGui( "guis/save.gui" ) ? uiManager->FindGui( "guis/save.gui", true, false, true ) : NULL;
 		HideSaveGuiMessage();
 		HideSubtitle();
@@ -12671,6 +13018,14 @@ void idSessionLocal::ShowSubtitle( const idStrList& lines )
 	{
 		return;
 	}
+#if defined( OPEND3 )
+	if( !idStr::Icmp( guiSubtitles->Name(), "guis/hud/subtitles.rui" ) )
+	{
+		Session_SetManualRetainedSubtitles( lines );
+		Session_UpdateRetainedSubtitles( guiSubtitles, common->GetPresentationTime(), guiActive != NULL );
+		return;
+	}
+#endif
 	for( int i = 0; i < 4; i++ )
 	{
 		const int displayIndex = i + 1;
@@ -12690,6 +13045,13 @@ void idSessionLocal::HideSubtitle() const
 	{
 		return;
 	}
+#if defined( OPEND3 )
+	if( !idStr::Icmp( guiSubtitles->Name(), "guis/hud/subtitles.rui" ) )
+	{
+		Session_ClearRetainedSubtitles( guiSubtitles );
+		return;
+	}
+#endif
 	for( int i = 1; i <= 5; i++ )
 	{
 		guiSubtitles->SetStateString( va( "subtitleText%d", i ), "" );

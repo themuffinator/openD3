@@ -9,9 +9,10 @@ stock menu still providing every page that has no retained document yet.
 
 It is openD3's default interface. `ui_retained` defaults to 1 (archived, so
 an existing config that saved 0 keeps it), and agent and debug launches pin
-it to 1 (since 2026-11-29; they pinned 0 before). The retained HUD has no
-Doom 3 documents, so the HUD is the stock one; openD3 ships no retained HUD
-artwork, and the retained HUD falls back to the stock one without a warning.
+it to 1 (since 2026-11-29; they pinned 0 before). Outside the retained
+subtitles overlay (`guis/hud/subtitles.rui`), the HUD has no Doom 3 retained
+documents, so the HUD is the stock one; openD3 ships no retained HUD artwork,
+and the retained HUD falls back to the stock one without a warning.
 `+set ui_retained 0` selects the stock menus throughout.
 
 ## What is replaced
@@ -28,15 +29,17 @@ artwork, and the retained HUD falls back to the stock one without a warning.
 | Save Game page: the list, the name field, SAVE GAME, Open Folder (`save.canOpenFolder`), the overwrite and refusal dialogs | `guis/menu/savegame.rui` | 6.5 to 6.9, 9.5 |
 | OPTIONS' sub-list: CONTROLS, GAME OPTIONS, SYSTEM, DEFAULTS | in `title.rui` and `pause.rui` | 6.4, 9.3 |
 | RESET ALL DEFAULTS dialog: the question, YES and CANCEL | in `title.rui` and `pause.rui` | 6.10, 9.3 |
-| CONTROLS page: four binding tabs (43 bindings), MOUSE tab, CONTROLLER tab, the apply bar | `guis/menu/settings/controls.rui` | 6.6, 6.7, 6.9, 9.3 |
-| GAME OPTIONS page: GAMEPLAY tab (player name, FOV, player shadow, stock toggles, view kick, screen shake, subtitles) and FILES & STORAGE tab (screenshot format/naming/clipboard/notice/sound and the UserStorage Phase 2 `storageModal` with folder pickers, cache clear and folder shortcuts), the apply bar | `guis/menu/settings/game.rui` | 6.6, 6.7, 6.9, 9.3 |
+| CONTROLS page: four binding tabs (43 bindings), MOUSE tab (with Late Look), CONTROLLER tab (with Aim Assist), the apply bar | `guis/menu/settings/controls.rui` | 6.6, 6.7, 6.9, 9.3 |
+| GAME OPTIONS page: GAMEPLAY tab (player name, FOV, player shadow, stock toggles, view kick, screen shake), FILES & STORAGE tab (screenshot format/naming/clipboard/notice/sound and the UserStorage Phase 2 `storageModal` with folder pickers, cache clear and folder shortcuts) and SUBTITLES tab (dialogue subtitles, size, background opacity, speaker names, untranscribed speech), the apply bar | `guis/menu/settings/game.rui` | 6.6, 6.7, 6.9, 9.3, AUD-07 |
 | SYSTEM page: five tabs (VIDEO, LIGHTING, POST-PROCESSING, EXPERIMENTAL, AUDIO), the status line, the apply bar, the keep-or-revert and discard dialogs | `guis/menu/settings/system.rui` | 6.6, 6.7, 6.9, 6.10, 9.3 |
 | On-Screen Keyboard: Doom 3 slate/cyan 44-key vector keyboard with Shift, layer switcher, Space, caret arrows, Delete, Done and conditional console row (`ui_onScreenKeyboard`) | `guis/menu/keyboard.rui` | PAD-05, MENU-01 |
+| Demo Library: Doom 3 plate, five filter chips (`All`, `Multi-view`, `Render`, `Legacy`, `Incomplete`), 64-row scrollable list, levelshot/thumbnail preview, format/status/detail card, PLAY, REFRESH, DELETE (with confirmation dialog), Open Folder (`demos.canOpenFolder`) and bottom-notched BACK bar (`MULTIPLAYER -> DEMOS` or `demoMenu`) | `guis/menu/demos.rui` | 6.5 to 6.9, MENU-07 |
+| Live dialogue subtitles overlay: bottom-centred Doom 3 chamfered slate/cyan two-line caption plate above the HUD (`ui_subtitles`, `ui_subtitleScale`, `ui_subtitleBackground`, `ui_subtitleSpeakers`, `ui_subtitleUntranscribed`) | `guis/hud/subtitles.rui` | 14.8, GAME-09 |
 
 | Mods: the stock Mods page's plate, list, LOAD MOD and CANCEL | in `title.rui` | 6.5 to 6.9, 9.5 |
 | Credits: letterbox bars, the logo, the name and role pairs, BACK TO MENU, the copyright | `guis/menu/credits.rui` | 8.6, 9.7 |
 
-| MULTIPLAYER's sub-list: FIND MULTIPLAYER GAME, CREATE SERVER, MULTIPLAYER SETTINGS | in `title.rui` | 6.4, 9.6 |
+| MULTIPLAYER's sub-list: FIND MULTIPLAYER GAME, CREATE SERVER, MULTIPLAYER SETTINGS, DEMOS | in `title.rui` | 6.4, 9.6 |
 | Game Browser: the page frame, title, tabs and MAIN MENU; column headers and wells, the server list, INTERNET and LAN, REFRESH, GET NEW LIST, JOIN GAME | `guis/menu/joingame.rui` | 6.5, 6.6, 7.1, 9.6 |
 | Multiplayer Settings: the plate and its bridge to the list, Data rate, Always Run, Player Name, the five skin swatches, SAVE SETTINGS | in `title.rui` | 6.5 to 6.7, 6.9, 9.6 |
 | Level loading screens: the two bands, the typed LOADING and its flare, the bar, the level's title, subtitle and briefing; the hell level's screen (no bands, the word in red, the frame tinted red); the first level's (black, the word and the bar in the middle) | `guis/loading/loading.rui` | 10.14 |

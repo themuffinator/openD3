@@ -137,6 +137,16 @@ def check_retained_documents() -> None:
         assert "save.canOpenFolder" in doc["state"], f"{rel} missing save.canOpenFolder"
         assert doc["actions"]["openFolder"]["arguments"]["command"] == "saveOpenFolder", rel
 
+    for rel in (
+        "content/baseod3/pak0/guis/menu/demos.rui",
+    ):
+        doc = load_rui(rel)
+        ids = set()
+        walk_ids(doc["root"], ids)
+        assert "demo_openfolder" in ids, f"{rel} missing demo_openfolder"
+        assert "demos.canOpenFolder" in doc["state"], f"{rel} missing demos.canOpenFolder"
+        assert doc["actions"]["openFolder"]["arguments"]["command"] == "demosOpenFolder", rel
+
 
 def check_adapter_and_platform() -> None:
     adapter = read_text("src/ui/UserInterfaceRetained.cpp")
