@@ -916,7 +916,7 @@ SCENARIOS = {
         'opend3_retainedGui menu down 1', 'opend3_retainedGui menu down 0', 'opend3_retainedGui menu accept 1',
         'opend3_retainedGui menu accept 0', 'waitMsec 2000', 'ui_model', 'opend3_retainedGui report',
         'screenshot "screenshots/playersetup-model.tga"',
-        'opend3_retainedGui focus "setup-rail-3"', 'opend3_retainedGui menu accept 1', 'opend3_retainedGui menu accept 0',
+        'opend3_retainedGui focus "setup-rail"', 'opend3_retainedGui menu right 1', 'opend3_retainedGui menu right 0',
         'waitMsec 600', 'ui_hitscanTint',
         'opend3_retainedGui focus "setup-rotation"', 'opend3_retainedGui menu right 1', 'opend3_retainedGui menu right 0',
         'opend3_retainedGui menu right 1', 'opend3_retainedGui menu right 0', 'waitMsec 800', 'opend3_retainedGui report',
@@ -1317,7 +1317,7 @@ SCENARIOS = {
     # Other ends with Record Video.
     'game-video-stock': (None, [
         'waitMsec 9000', 'opend3_guiAction main_b_settings', 'waitMsec 1500', 'opend3_guiAction set_b_gameoptions', 'waitMsec 1500',
-        'opend3_guiSet gui::game_section_choice 8', 'opend3_guiSet gui::gui_set_game_scroll 92', 'waitMsec 1000',
+        'opend3_guiSet gui::game_section_choice 8', 'opend3_guiSet gui::gui_set_game_scroll 94', 'waitMsec 1000',
         'opend3_guiGet set_game_video::visible', 'opend3_guiGet set_game_videotiming::visible', 'opend3_guiGet set_game_content::rect',
         'screenshot "screenshots/stock-video.tga"',
         'set com_videoFormat webm', 'set com_videoQuality 65', 'set com_videoFPS 30', 'set com_videoHeight 1080',
@@ -1340,7 +1340,7 @@ SCENARIOS = {
     # section, its rows following their CVars.
     'game-stereo-stock': (None, [
         'waitMsec 9000', 'opend3_guiAction main_b_settings', 'waitMsec 1500', 'opend3_guiAction set_b_gameoptions', 'waitMsec 1500',
-        'opend3_guiSet gui::game_section_choice 9', 'opend3_guiSet gui::gui_set_game_scroll 97', 'waitMsec 1000',
+        'opend3_guiSet gui::game_section_choice 9', 'opend3_guiSet gui::gui_set_game_scroll 99', 'waitMsec 1000',
         'opend3_guiGet set_game_stereo::visible', 'opend3_guiGet set_game_stereoswap::visible', 'opend3_guiGet set_game_content::rect',
         'screenshot "screenshots/stock-stereo.tga"',
         'set r_stereo3D 4', 'set r_stereoSeparation 3', 'set r_stereoConvergence 160', 'set r_stereoSwapEyes 1', 'waitMsec 800',

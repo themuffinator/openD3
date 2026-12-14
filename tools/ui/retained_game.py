@@ -36,7 +36,8 @@ from build_retained_screens import U, Document, absolute, image, keyword, length
 from retained_mp_menus import value_row
 from retained_settings_rows import (COLUMN_W, ROW_PITCH, button_row, choice, cvar_row, cvar_settings, heading, requires,
                                     rows_value_column, setting_row, settings_subpage, show_tab, slider, toggle)
-from retained_vr import SHOW as VR_SETUP_SHOW, setup_modal, vr_state
+from retained_vr import SHOW as VR_SETUP_SHOW, VR_PROFILE_SHOW, setup_modal, vr_profile_modal, vr_state
+from retained_storage import SHOW as STORAGE_SHOW, storage_modal
 
 PREFIX = "game"
 CROSSHAIRS = 20                            # the custom crosshairs (player_marine_mp_ui's mtr_crosshair keys)
@@ -71,7 +72,7 @@ SECTIONS = (
     ("interface", "#str_230018", (
         verb_choice("game_language", "#str_229907", "gameLanguage", "#str_229908", LANGUAGES),
         choice("game_console", "#str_229922", "con_allowConsole", "#str_229923", (0, 1)),
-        choice("game_screenshotformat", "#str_231775", "r_screenshotFormat", "#str_231776", (0, 1)),
+        choice("game_screenshotformat", "#str_231775", "r_screenshotFormat", "#str_231776", (0, 1, 2)),
     )),
     ("hud", "#str_231235", (
         choice("game_hudlayout", "#str_231236", "ui_hudLayout", "#str_231237", (0, 1, 2, 3)),
@@ -132,6 +133,8 @@ SECTIONS = (
         choice("game_vr", "#str_230121", "vr_enable", "#str_233505", (0, 1, 2)),
         ("opener", "game_vrsetup", "#str_233506", VR_SETUP_SHOW, None),
         ("button", "game_vrdetect", "#str_233507", "vrDetect", None),
+        toggle("game_vrseparateconfig", "#str_234240", "vr_separateConfig"),
+        ("vrprofile_opener", "game_vrprofile", "#str_234241", VR_PROFILE_SHOW, None),
         choice("game_vraim", "#str_230122", "vr_aimMode", "#str_230123", (1, 0)),
         choice("game_vrhand", "#str_230124", "vr_leftHanded", "#str_230125", (0, 1)),
         choice("game_vrturn", "#str_230126", "vr_turnMode", "#str_230127", (0, 1)),
@@ -149,6 +152,11 @@ SECTIONS = (
         choice("game_vrhud", "#str_233560", "vr_hudMode", "#str_233561", (1, 0)),
         # Headset 3D Audio: a headset session asks for HRTF by itself (vr_hrtf), or follows Headphone HRTF
         toggle("game_vrhrtf", "#str_233570", "vr_hrtf"),
+        # Weapon Aim Pitch / Yaw: ergonomic wrist angle offsets applied to hand-aimed weapons and shots
+        slider("game_vrweaponpitch", "#str_234134", "vr_weaponPitch", -45, 45, 1),
+        slider("game_vrweaponyaw", "#str_234136", "vr_weaponYaw", -30, 30, 1),
+        # VR HUD Size: width in metres of the floating VR HUD quad
+        slider("game_vrhudwidth", "#str_234138", "vr_hudWidth", 0.8, 3.0, 0.1, 1),
     )),
     # Stereoscopic 3D without a headset (r_stereo3D, docs/user/stereoscopic-3d.md),
     # under the VR rows on VIRTUAL REALITY's second column.
@@ -170,6 +178,15 @@ SECTIONS = (
         toggle("game_videoaudio", "#str_232910", "com_videoAudio"),
         choice("game_videotiming", "#str_232911", "com_videoTiming", "#str_232912", VIDEO_TIMINGS),
     )),
+    # Files & Storage (Phase 2 user storage): capture UX toggles plus the
+    # Folders & Storage modal opener under GAMEPLAY on GENERAL's first column.
+    ("storage", "#str_234200", (
+        choice("game_screenshotnaming", "#str_234201", "r_screenshotNaming", "#str_234202", (0, 1)),
+        toggle("game_screenshotclipboard", "#str_234203", "r_screenshotCopyClipboard"),
+        toggle("game_screenshotnotice", "#str_234204", "r_screenshotNotice"),
+        toggle("game_screenshotsound", "#str_234205", "r_screenshotSound"),
+        ("storage_opener", "game_storage", "#str_234206", STORAGE_SHOW, None),
+    )),
 )
 VIEW_PLACE = 5                             # the view weapon's rows that place it: Show Gun to the Z offset
 # The session's verbs, in the order HandleRetainedGameRequest takes them.
@@ -185,11 +202,11 @@ def setting_rows() -> list:
 # whole sections under their headings, or a run of one section's rows
 # (section, first, end) where the tab is that section alone.
 TABS = (
-    ("general", "#str_231542", (("gameplay",), ("interface", "video"))),
+    ("general", "#str_231542", (("gameplay", "storage"), ("interface", "video"))),
     ("hud", "#str_231235", (("hud",), ("crosshair",))),
     ("viewweapon", "#str_229952", (("viewweapon", 0, VIEW_PLACE), ("viewweapon", VIEW_PLACE, None))),
     ("accessibility", "#str_232542", (("motion",), ("visibility", "subtitles"))),
-    ("vr", "#str_230120", (("vr", 0, 9), (("vr", 9, None), "stereo"))),
+    ("vr", "#str_230120", (("vr", 0, 14), (("vr", 14, None), "stereo"))),
 )
 
 
@@ -233,10 +250,13 @@ def dependencies() -> dict:
         **{ident: trimmed for ident in ("game_damagedirection", "game_pickups", "game_weaponstrip")},
         "game_gunfov": shown,
         "game_gunfovadjust": _all(shown, {"op": ">", "args": [_cvar("cl_gunfov"), 0]}),
-        **{row[1]: vr for row in next(rows for section, _heading, rows in SECTIONS if section == "vr")[1:] if row[1] != "game_vrdetect"},
+        **{row[1]: vr for row in next(rows for section, _heading, rows in SECTIONS if section == "vr")[1:]
+           if row[1] not in ("game_vrdetect", "game_vrseparateconfig", "game_vrprofile")},
         "game_vrsnap": _all(vr, {"op": "!=", "args": [_cvar("vr_turnMode"), 1]}),
         "game_vrlaser": hand_aim,
         "game_vrtwohanded": hand_aim,
+        "game_vrweaponpitch": hand_aim,
+        "game_vrweaponyaw": hand_aim,
         "game_videoaudio": {"op": "!=", "args": [_cvar("com_videoFormat"), "gif"]},
         **{ident: {"op": "!=", "args": [_cvar("r_stereo3D"), 0]}
            for ident in ("game_stereodepth", "game_stereoconvergence", "game_stereoswap")},
@@ -286,6 +306,10 @@ def game_row(doc: Document, row: tuple, value_x: float) -> dict:
         return crosshair_row(doc, ident, label, binding, value_x)
     if kind == "opener":
         return button_row(doc, ident, label, value_x, None, {"event": binding})
+    if kind == "storage_opener":
+        return button_row(doc, ident, label, value_x, {"state": "storage.modeLabel"}, {"event": binding})
+    if kind == "vrprofile_opener":
+        return button_row(doc, ident, label, value_x, {"state": "vrProfile.statusLabel"}, {"event": binding})
     if kind == "button":
         doc.session(binding, binding)
         return button_row(doc, ident, label, value_x, None, {"action": binding})
@@ -347,4 +371,4 @@ def game_document(touch: bool = False) -> dict:
     # The touch variant's own page (retained_touch): the same rows and programs in its simple frame.
     from retained_touch import touch_subpage
     frame = touch_subpage if touch else settings_subpage
-    return frame(doc, PREFIX, "#str_200084", tabs, activate=activate, overlays=[setup_modal(doc)])
+    return frame(doc, PREFIX, "#str_200084", tabs, activate=activate, overlays=[setup_modal(doc), storage_modal(doc), vr_profile_modal(doc)])

@@ -181,3 +181,21 @@ is limited to what the [rebase record](../doom3-rebase.md#verified) covers. See
   left such a model out of every room, so it was invisible though it still
   blocked you: in `game/mp/d3dm4` the floor `nkd_func_static_441` showed
   black where you stand. From openPR06, thanks to Zekken01.
+- Merge openQ4 through `7001a61a5`: CORE-08 to CORE-13 parallel level loading
+  and streaming (shared parallel-for job system, entity-only `.map` parsing
+  under `com_fastMapParse` wired into both `src/game` and `src/d3xp` with Doom
+  3's geometry-only CRC preserved, lock-free mmap PK4 reads, `.oqgc` v2 async
+  cache and Vulkan transfer queue / async pipeline warmup, progressive mip
+  streaming and residency accounting); blue-noise Vogel-disk shadow PCF
+  (`r_shadowMapFilterMode 3`) and adaptive shadow-map resolution tiers with
+  VRAM auto-budgeting (`r_shadowMapAdaptiveResolution`); Vulkan authored
+  material, internal HDR, state-cache, diagnostics and RT updates (hardware ray
+  tracing and HDR display output not yet tried on Doom 3); Zip64 PK4 support,
+  JPEG screenshots (`r_screenshotFormat 2`) with `capture_notice.rui` and JPEG
+  save thumbnails; international scancode bindings, Shift+Esc console,
+  `m_invertLook`, 26-color text editor and console autocomplete overhaul;
+  UserStorage Phase 1 & 2 (`paths`, `clearCache`, portable mode and media
+  routing) and sparse VR config profiles; the Windows SDL3 WGL
+  pixel-format/context patch; the Apple iOS/iPadOS/visionOS platform layer; the
+  AAS leaf-merge crash fix; and the December hardening round. Quake 4's
+  Awakening MVD mounting, Horde mode and community master default stay out.

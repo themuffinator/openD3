@@ -1,0 +1,288 @@
+// Copyright (C) 2026 DarkMatter Productions. GPL-3.0-or-later.
+/*
+ * Data-only mod discovery, case normalization, and startup argument builder
+ * for iOS, iPadOS, and visionOS.
+ *
+ * Validation is shared with desktop native tests via AppleMobileCore.h
+ * (opend3::apple::ValidateDataOnlyModDirectory). Unsigned native binaries
+ * (.dll/.so/.dylib/.framework) are refused because Apple mobile platforms
+ * prohibit loading third-party executable code from Documents/.
+ */
+#import <Foundation/Foundation.h>
+#include "opend3_apple_blackbox.h"
+#include "opend3_apple_loc.h"
+#include "opend3_apple_mods.h"
+#include "opend3_apple_onboarding.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+// Mirrors opend3::apple::ModValidationResult.
+typedef enum opend3AppleModStatus_e {
+	OPEND3_APPLE_MOD_VALID = 0,
+	OPEND3_APPLE_MOD_RESERVED = 1,
+	OPEND3_APPLE_MOD_INVALID_NAME = 2,
+	OPEND3_APPLE_MOD_NATIVE_CODE = 3,
+	OPEND3_APPLE_MOD_NO_PAKS = 4,
+} opend3AppleModStatus_t;
+
+extern int openD3_Apple_CoreValidateModDir(
+	const char *dirName,
+	const char *const *entries,
+	int entryCount);
+
+static NSString *const kActiveModKey = @"opend3.mods.activeMod";
+static NSString *const kManifestName = @"mod.json";
+
+@implementation openD3AppleModInfo
+@end
+
+static NSString *openD3_DocsDir(void) {
+	return [NSString stringWithUTF8String:openD3_Apple_DocumentsPath()];
+}
+
+static BOOL openD3_IsSymlink(NSString *path) {
+	NSDictionary *attrs = [NSFileManager.defaultManager attributesOfItemAtPath:path error:NULL];
+	return [attrs.fileType isEqualToString:NSFileTypeSymbolicLink];
+}
+
+static BOOL openD3_IsEngineWrittenName(NSString *name) {
+	static NSArray<NSString *> *owned = nil;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		owned = @[ @"savegames", @"screenshots", @"logs", @"generated", @"demos",
+				   @"openD3Config.cfg", @"config.spec" ];
+	});
+	for (NSString *n in owned) {
+		if ([name caseInsensitiveCompare:n] == NSOrderedSame) {
+			return YES;
+		}
+	}
+	return NO;
+}
+
+static opend3AppleModStatus_t openD3_ValidateDirectory(NSString *dirName, NSString *fullPath) {
+	NSArray<NSString *> *entries = [NSFileManager.defaultManager contentsOfDirectoryAtPath:fullPath error:NULL];
+	if (entries == nil) {
+		return OPEND3_APPLE_MOD_NO_PAKS;
+	}
+	const int count = (int)entries.count;
+	const char **names = (const char **)calloc((size_t)(count > 0 ? count : 1), sizeof(const char *));
+	if (names == NULL) {
+		return OPEND3_APPLE_MOD_NO_PAKS;
+	}
+	for (int i = 0; i < count; ++i) {
+		names[i] = entries[i].UTF8String;
+	}
+	const opend3AppleModStatus_t status =
+		(opend3AppleModStatus_t)openD3_Apple_CoreValidateModDir(dirName.UTF8String, names, count);
+	free(names);
+	return status;
+}
+
+static void openD3_LowercaseTree(NSString *dir, int *renamed, int *conflicts) {
+	NSFileManager *fm = NSFileManager.defaultManager;
+	NSArray<NSString *> *entries = [fm contentsOfDirectoryAtPath:dir error:NULL];
+	for (NSString *entry in entries) {
+		if ([entry hasPrefix:@"."] || openD3_IsEngineWrittenName(entry)) {
+			continue;
+		}
+		NSString *path = [dir stringByAppendingPathComponent:entry];
+		if (openD3_IsSymlink(path)) {
+			continue;
+		}
+		NSString *lower = entry.lowercaseString;
+		if (![lower isEqualToString:entry]) {
+			NSString *dst = [dir stringByAppendingPathComponent:lower];
+			if ([fm fileExistsAtPath:dst]) {
+				(*conflicts)++;
+			} else if ([fm moveItemAtPath:path toPath:dst error:NULL]) {
+				(*renamed)++;
+				path = dst;
+			} else {
+				(*conflicts)++;
+			}
+		}
+		BOOL isDir = NO;
+		if ([fm fileExistsAtPath:path isDirectory:&isDir] && isDir) {
+			openD3_LowercaseTree(path, renamed, conflicts);
+		}
+	}
+}
+
+void openD3_Apple_NormalizeModFolders(void) {
+	@autoreleasepool {
+		NSFileManager *fm = NSFileManager.defaultManager;
+		NSString *docs = openD3_DocsDir();
+		int renamed = 0;
+		int conflicts = 0;
+		for (NSString *entry in [fm contentsOfDirectoryAtPath:docs error:NULL]) {
+			NSString *path = [docs stringByAppendingPathComponent:entry];
+			BOOL isDir = NO;
+			if (openD3_IsSymlink(path) || ![fm fileExistsAtPath:path isDirectory:&isDir] || !isDir) {
+				continue;
+			}
+			const opend3AppleModStatus_t status = openD3_ValidateDirectory(entry, path);
+			if (status != OPEND3_APPLE_MOD_VALID) {
+				continue;
+			}
+			NSString *lower = entry.lowercaseString;
+			if (![lower isEqualToString:entry]) {
+				NSString *dst = [docs stringByAppendingPathComponent:lower];
+				if (![fm fileExistsAtPath:dst] && [fm moveItemAtPath:path toPath:dst error:NULL]) {
+					renamed++;
+					path = dst;
+				} else {
+					conflicts++;
+				}
+			}
+			openD3_LowercaseTree(path, &renamed, &conflicts);
+		}
+		if (renamed > 0 || conflicts > 0) {
+			openD3_Apple_BlackBoxLog("mods: normalized %d names (%d conflicts)", renamed, conflicts);
+		}
+	}
+}
+
+NSArray<openD3AppleModInfo *> *openD3_Apple_ScanMods(void) {
+	NSFileManager *fm = NSFileManager.defaultManager;
+	NSString *docs = openD3_DocsDir();
+	NSMutableArray<openD3AppleModInfo *> *results = [NSMutableArray array];
+
+	for (NSString *entry in [fm contentsOfDirectoryAtPath:docs error:NULL]) {
+		NSString *path = [docs stringByAppendingPathComponent:entry];
+		BOOL isDir = NO;
+		if (openD3_IsSymlink(path) || ![fm fileExistsAtPath:path isDirectory:&isDir] || !isDir) {
+			continue;
+		}
+		const opend3AppleModStatus_t status = openD3_ValidateDirectory(entry, path);
+		if (status != OPEND3_APPLE_MOD_VALID && status != OPEND3_APPLE_MOD_NATIVE_CODE) {
+			continue;
+		}
+		if (![entry isEqualToString:entry.lowercaseString]) {
+			continue;
+		}
+		openD3AppleModInfo *info = [openD3AppleModInfo new];
+		info.directoryName = entry;
+		info.displayName = entry;
+		info.version = @"";
+		info.hasNativeCodeWarning = (status == OPEND3_APPLE_MOD_NATIVE_CODE);
+
+		NSString *manifestPath = [path stringByAppendingPathComponent:kManifestName];
+		NSData *data = [NSData dataWithContentsOfFile:manifestPath];
+		if (data != nil) {
+			id parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+			if ([parsed isKindOfClass:NSDictionary.class]) {
+				NSDictionary *dict = (NSDictionary *)parsed;
+				if ([dict[@"name"] isKindOfClass:NSString.class]) {
+					info.displayName = dict[@"name"];
+				}
+				if ([dict[@"version"] isKindOfClass:NSString.class]) {
+					info.version = dict[@"version"];
+				}
+			}
+		}
+		[results addObject:info];
+	}
+
+	[results sortUsingComparator:^NSComparisonResult(openD3AppleModInfo *a, openD3AppleModInfo *b) {
+		return [a.displayName localizedCaseInsensitiveCompare:b.displayName];
+	}];
+	return results;
+}
+
+const char *openD3_Apple_GetActiveMod(void) {
+	static char activeBuf[128];
+	activeBuf[0] = '\0';
+	@autoreleasepool {
+		NSString *stored = [NSUserDefaults.standardUserDefaults stringForKey:kActiveModKey];
+		if (stored.length > 0) {
+			strlcpy(activeBuf, stored.UTF8String, sizeof(activeBuf));
+		}
+	}
+	return activeBuf;
+}
+
+bool openD3_Apple_SetActiveMod(const char *dirName) {
+	@autoreleasepool {
+		NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+		if (dirName == NULL || dirName[0] == '\0') {
+			[defaults removeObjectForKey:kActiveModKey];
+			return true;
+		}
+		NSString *name = [[NSString stringWithUTF8String:dirName] lowercaseString];
+		if (name.length == 0) {
+			return false;
+		}
+		NSString *fullPath = [openD3_DocsDir() stringByAppendingPathComponent:name];
+		if (openD3_ValidateDirectory(name, fullPath) != OPEND3_APPLE_MOD_VALID) {
+			openD3_Apple_BlackBoxLog("mods: refused non-data-only or invalid mod '%s'", dirName);
+			return false;
+		}
+		[defaults setObject:name forKey:kActiveModKey];
+		return true;
+	}
+}
+
+NSString *openD3_Apple_ActiveModDisplayName(void) {
+	NSString *chosen = [NSUserDefaults.standardUserDefaults stringForKey:kActiveModKey];
+	if (chosen.length == 0) {
+		return openD3_L(@"mods.none");
+	}
+	for (openD3AppleModInfo *m in openD3_Apple_ScanMods()) {
+		if ([m.directoryName isEqualToString:chosen]) {
+			return m.version.length > 0
+				? [NSString stringWithFormat:@"%@ %@", m.displayName, m.version]
+				: m.displayName;
+		}
+	}
+	return [NSString stringWithFormat:openD3_L(@"mods.missing"), chosen];
+}
+
+const char *const *openD3_Apple_BuildModStartupArgs(int *outCount) {
+	static char **s_args = NULL;
+	static int s_argCount = 0;
+
+	for (int i = 0; i < s_argCount; ++i) {
+		free(s_args[i]);
+	}
+	free(s_args);
+	s_args = NULL;
+	s_argCount = 0;
+	if (outCount != NULL) {
+		*outCount = 0;
+	}
+
+	@autoreleasepool {
+		NSString *chosen = [NSUserDefaults.standardUserDefaults stringForKey:kActiveModKey];
+		if (chosen.length == 0) {
+			return NULL;
+		}
+		NSString *fullPath = [openD3_DocsDir() stringByAppendingPathComponent:chosen];
+		if (openD3_ValidateDirectory(chosen, fullPath) != OPEND3_APPLE_MOD_VALID) {
+			openD3_Apple_BlackBoxLog("mods: stored mod '%s' unavailable; launching baseod3",
+									 chosen.UTF8String);
+			return NULL;
+		}
+
+		// fs_game alone, as on desktop: the engine mounts baseod3 (retained UI,
+		// localized string tables, fonts, opend3_profile_ios.cfg) beneath any
+		// mod, and a mod.json "campaign": "awakening" mounts q4xbase beneath it,
+		// which an explicit fs_game_base would block.
+		NSArray<NSString *> *args = @[ @"+set", @"fs_game", chosen ];
+		s_argCount = (int)args.count;
+		s_args = (char **)calloc((size_t)s_argCount, sizeof(char *));
+		if (s_args == NULL) {
+			s_argCount = 0;
+			return NULL;
+		}
+		for (int i = 0; i < s_argCount; ++i) {
+			s_args[i] = strdup(args[i].UTF8String);
+		}
+		if (outCount != NULL) {
+			*outCount = s_argCount;
+		}
+		return (const char *const *)s_args;
+	}
+}

@@ -47,7 +47,7 @@ LANGUAGES = (
     "english", "spanish", "french", "italian", "polish", "russian", "german",
     "brazilian", "czech", "hungarian", "turkish", "ukrainian",
 )
-ACTION_STRINGS = [f"#str_{n}" for n in range(230100, 230113)]
+ACTION_STRINGS = [f"#str_{n}" for n in range(230100, 230120)] + ["#str_234133"]
 
 
 def read(relative: str) -> str:
@@ -57,6 +57,15 @@ def read(relative: str) -> str:
 def require(text: str, token: str, label: str) -> None:
     if token not in text:
         raise AssertionError(f"{label}: missing {token!r}")
+
+
+def require_order(text: str, tokens: tuple[str, ...], label: str) -> None:
+    at = 0
+    for token in tokens:
+        found = text.find(token, at)
+        if found < 0:
+            raise AssertionError(f"{label}: missing {token!r}, or out of order")
+        at = found + len(token)
 
 
 def check_build() -> None:
@@ -93,17 +102,19 @@ def check_build() -> None:
 
 def check_abi() -> None:
     api = read("src/renderer/RenderModuleAPI.h")
-    require(api, "#define RENDER_API_VERSION			41", "renderer module ABI v41")
+    require(api, "#define RENDER_API_VERSION			43", "renderer module ABI v43")
     require(api, "void			( *RendererDeviceEvent )( int event );	// renderDeviceEvent_t",
             "the device lifetime service retains its signature")
     services = api[api.index("typedef struct renderModuleServices_s {"):api.index("} renderModuleServices_t;")]
     slots = re.findall(r"\(\s*\*(\w+)\s*\)", services)
     # the device lifetime service precedes the frame timing services, and the
-    # Vulkan VR services close the table in the order they were appended
+    # Vulkan VR services keep their appended order (followed by v42 screenshot services)
     if slots.index("RendererDeviceEvent") > slots.index("TakeFrameInputClocks"):
         raise AssertionError("frame timing services must append after the device lifetime service")
-    if slots[-3:] != ["CreateVulkanInstanceForVR", "GetVulkanPhysicalDeviceForVR", "CreateVulkanDeviceForVR"]:
-        raise AssertionError(f"the Vulkan VR services must close renderModuleServices_t in order, found {slots[-3:]}")
+    vr_idx = slots.index("CreateVulkanInstanceForVR")
+    if slots[vr_idx:vr_idx + 3] != ["CreateVulkanInstanceForVR", "GetVulkanPhysicalDeviceForVR", "CreateVulkanDeviceForVR"] \
+            or slots[vr_idx + 3:] != ["ResolveInteractiveScreenshotTarget", "NotifyScreenshotSaved"]:
+        raise AssertionError(f"renderModuleServices_t tail order changed: {slots[vr_idx:]}")
 
     render_system = read("src/renderer/RenderSystem.h")
     anchor = "virtual void ResetRetainedFontCache() = 0;"
@@ -410,8 +421,12 @@ def check_engine() -> None:
     # the HUD hangs below the line of sight by default, and an archived old default moves once
     require(read("src/framework/VRSystem.cpp"), 'idCVar vr_hudHeightOffset( "vr_hudHeightOffset", "-0.3",',
             "the HUD hangs below the line of sight")
-    require(read("src/framework/Common.cpp"), "\tCommon_MigrateLegacyVRWeaponOffsets();\n\tCommon_MigrateLegacyVRHudHeight();\n",
-            "an archived HUD height at the old default moves once")
+    require(read("src/framework/VRSystem.cpp"), 'idCVar vr_hudWidth( "vr_hudWidth", "2.0",',
+            "the floating VR HUD layer defaults to 2.0 metres wide")
+    require(read("src/framework/VRSystem.cpp"), 'idCVar vr_weaponYaw( "vr_weaponYaw", "0",',
+            "hand-aimed weapons expose an aim yaw offset alongside vr_weaponPitch")
+    require(read("src/framework/Common.cpp"), "\tCommon_MigrateLegacyVRWeaponOffsets();\n\tCommon_MigrateLegacyVRHudHeight();\n\tCommon_MigrateLegacyVRHudWidth();\n",
+            "an archived HUD height and width at the old defaults move once")
     require(read("src/framework/UsercmdGen.cpp"), "\tClearAngles();\n\t// openD3 VR: the tracked aim starts again from the zeroed angles\n\tVR_UsercmdAnglesCleared();",
             "a new map takes the body's yaw again, so its start is not turned by the level before")
     # a seat's turret follows the head, so the HUD hangs on the line of sight
@@ -426,6 +441,12 @@ def check_engine() -> None:
     require(openxr, "Sys_PostVRControllerKey( key, down );", "controller buttons take the gamepad key path")
     require(openxr, "createInfo.applicationInfo.apiVersion = XR_API_VERSION_1_0;", "the instance asks for OpenXR 1.0")
     require(openxr, "XR_KHR_OPENGL_ENABLE_EXTENSION_NAME", "the session binds OpenGL or Vulkan")
+    require(openxr, '#define VR_FRAME_CONTROLLER_EXTENSION_NAME\t\t"XR_VALVE_frame_controller_interaction"',
+            "Steam Frame controllers use their native OpenXR interaction profile")
+    require(openxr, '"/interaction_profiles/valve/frame_controller_valve"',
+            "Steam Frame controller bindings are suggested when supported")
+    # Doom 3's v8 game library does not carry Quake 4's VR PlayerView/Player extensions
+    # (vr_weaponPistolGrip, VRWrist_PrepareBrackets, previous_weapon).
     for token in vrActionTokens():
         require(openxr, token, "OpenXR action names are localised")
 
@@ -484,8 +505,9 @@ def check_body() -> None:
     require(openxr, "frame.twoHanded = twoHanded;", "the frame says when both hands hold the gun")
     require(read("src/framework/VRSystem.h"), '#include "VRBody.h"', "both game modules see the body solver")
     body = read("src/framework/VRBody.h")
-    for function in ("float VRBody_PoseTrunk", "idVec3 VRBody_Elbow", "void VRBody_PoseUpperArm", "void VRBody_PoseHand",
-                     "void VRBody_FoldArm", "void VRBody_AimViewArm"):
+    for function in ("float VRBody_PoseTrunk", "idVec3 VRBody_Elbow", "idVec3 VRBody_ArmElbow",
+                     "void VRBody_PoseUpperArm", "void VRBody_PoseHand", "void VRBody_FoldHand",
+                     "void VRBody_FoldArm", "void VRBody_AimViewArm", "void VRBody_FoldViewArm"):
         require(body, f"ID_INLINE {function}(", "the shared body solver")
     math = read("src/framework/VRMathCore.h")
     native = read("tools/tests/native/VRMathCoreTest.cpp")

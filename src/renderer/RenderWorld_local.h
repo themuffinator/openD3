@@ -333,11 +333,12 @@ public:
 	float					forcedAmbientLightLevel;
 	void					UpdateForcedAmbientLight( void );
 	bool					IsForcedAmbientLight( const idRenderLightLocal *light ) const;
+	void					YieldForcedAmbientLightHandle( qhandle_t lightHandle );
 
 	//-----------------------
 	// RenderWorld_load.cpp
 
-	idRenderModel *			ParseModel( Lexer *src );
+	idRenderModel *			ParseModel( Lexer *src, bool deferFinish = false );
 	idRenderModel *			ParseShadowModel( Lexer *src );
 	void					SetupAreaRefs();
 	void					ParseInterAreaPortals( Lexer *src );

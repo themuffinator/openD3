@@ -960,7 +960,8 @@ void idGameLocal::LoadMap( const char *mapName, int randseed ) {
 			delete mapFile;
 		}
 		mapFile = new idMapFile;
-		if ( !mapFile->Parse( idStr( mapName ) + ".map" ) ) {
+		const bool fastMapParse = cvarSystem->GetCVarBool( "com_fastMapParse" );
+		if ( !mapFile->Parse( idStr( mapName ) + ".map", false, false, fastMapParse ) ) {
 			delete mapFile;
 			mapFile = NULL;
 			Error( "Couldn't load %s", mapName );

@@ -126,6 +126,17 @@ def validate_models() -> None:
     tags = function_body(lwo, "int lwGetPolygonTags(", "LWO polygon tags")
     require_before(tags, "if ( i < 0 || i >= plist->count ) return 0;", "plist->pol[ i ].surfIndex = j;", "LWO tag polygon range")
 
+    model = read("src/renderer/Model.cpp")
+    # An ASE or MA object with no geometry (a mesh with every face deleted) is
+    # skipped. Its surface was left with no triangle list when no other object
+    # filled it, and FinishSurfaces then dropped the map load.
+    empty_object = "mesh->numVertexes <= 0 || mesh->vertexes == NULL || mesh->numFaces <= 0 || mesh->faces == NULL"
+    for signature, context in (("bool idRenderModelStatic::ConvertASEToModelSurfaces(", "ASE converter"),
+                               ("bool idRenderModelStatic::ConvertMAToModelSurfaces (", "MA converter")):
+        converter = function_body(model, signature, context)
+        require_before(converter, empty_object, "modelSurf->geometry = R_AllocStaticTriSurf();",
+                       f"{context}: a surface whose objects have no geometry still gets a triangle list")
+
 
 def validate_images() -> None:
     # The JPEG source copied a full buffer on every refill, whatever was left.
@@ -180,8 +191,25 @@ def validate_maps() -> None:
     # Every stock Doom 3 AAS file leaves the reserved cluster 0's firstPortal
     # unset (49737384 in alphalabs1.aas48) with no portals: bounding it
     # refused every file, and no monster had navigation.
-    references = function_body(aas, "bool idAASFileLocal::ValidateReferences(", "AAS references")
+    # A node naming itself or sharing a child passed, and the tree walks then
+    # never ended; reachability edges were followed unchecked.
+    references = function_body(aas, "const char *idAASFileLocal::FindReferenceProblem(", "AAS reference checks")
     require(references, "cluster.numPortals < 0 || ( cluster.numPortals > 0 &&", "AAS cluster portal range read only with portals")
+    require(references, "AAS_IndexOutside( reach->edgeNum, edges.Num() )", "AAS reachability edge range")
+    require(references, "child <= i || nodeHasParent[child]", "AAS node tree shape")
+    # The batch loader's workers walked the tree and derived area data before
+    # anything checked the references, and lexed past their unterminated buffers.
+    worker = function_body(aas, "bool idAASFileLocal::ParseFromMemoryWorker(", "AAS worker parse")
+    require_before(worker, "FindReferenceProblem( problemIndex ) != NULL", "MaxTreeDepth() > MAX_AAS_TREE_DEPTH",
+                   "AAS worker checks references before the tree walk")
+    require_before(worker, "FindReferenceProblem( problemIndex ) != NULL", "FinishAreas();",
+                   "AAS worker checks references before FinishAreas")
+    reaches = function_body(aas, "bool idAASFileLocal::ParseReachabilities(", "AAS reachabilities")
+    require_before(reaches, "if ( parsingOnWorker ) {", "new idReachability_Special()",
+                   "special reachabilities (idDict string pools) are parsed on the main thread only")
+    batch = function_body(read("src/aas/AASFileManager.cpp"), "void idAASFileManagerLocal::LoadAASBatch(", "AAS batch load")
+    require(batch, "std::vector<char> buf( static_cast<size_t>( job.length ) + 1, '\\0' );",
+            "AAS worker buffer ends in a NUL")
 
     patch = function_body(read("src/idlib/mapfile.cpp"), "idMapPatch *idMapPatch::Parse(", "map patch")
     require_before(patch, "info[0] <= 1024.0f && info[1] >= 1.0f && info[1] <= 1024.0f", "new idMapPatch( info[0], info[1] )",

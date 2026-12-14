@@ -988,6 +988,21 @@ def main() -> None:
         gl, "static void RB_SharedWorldInteractionGLDrawShadowRange("
     )
     point_pass_build = function_body(source, "static bool BuildShadowMapPasses(")
+    # A fully faded light without stencil volumes seals no map pass: both
+    # legacy backends draw it unshadowed, and the Vulkan preflight would find
+    # it unprepared and hand the whole view back.
+    require_order(
+        point_pass_build,
+        (
+            "if ( viewLight->shadowMapFade >= 0.999f",
+            "&& r_shadowMapDebugMode.GetInteger() == 0",
+            "&& viewLight->globalShadows == NULL",
+            "&& viewLight->localShadows == NULL ) {",
+            "return true;",
+            "R_ClassifyShadowMapLight( viewLight );",
+        ),
+        "fully faded light seals no shadow-map pass",
+    )
     for token in (
         "R_ShadowMapPointFarDistance( viewLight )",
         "R_ShadowMapPointReceiverSettings(",
@@ -1042,6 +1057,23 @@ def main() -> None:
         gl_map_values,
         "|| pass.hasDynamicCasters",
         "OpenGL dynamic mapped-caster rejection",
+    )
+    # The GL sealed point pass accepts every filter mode the domain seals, or
+    # each view with such a pass declines to the classic walker.
+    point_filter_clamp = "point.filterMode = idMath::ClampInt( 0, "
+    compact_point_pass_build = compact(point_pass_build)
+    point_filter_clamp_at = compact_point_pass_build.find(point_filter_clamp)
+    if point_filter_clamp_at < 0:
+        raise AssertionError(f"missing sealed point filter-mode clamp: {point_filter_clamp}")
+    point_filter_max = compact_point_pass_build[
+        point_filter_clamp_at + len(point_filter_clamp):
+    ].split(",", 1)[0].strip()
+    if not point_filter_max.isdigit():
+        raise AssertionError(f"unreadable sealed point filter-mode clamp: {point_filter_max!r}")
+    require_compact(
+        gl_map_values,
+        f"pass.point.filterMode >= 0 && pass.point.filterMode <= {point_filter_max}",
+        "OpenGL sealed point filter modes match the domain clamp",
     )
     for token in (
         "RB_SharedWorldInteractionGLPrepareMappedPass(",
@@ -1120,7 +1152,7 @@ def main() -> None:
         "RB_SharedWorldInteractionGLMapUpdateAdmitted()",
         "RB_ShadowMapFindPointCacheEntry(",
         "RB_ShadowMapFindProjectedCacheEntry(",
-        "RB_ShadowMapAllocPointCacheEntry( false )",
+        "RB_ShadowMapAllocPointCacheEntry( false, pass.point.faceSize )",
         "RB_ShadowMapAllocProjectedCacheEntry(",
         # the sealed tile and block decide the atlas cells, not atlasDiv alone
         "pass.projected.state.tileSize * pass.projected.state.atlasDiv );",
@@ -1433,6 +1465,19 @@ def main() -> None:
         "glUniform1iARB( momentMap, 6 )",
     ):
         require(gl_mapped_begin, token, "OpenGL neutral mapped moment samplers")
+    # Uniform values persist per program: the mapped receiver sets the
+    # corridor's view-projection switch itself rather than inheriting 1.0.
+    require_order(
+        gl_mapped_begin,
+        (
+            "glUseProgramObjectARB( pointLight",
+            "? g_pointShadowMapProgram.useViewProjection",
+            ": g_shadowMapProgram.useViewProjection;",
+            "glUniform1fARB( useViewProjection,",
+            "g_shadowMapReceiverOverrideFbo != 0 ? 1.0f : 0.0f",
+        ),
+        "OpenGL mapped receiver view-projection switch",
+    )
     reject_raw_authored_reads(gl_mapped_begin, "OpenGL mapped receiver state")
     reject_raw_authored_reads(gl_mapped_draw, "OpenGL mapped receiver draw")
     for supplement in (
@@ -1707,29 +1752,29 @@ def main() -> None:
         "prepared.projectedInteractionPipeline",
         "prepared.pointInteractionPipeline",
         "prepared.mappedInteractionLayout",
-        "totalSets = plan.mappedShadowMode != 0 ? 8u : 7u",
+        "const int totalSets = plan.mappedShadowMode != 0 ? 8 : 7;",
         "plan.mappedShadowMode != 0 ? 2u : 1u",
-        "layout, firstSet, totalSets - firstSet, plan.sets + firstSet,",
+        "VK_Exec_CmdBindDescriptorSetsStaticPrefix( prepared.cmd, layout, true,",
+        "plan.sets, 6, totalSets, dynamicOffsetCount, dynamicOffsets );",
     ):
         require(vk_receiver_draw, token, "Vulkan mapped receiver submission")
     # Unchanged sampler sets 0-5 stay bound only while the layout holds; the
-    # dynamic uniform sets bind with their offsets on every draw.
-    require_before(
-        vk_receiver_draw,
-        "staticSetsValid = false;",
-        "firstSet = 0u;",
-        "Vulkan receiver layout change rebinds every set",
+    # dynamic uniform sets bind with their offsets on every draw via
+    # VK_Exec_CmdBindDescriptorSetsStaticPrefix.
+    vk_bind_prefix = function_body(
+        read("src/renderer/Vulkan/vk_GuiExecutor.cpp"),
+        "void VK_Exec_CmdBindDescriptorSetsStaticPrefix(",
     )
-    require_before(
-        vk_receiver_draw,
-        "uint32_t firstSet = 6u;",
-        "layout, firstSet, totalSets - firstSet, plan.sets + firstSet,",
-        "Vulkan receiver dynamic sets bind on every draw",
-    )
+    for token in (
+        "vkExec.stateCache.ResolveStaticDescriptorPrefix(",
+        "const int bindCount = totalSetCount - firstSet;",
+        "sets + firstSet, dynamicOffsetCount, dynamicOffsets );",
+    ):
+        require(vk_bind_prefix, token, "Vulkan receiver static-prefix descriptor binding")
     require_before(
         vk_draw,
         "VK_ShadowMap_CommitClassicInteractionView( prepared.view )",
-        "vkCmdSetViewport(",
+        "VK_Exec_CmdSetViewport(",
         "Vulkan mapped commit before main-target interaction writes",
     )
     for supplement in (

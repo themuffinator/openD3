@@ -240,7 +240,7 @@ idSimpleWindow::~idSimpleWindow() {
 }
 
 void idSimpleWindow::StateChanged( bool redraw ) {
-	if ( redraw && gui != NULL && background && background->CinematicLength() ) { 
+	if ( redraw && gui != NULL && background && background->CinematicLength() ) {
 		background->UpdateCinematic( gui->GetTime() );
 	}
 }

@@ -65,6 +65,11 @@ TOOLTIPS = {
     "game_language": "#str_233009",
     "game_console": "#str_233010",
     "game_screenshotformat": "#str_233011",
+    "game_screenshotnaming": "#str_234227",
+    "game_screenshotclipboard": "#str_234228",
+    "game_screenshotnotice": "#str_234229",
+    "game_screenshotsound": "#str_234230",
+    "game_storage": "#str_234231",
     "game_videoformat": "#str_233015",
     "game_videoquality": "#str_233016",
     "game_videofps": "#str_233017",
@@ -100,6 +105,8 @@ TOOLTIPS = {
     "game_reducedflashing": "#str_233047",
     "game_opaquebacking": "#str_233048",
     "game_vr": "#str_233049",
+    "game_vrseparateconfig": "#str_234251",
+    "game_vrprofile": "#str_234252",
     "game_vraim": "#str_233050",
     "game_vrhand": "#str_233051",
     "game_vrturn": "#str_233052",
@@ -115,6 +122,9 @@ TOOLTIPS = {
     "game_vrbody": "#str_233062",
     "game_vrhud": "#str_233562",
     "game_vrhrtf": "#str_233571",
+    "game_vrweaponpitch": "#str_234135",
+    "game_vrweaponyaw": "#str_234137",
+    "game_vrhudwidth": "#str_234139",
     # VR SETUP's rows on GAME OPTIONS (retained_vr) share the tab's tooltips.
     "vrsetup_playspace": "#str_233061",
     "vrsetup_turn": "#str_233052",
@@ -144,6 +154,10 @@ TOOLTIPS = {
     "settings_hdr_peak": "#str_233579",
     "settings_hdr_paper": "#str_233580",
     "settings_hdr_calibration": "#str_233581",
+    "hdr_calibration_peak": "#str_233579",
+    "hdr_calibration_paper": "#str_233580",
+    "hdr_calibration_sdr_curve": "#str_234163",
+    "hdr_calibration_defaults": "#str_234166",
     "settings_window_width": "#str_233082",
     "settings_window_height": "#str_233083",
     "settings_display_mode": "#str_233084",
@@ -426,7 +440,6 @@ TOOLTIPS = {
     "mpprefs_enemy_brightskin": "#str_234107",
     "mpprefs_enemy_brightskin_color": "#str_234108",
     "mpprefs_outline_width": "#str_234109",
-    "mpprefs_opponentweapons": "#str_233013",
     "mpprefs_team_outline": "#str_234110",
     "mpprefs_team_rimlight": "#str_234111",
     "mpprefs_team_color": "#str_234112",
@@ -461,16 +474,19 @@ def card_frame() -> dict:
     ])
 
 
-def card(doc_state: dict, bindings: list) -> tuple:
+def card(doc_state: dict, bindings: list, *, touch: bool = False) -> tuple:
     """The tooltip card, its entrance and its exit, for a document's root."""
     doc_state[STATE] = {"type": "string", "initial": ""}
     doc_state[ENABLED] = {"type": "boolean", "initial": True, "cvar": "ui_tooltips"}
-    face, size, line = FACE
+    face, size, line = ("lowpixel", 15, 20) if touch else FACE
+    pad_x, pad_top, pad_bottom = (12.0, 9.0, 10.0) if touch else (PAD_X, PAD_TOP, PAD_BOTTOM)
+    max_w = 320.0 if touch else MAX_W + 2 * pad_x
     text = label(f"{CARD}-text", PLACEHOLDER, {"position": keyword("relative"), "display": keyword("block"),
                                               **typeface(face, size, line, TEXT_TINT), "white-space": keyword("normal")})
-    node = group(CARD, {**absolute(left=0, top=0), "width": keyword("auto"), "max-width": length(MAX_W + 2 * PAD_X),
-                        "padding-left": length(PAD_X), "padding-right": length(PAD_X),
-                        "padding-top": length(PAD_TOP), "padding-bottom": length(PAD_BOTTOM),
+    node = group(CARD, {**absolute(left=0, top=0), "width": keyword("auto"), "max-width": length(max_w),
+                        **({"box-sizing": keyword("border-box")} if touch else {}),
+                        "padding-left": length(pad_x), "padding-right": length(pad_x),
+                        "padding-top": length(pad_top), "padding-bottom": length(pad_bottom),
                         "display": keyword("none"), "pointer-events": keyword("none"), "opacity": number(1),
                         "transform": transform()},
                  [card_frame(), text])
@@ -503,7 +519,7 @@ def _modal_controls(node: dict, inside: bool = False):
         yield from _modal_controls(child, inside)
 
 
-def with_tooltips(result: dict) -> dict:
+def with_tooltips(result: dict, *, touch: bool = False) -> dict:
     """A built settings page whose rows name their tooltips, with the card
     over the page as the root's last child."""
     in_modal = set(_modal_controls(result["root"]))
@@ -525,7 +541,7 @@ def with_tooltips(result: dict) -> dict:
         raise SystemExit(f"{result['id']}: no row names a tooltip")
     state = result.setdefault("state", {})
     bindings = result.setdefault("bindings", [])
-    node, enter, leave = card(state, bindings)
+    node, enter, leave = card(state, bindings, touch=touch)
     result.setdefault("timelines", []).extend((enter, leave))
     result["root"].setdefault("children", []).append(node)
     result["tooltip"] = {"state": STATE, "card": CARD, "enter": ENTER, "leave": LEAVE}

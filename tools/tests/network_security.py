@@ -618,6 +618,9 @@ def validate_private_cvar_handling() -> None:
     require(cvars, "expandedArgs.TokenizeString( commandText, false )", "expanded private-target classification")
     require(cvars, "expandedArgs.Argv( argIndex )", "expanded private-target token scan")
     require(cvars, "expandedArgs.ClearSensitive()", "expanded command scratch wipe")
+    # "9net_serverAdminPassword secret" has no '$', yet tokenizes to "9" and the private name.
+    require(cvars, "idStr::FindText( commandText, cvar->GetName(), false )", "unbounded private-name token scan")
+    require(cvars, "if ( !scanTokens ) {", "token scan without '$'")
     require(cvars, "( flags & CVAR_CASE_SENSITIVE ) ?", "case-sensitive CVar update selection")
     require(cvars, "valueString.Cmp( newValue ) == 0", "case-only private password update")
     require(cvars, "CVar_AssignString( valueString, newValue", "private CVar replacement wipe")

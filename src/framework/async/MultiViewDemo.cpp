@@ -18,6 +18,7 @@ their layout, and corrupt/truncated streams fail at a bounded record.
 #include "MvdStorageBudget.h"
 #include "MvdNavigation.h"
 #include "../../sound/SoundCapture.h"
+#include "../VideoCapture.h"
 
 #include <time.h>
 
@@ -310,9 +311,27 @@ static bool MVD_PathExists( const idStr &path ) {
 	// openD3 MP-22: a client on a pure server cannot see loose files through the
 	// file system, its own recordings included, and a recording name that looks
 	// free there would replace an earlier recording. Ask the save folder itself.
+	// OS paths are narrow native text (the ANSI code page on Windows); one that
+	// does not convert counts as taken, so nothing is replaced.
 	std::error_code error;
-	return std::filesystem::exists( std::filesystem::u8path(
-		fileSystem->RelativePathToOSPath( path.c_str(), "fs_savepath" ) ), error );
+	try {
+		return std::filesystem::exists( std::filesystem::path(
+			fileSystem->RelativePathToOSPath( path.c_str(), "fs_savepath" ) ), error );
+	} catch ( const std::exception & ) {
+		return true;
+	}
+}
+
+// The writable recording library under fs_savepath; a path that does not
+// convert cannot be measured.
+static bool MVD_ScanSaveLibrary( opend3_mvd::LibraryUsage &usage ) {
+	try {
+		return opend3_mvd::ScanLibrary( std::filesystem::path(
+			fileSystem->RelativePathToOSPath( "demos", "fs_savepath" ) ), usage );
+	} catch ( const std::exception & ) {
+		usage = opend3_mvd::LibraryUsage();
+		return false;
+	}
 }
 
 /*
@@ -2305,8 +2324,7 @@ bool idMultiViewDemo::StartRecording( const idCmdArgs &args ) {
 	const int quotaMB = mvd_libraryQuotaMB.GetInteger();
 	if ( quotaMB > 0 ) {
 		opend3_mvd::LibraryUsage usage;
-		if ( !opend3_mvd::ScanLibrary( std::filesystem::u8path(
-				fileSystem->RelativePathToOSPath( "demos", "fs_savepath" ) ), usage ) ) {
+		if ( !MVD_ScanSaveLibrary( usage ) ) {
 			SetRecordingResult( SERVER_MVD_RESULT_FAILED, SERVER_MVD_REASON_START_REJECTED, NULL, NULL );
 			common->Warning( "MVD library quota could not measure the writable recording directory" );
 			return false;
@@ -4806,8 +4824,16 @@ void idMultiViewDemo::RunPlaybackFrame() {
 		}
 		timeDemoLastFrameTime = now;
 	}
+	// openD3: a fixed-rate video capture records every frame as one exact step
+	// of the match, scaled by demoSpeed, however long the frame took to draw
+	// and encode; on the wall clock a slow frame would skip match time.
+	const int captureTics = ( timeDemo || exporting ) ? 0 : VideoCapture_FixedTicsPerFrame();
 	if ( !mvd_paused.GetBool() ) {
-		playbackGameTime += elapsed * ( timeDemo || exporting ? 1.0f : GetPlaybackScale() );
+		if ( captureTics > 0 ) {
+			playbackGameTime += captureTics * static_cast<double>( common->GetUserCmdMsecFloat() ) * GetPlaybackScale();
+		} else {
+			playbackGameTime += elapsed * ( timeDemo || exporting ? 1.0f : GetPlaybackScale() );
+		}
 	}
 
 	const int recordDeadline = Sys_Milliseconds() +
@@ -5712,8 +5738,7 @@ void idMultiViewDemo::Status_f( const idCmdArgs &args ) {
 
 void idMultiViewDemo::Library_f( const idCmdArgs &args ) {
 	opend3_mvd::LibraryUsage usage;
-	if ( !opend3_mvd::ScanLibrary( std::filesystem::u8path(
-			fileSystem->RelativePathToOSPath( "demos", "fs_savepath" ) ), usage ) ) {
+	if ( !MVD_ScanSaveLibrary( usage ) ) {
 		common->Printf( "MVD_LIBRARY unavailable: directory is linked, unreadable or exceeds the scan limit\n" );
 		return;
 	}

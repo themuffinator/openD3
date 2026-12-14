@@ -56,6 +56,7 @@ OUTPUTS = {
     "mp_preferences": PAK0 / "guis" / "menu" / "mp_preferences.rui",
     "createserver": PAK0 / "guis" / "menu" / "createserver.rui",
     "joingame": PAK0 / "guis" / "menu" / "joingame.rui",
+    "capture_notice": PAK0 / "guis" / "hud" / "capture_notice.rui",
     "audio": PAK0 / "guis" / "menu" / "settings" / "audio.rui",
     "game": PAK0 / "guis" / "menu" / "settings" / "game.rui",
     "system": PAK0 / "guis" / "menu" / "settings" / "system.rui",
@@ -254,7 +255,8 @@ def text_source(doc: "Document") -> dict:
 # declares what it reads through these helpers and keeps one layout with
 # variant conditions; a change applies live.
 VARIANT_STATE, DEVICE_STATE = "view.variant", "view.device"
-KEYBOARD_STATE, MOUSE_STATE, PHYSICAL_STATE, TARGET_STATE = "view.keyboard", "view.mouse", "view.physical", "view.target"
+KEYBOARD_STATE, MOUSE_STATE, GAMEPAD_STATE = "view.keyboard", "view.mouse", "view.gamepad"
+PHYSICAL_STATE, TARGET_STATE = "view.physical", "view.target"
 TOUCH_TARGET_DP = 48.0                    # section 13.6: a touch hit region, in physical dp
 
 
@@ -296,6 +298,12 @@ def mouse_present(doc: "Document") -> dict:
     """True while a mouse is attached or was moved."""
     doc.state[MOUSE_STATE] = {"type": "boolean", "initial": True, "view": "mouse"}
     return {"state": MOUSE_STATE}
+
+
+def gamepad_present(doc: "Document") -> dict:
+    """True while a controller is attached or was used."""
+    doc.state[GAMEPAD_STATE] = {"type": "boolean", "initial": False, "view": "gamepad"}
+    return {"state": GAMEPAD_STATE}
 
 
 def physical_density(doc: "Document") -> dict:
@@ -941,6 +949,12 @@ class Document:
         durations = {"default": 300, "hover": 1, "focus": 80, "pressed": 60, "disabled": 150}
         ids = {}
         for state, duration in durations.items():
+            if state == "pressed" and tracks["pressed"] == tracks["focus"]:
+                ids[state] = ids["focus"]
+                continue
+            if state == "disabled" and tracks["disabled"] == tracks["default"]:
+                ids[state] = ids["default"]
+                continue
             ident = f"{control}.{state}"
             keys = []
             for entry in tracks[state]:
@@ -1106,16 +1120,27 @@ def link(doc: Document, ident: str, key: str, *, action: str | None = None, even
                  [marker, hot, text_node], control=control)
 
 
+@lru_cache(maxsize=1)
+def _guis_tables() -> dict:
+    """Every shipped stock GUI string table, parsed once per process."""
+    tables = {}
+    for language in LANGUAGES:
+        entries = {}
+        for line in (STRINGS / f"{language}_guis.lang").read_text(encoding="utf-8").splitlines():
+            match = re.match(r'\s*"(#str_\d+)"\s+"(.*)"\s*$', line)
+            if match:
+                entries[match.group(1)] = match.group(2)
+        tables[language] = entries
+    return tables
+
+
 def merged_text(key: str) -> dict:
     """`key` in every shipped language, as the engine resolves it: a
     language's openD3 table, else the stock GUI table openD3 ships for it."""
     found = localized(key)
-    for language in LANGUAGES:
-        if language not in found:
-            for line in (STRINGS / f"{language}_guis.lang").read_text(encoding="utf-8").splitlines():
-                match = re.match(r'\s*"(#str_\d+)"\s+"(.*)"\s*$', line)
-                if match and match.group(1) == key:
-                    found[language] = match.group(2)
+    for language, entries in _guis_tables().items():
+        if language not in found and key in entries:
+            found[language] = entries[key]
     return found
 
 
@@ -1591,7 +1616,7 @@ def confirmation(doc: Document, ident: str, title_key: str, body_key: str, yes_a
                  height_u: float = 136.0, top_u: float = 155.0, actions_u: float = 96.0, contents: list | None = None,
                  yes_key: str = "#str_200157", no_key: str = "#str_200158", initial: str | None = None,
                  width_dp: float = 480.0, action_w: float = 180, action_text: float = 20.0, close_w: float = CLOSE_W,
-                 strogg: bool = False, contents_grow=None) -> dict:
+                 strogg: bool = False, contents_grow=None, body_keys: tuple | None = None, fit_title: bool = False) -> dict:
     """A stock confirmation modal (section 6) over the soft-focused screen: an
     additive glow behind the 480 dp dialog, and inside it the stock popup
     art's black 0.70 silhouette, inset so a 6 dp lit margin shows beside it,
@@ -1622,11 +1647,15 @@ def confirmation(doc: Document, ident: str, title_key: str, body_key: str, yes_a
     as the stock overwrite popup's CLOSE does. With `wide_title` a title too
     long for the lit slot in some language runs on over the raised trailing
     section to the frame's edge, as the stock title ran past its rectangle.
+    With `fit_title` a title still too long in some language takes, in every
+    language, the largest half dp size at which it fits, 16 dp at least.
     A list or entry dialog grows to `height_u` (146-400 u) at `top_u`, with
     its actions at `actions_u`, its own `contents` in place of the body and
     its own action labels and first focus; a ledger grows to `width_dp`, and
     actions whose labels run long widen to `action_w` with `action_text` dp
-    labels, or a notice's lone action to `close_w`.
+    labels, or a notice's lone action to `close_w`. A body the caller binds
+    (`body_key` the placeholder) grows as a known one does when `body_keys`
+    lists every text it can hold, by what the longest of them needs.
 
     With `strogg` the dialog takes the Strogg pause's family (section 13.7):
     the silhouette's slot flanks and lower-leading chamfer become 30-degree
@@ -1706,12 +1735,17 @@ def confirmation(doc: Document, ident: str, title_key: str, body_key: str, yes_a
     # A title the session says (the placeholder key, bound by the caller) has
     # no text to measure: it takes the whole slot.
     known_title = title_key.startswith("#str_") and title_key != "#str_230030"
+    title_size = 20
     if known_title:
         # 20 dp at -0.075 em: every shipped language's title must fit its
-        # box, which clips the outline while the fill runs on.
+        # box, which clips the outline while the fill runs on. A fitted
+        # title takes the size its longest language fits at, in every
+        # language alike: its run scales with its size.
         needed, language = max((text_width(face, text, 20) - 1.5 * (len(text) - 1), language)
                                for language, text in merged_text(title_key).items())
-        if needed > title_end - foot:
+        if fit_title and needed > title_end - foot:
+            title_size = math.floor(40 * (title_end - foot) / needed) / 2
+        if needed * (title_size / 20) > title_end - foot or title_size < 16:
             raise ValueError(f"{ident}: the {language} title {title_key} needs {needed:.1f} dp of {title_end - foot:.1f}"
                              + ("" if wide_title else "; pass wide_title=True"))
     # The title's tab (user rule, 5 November 2026): the frame fills the slot
@@ -1734,7 +1768,7 @@ def confirmation(doc: Document, ident: str, title_key: str, body_key: str, yes_a
     def tab_width(run: float) -> float:
         return round(min(foot + run + tab_pad, tab_cap) + flank - tab_left, 3)
     if known_title:
-        widths = {language: tab_width(text_width(face, text, 20) - 1.5 * (len(text) - 1))
+        widths = {language: tab_width((text_width(face, text, 20) - 1.5 * (len(text) - 1)) * (title_size / 20))
                   for language, text in merged_text(title_key).items()}
     else:
         widths = {"english": tab_width(tab_cap)}
@@ -1750,16 +1784,16 @@ def confirmation(doc: Document, ident: str, title_key: str, body_key: str, yes_a
     if len(set(widths.values())) > 1:
         doc.bind(f"{ident}-tab.width", f"{ident}-tab", "width", per_language(doc, widths))
     frame["children"] = [*frame.get("children", []), tab]
-    title_style = {**typeface(face, 20, 24, title_tint), "letter-spacing": length(-0.075, "em"), "white-space": keyword("nowrap")}
+    title_style = {**typeface(face, title_size, 24, title_tint), "letter-spacing": length(-0.075, "em"), "white-space": keyword("nowrap")}
     title_top = -1.0   # the capitals in the middle of the tab, 3 dp under where they hung from its top line
     title_box = absolute(left=round(foot, 4), top=title_top, width=round(title_end - foot, 4), height=24)
     if strogg:
         # The outline and its fill translate as one, so the pop keeps them
         # registered; the rune copy shares their baseline.
         pad = 3.0
-        title = [label(f"{ident}-title-rune", title_key, {**absolute(left=round(foot, 4), top=round(title_top - rune_rise(20), 3),
+        title = [label(f"{ident}-title-rune", title_key, {**absolute(left=round(foot, 4), top=round(title_top - rune_rise(title_size), 3),
                                                                      width=round(title_end - foot, 4), height=24),
-                       **typeface("strogg", round(20 * RUNE_SCALE, 3), 24, [*rgb(ST_SELECT)[:3], 0]), "white-space": keyword("nowrap"),
+                       **typeface("strogg", round(title_size * RUNE_SCALE, 3), 24, [*rgb(ST_SELECT)[:3], 0]), "white-space": keyword("nowrap"),
                        "transform": transform(), "pointer-events": keyword("none")}),
                  group(f"{ident}-title-latin", {**absolute(left=round(foot - pad, 4), top=title_top - pad, width=round(title_end - foot + 2 * pad, 4),
                                                            height=24 + 2 * pad), "opacity": number(1), "transform": transform(),
@@ -1819,7 +1853,9 @@ def confirmation(doc: Document, ident: str, title_key: str, body_key: str, yes_a
     for plate in actions:
         fixed_text(doc, plate)
     shown_contents = group(f"{ident}-contents", {**FULL, "display": keyword("none")}, [*title, *body, *actions])
-    known_body = body_nodes is None and body_key.startswith("#str_") and body_key != "#str_230030"
+    # A body the caller binds is known by every text it can hold.
+    measured = tuple(body_keys) if body_keys else (body_key,)
+    known_body = body_nodes is None and all(key.startswith("#str_") and key != "#str_230030" for key in measured)
     energy = modal_energy(doc, ident, energy_outline, width, height, rim_w, glow_tint, ST_SELECT if strogg else ENERGY_HOT,
                           {"state": contents})
     if known_body or contents_grow is not None:
@@ -1838,13 +1874,13 @@ def confirmation(doc: Document, ident: str, title_key: str, body_key: str, yes_a
             box = body[0]["properties"]
             body_face, body_size = box["font-family"]["value"], box["font-size"]["value"]
             body_line, body_h = box["line-height"]["value"], box["height"]["value"]
-            counts = wrapped_lines((body_key,), body_face, body_size, box["width"]["value"])
+            counts = wrapped_lines(measured, body_face, body_size, box["width"]["value"])
             lines = text_buckets({scale: per_language(doc, {language: found[scale] for language, found in counts.items()})
                                   for scale in (1.5, 2)})
             extra = {"op": "select", "args": [LARGER, {"op": "max", "args": [0, text_sum(text_times({"op": "*", "args": [lines, body_line]}),
                                                                                             -body_h)]}, 0]}
             if 2 * body_line * max(found[2] for found in counts.values()) - body_h > 720 - height - 2 * U * 12:
-                raise SystemExit(f"{ident}: the body {body_key} would outgrow the view at 200 % text")
+                raise SystemExit(f"{ident}: the body {', '.join(measured)} would outgrow the view at 200 % text")
         else:
             # Contents that grow with the text (an entry dialog's field) say by
             # how much; the dialog grows with them as with a body.
@@ -2564,18 +2600,28 @@ PAGE_BAR_LEFT = U * 380          # 5 u past the riser
 PAGE_BAR_W = CANVAS_W - PAGE_BAR_LEFT
 
 
+@lru_cache(maxsize=1)
+def _engine_tables() -> dict:
+    """Every shipped string table merged in engine resolution order, parsed once per process."""
+    tables = {}
+    for language in ("english",) + LANGUAGES:
+        entries = {}
+        for table in sorted(STRINGS.glob(f"{language}_*.lang")):
+            for line in table.read_text(encoding="utf-8").splitlines():
+                match = re.match(r'\s*"(#str_\d+)"\s+"(.*)"\s*$', line)
+                if match:
+                    entries[match.group(1)] = match.group(2)
+        tables[language] = entries
+    return tables
+
+
 def engine_text(key: str) -> dict:
     """`key` in every shipped language as the engine resolves it: the last of
     the language's tables to define it (openD3's own sort last), else
     English."""
-    texts = {}
-    for language in ("english",) + LANGUAGES:
-        for table in sorted(STRINGS.glob(f"{language}_*.lang")):
-            for line in table.read_text(encoding="utf-8").splitlines():
-                match = re.match(r'\s*"(#str_\d+)"\s+"(.*)"\s*$', line)
-                if match and match.group(1) == key:
-                    texts[language] = match.group(2)
-    return {language: texts.get(language, texts["english"]) for language in LANGUAGES}
+    tables = _engine_tables()
+    english = tables["english"][key]
+    return {language: tables[language].get(key, english) for language in LANGUAGES}
 
 
 def check_page_prompts(select: bool, face: str, size: float, verbs: tuple = (), lead_limit: float = PAGE_BAR_LEFT) -> None:
@@ -3333,15 +3379,23 @@ LANGUAGES = ("english", "french", "german", "italian", "polish", "russian", "spa
              "brazilian", "czech", "hungarian", "turkish", "ukrainian")
 
 
-def localized(key: str) -> dict:
-    """The shipped openD3 string tables' text for `key`, by sys_lang value."""
-    texts = {}
+@lru_cache(maxsize=1)
+def _opend3_tables() -> dict:
+    """Every shipped openD3 string table, parsed once per process."""
+    tables = {}
     for language in LANGUAGES:
+        entries = {}
         for line in (STRINGS / f"{language}_opend3.lang").read_text(encoding="utf-8").splitlines():
             match = re.match(r'\s*"(#str_\d+)"\s+"(.*)"\s*$', line)
-            if match and match.group(1) == key:
-                texts[language] = match.group(2)
-    return texts
+            if match:
+                entries[match.group(1)] = match.group(2)
+        tables[language] = entries
+    return tables
+
+
+def localized(key: str) -> dict:
+    """The shipped openD3 string tables' text for `key`, by sys_lang value."""
+    return {language: entries[key] for language, entries in _opend3_tables().items() if key in entries}
 
 
 @lru_cache(maxsize=8)
@@ -5283,8 +5337,10 @@ def loading_document() -> dict:
     # Multiplayer never waits: when its load ends the prompt reads JOINING.
     joining = {"op": "&&", "args": [{"state": "loading_mp"}, {"op": ">=", "args": [{"state": "map_loading"}, 1]}]}
     controller = {"op": "!", "args": [{"op": "==", "args": [{"state": PROMPT_GLYPHS}, 0]}]}
+    touch_ready = touch_variant(doc)
     prompt = {"op": "select", "args": [{"state": "loading_ready"},
-              {"op": "select", "args": [controller, "#str_200984", "#str_200937"]},
+              {"op": "select", "args": [controller, "#str_200984",
+                                        {"op": "select", "args": [touch_ready, "#str_233410", "#str_200937"]}]},
               {"op": "select", "args": [joining, "#str_230037", "#str_200938"]}]}
     glyph_shown = {"op": "select", "args": [{"op": "&&", "args": [{"state": "loading_ready"}, controller]},
                                             "block", "none"]}
@@ -5495,9 +5551,18 @@ def encode(value, depth: int = 0) -> str:
     return "[\n" + ",\n".join(items) + "\n" + pad + "]"
 
 
-def render(document: dict) -> str:
+def render(document: dict, max_source_bytes: int = 16 * 1024 * 1024, compact_above: int = 256 * 1024) -> str:
+    compact = HEADER + json.dumps(document, ensure_ascii=False, separators=(",", ":")) + "\n"
+    if len(compact.encode("utf-8")) > compact_above:
+        return compact
     text_value = HEADER + encode(document) + "\n"
-    return text_value.replace("\r\n", "\n").replace("\n", "\r\n")
+    crlf = text_value.replace("\r\n", "\n").replace("\n", "\r\n")
+    if len(crlf.encode("utf-8")) <= max_source_bytes:
+        return crlf
+    lf = text_value.replace("\r\n", "\n")
+    if len(lf.encode("utf-8")) <= max_source_bytes:
+        return lf
+    return compact
 
 
 NOTICE_DOCUMENTS = ("title", "pause", "singleplayer", "campaigns", "skill", "loadgame", "savegame", "restartlevel", "demos",
@@ -5526,7 +5591,7 @@ def main() -> int:
     from retained_create_server import create_server_document
     from retained_join_game import join_game_document
     from retained_arena_pause import arena_pause_document
-    from retained_notices import with_notices
+    from retained_notices import capture_notice_document, with_notices
     from retained_audio import audio_document
     from retained_game import game_document
     from retained_controls import controls_document
@@ -5555,6 +5620,7 @@ def main() -> int:
                  "mp_escape": escape_document(), "mp_welcome": welcome_document(), "mp_summary": summary_document(),
                  "mp_buy": buy_document(), "keyboard": keyboard_document(), "console": console_document(),
                  "arena_pause": arena_pause_document(), "audio": audio_document(),
+                 "capture_notice": capture_notice_document(),
                  "game": game_document(), "controls": controls_document(), "system": system_document(),
                  "settings": settings_page_document()}
     # The settings pages' tooltips (retained_tooltips), before the Awakening
@@ -5571,18 +5637,59 @@ def main() -> int:
     # loading screen, the Strogg family's pages and the multiplayer cards.
     for name in NOTICE_DOCUMENTS:
         documents[name] = with_notices(documents[name])
-    # The touch variant (retained_touch): the menu levels' touch column, and
-    # the settings pages the adapter loads in place of the desktop ones.
-    from retained_touch import TOUCH_PAGES, touch_geometry, touch_message_box, with_touch_menus
+    # The touch variant (retained_touch, retained_touch_screens, retained_touch_mp):
+    # the menu levels' touch column, the settings pages and every remaining menu
+    # as dedicated 1:1 physical-dp documents under guis/menu/touch/.
+    from retained_awakening import PAK3
+    from retained_touch import (AWAKENING_THEME, MARINE_THEME, STROGG_THEME, TOUCH_PAGES, touch_awakening_page,
+                                touch_geometry, touch_message_box, with_touch_menus)
+    from retained_touch_mp import (touch_createserver, touch_mp_buy, touch_mp_escape, touch_mp_summary,
+                                   touch_mp_welcome)
+    from retained_touch_screens import (touch_arena, touch_chapters, touch_credits, touch_demos, touch_joingame,
+                                        touch_keyboard, touch_loadgame, touch_multiplayer, touch_presetcheck,
+                                        touch_savegame)
     with_touch_menus(documents)
+    touch_pak0 = PAK0 / "guis" / "menu" / "touch"
+    touch_pak3 = PAK3 / "guis" / "menu" / "touch"
     documents["touch_msgbox"] = touch_message_box()
-    OUTPUTS["touch_msgbox"] = PAK0 / "guis" / "menu" / "touch" / "msgbox.rui"
+    OUTPUTS["touch_msgbox"] = touch_pak0 / "msgbox.rui"
     with touch_geometry():
         builders = {"game": game_document, "controls": controls_document, "audio": audio_document, "system": system_document,
                     "mp_preferences": mp_preferences_document}
         for page, name in TOUCH_PAGES.items():
-            documents[name] = builders[page](touch=True)
-            OUTPUTS[name] = PAK0 / "guis" / "menu" / "touch" / f"{page}.rui"
+            doc_built = with_tooltips(builders[page](touch=True), touch=True)
+            if page == "mp_preferences":
+                doc_built = with_notices(doc_built, touch=True)
+            documents[name] = doc_built
+            OUTPUTS[name] = touch_pak0 / f"{page}.rui"
+            if page in ("game", "controls", "audio", "system"):
+                awk_name = f"{name}_awakening"
+                documents[awk_name] = touch_awakening_page(documents[name])
+                OUTPUTS[awk_name] = touch_pak3 / f"{page}_awakening.rui"
+    touch_screens = [
+        ("touch_presetcheck", touch_pak0 / "presetcheck.rui", touch_presetcheck(), False),
+        ("touch_multiplayer", touch_pak0 / "multiplayer.rui", touch_multiplayer(), True),
+        ("touch_loadgame", touch_pak0 / "loadgame.rui", touch_loadgame(MARINE_THEME), True),
+        ("touch_loadgame_strogg", touch_pak0 / "loadgame_strogg.rui", touch_loadgame(STROGG_THEME), False),
+        ("touch_loadgame_awakening", touch_pak3 / "loadgame_awakening.rui", touch_loadgame(AWAKENING_THEME), False),
+        ("touch_savegame", touch_pak0 / "savegame.rui", touch_savegame(MARINE_THEME), True),
+        ("touch_savegame_strogg", touch_pak0 / "savegame_strogg.rui", touch_savegame(STROGG_THEME), False),
+        ("touch_savegame_awakening", touch_pak3 / "savegame_awakening.rui", touch_savegame(AWAKENING_THEME), False),
+        ("touch_chapters", touch_pak0 / "chapters.rui", touch_chapters(), False),
+        ("touch_arena", touch_pak0 / "arena.rui", touch_arena(), True),
+        ("touch_demos", touch_pak0 / "demos.rui", touch_demos(), True),
+        ("touch_joingame", touch_pak0 / "joingame.rui", touch_joingame(), True),
+        ("touch_createserver", touch_pak0 / "createserver.rui", with_tooltips(touch_createserver(), touch=True), True),
+        ("touch_mp_welcome", touch_pak0 / "mp_welcome.rui", touch_mp_welcome(), False),
+        ("touch_mp_escape", touch_pak0 / "mp_escape.rui", touch_mp_escape(), False),
+        ("touch_mp_buy", touch_pak0 / "mp_buy.rui", touch_mp_buy(), False),
+        ("touch_mp_summary", touch_pak0 / "mp_summary.rui", touch_mp_summary(), False),
+        ("touch_credits", touch_pak0 / "credits.rui", touch_credits(), True),
+        ("touch_keyboard", touch_pak0 / "keyboard.rui", touch_keyboard(), False),
+    ]
+    for name, out_path, doc_built, notices in touch_screens:
+        documents[name] = with_notices(doc_built, touch=True) if notices else doc_built
+        OUTPUTS[name] = out_path
     for document in documents.values():
         safe_frame(document)
         check_text_bindings(document)
@@ -5590,7 +5697,7 @@ def main() -> int:
     max_source_bytes = 16 * 1024 * 1024
     for name, document in documents.items():
         output = OUTPUTS[name]
-        rendered = render(document)
+        rendered = render(document, max_source_bytes)
         if args.check:
             # Git normalizes these text files, so a checkout may hold either
             # line ending; compare the content, not the convention.
@@ -5599,14 +5706,16 @@ def main() -> int:
                 stale.append(str(output.relative_to(ROOT)))
             continue
         output.parent.mkdir(parents=True, exist_ok=True)
+        existing = output.read_bytes() if output.exists() else None
         payload = rendered.encode("utf-8")
-        keep_lf = output.exists() and b"\r\n" not in output.read_bytes()
+        keep_lf = existing is not None and b"\r\n" not in existing
         if keep_lf or len(payload) > max_source_bytes:
             payload = rendered.replace("\r\n", "\n").encode("utf-8")
         if len(payload) > max_source_bytes:
             raise SystemExit(f"{output.relative_to(ROOT)}: {len(payload)} bytes exceeds the {max_source_bytes}-byte source limit")
-        output.write_bytes(payload)
-        print(f"wrote {output.relative_to(ROOT)} ({len(payload)} bytes)")
+        if existing != payload:
+            output.write_bytes(payload)
+            print(f"wrote {output.relative_to(ROOT)} ({len(payload)} bytes)")
     if stale:
         print("stale generated documents: " + ", ".join(stale), file=sys.stderr)
         return 1

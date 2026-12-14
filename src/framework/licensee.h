@@ -96,6 +96,12 @@
 // RAVEN END
 
 // default idnet master port
+#if !defined( OPEND3 )
+#ifndef OPEND3_MASTER_HOST
+	#define OPEND3_MASTER_HOST			"master.akacross.com"
+#endif
+#endif
+
 #ifndef IDNET_MASTER_PORT
 	#define IDNET_MASTER_PORT			"27650"
 #endif

@@ -36,7 +36,7 @@ bool ValidFieldValue(PlayerSetupField field, const StateValue& value) {
     // A row of the catalog page, or -1 for no forced model.
     if (field==PlayerSetupField::ForceModel) return *number>=-1 && *number<PlayerSetupModelRows;
     if (field==PlayerSetupField::Page) return *number==-1 || *number==1;
-    return *number>=0 && *number<7;
+    return *number>=0 && *number<26;
 }
 }
 bool ValidPlayerSetupAction(const Action& action) {

@@ -427,7 +427,13 @@ def _runtime_owned(node: dict, owned: set) -> None:
     control = node.get("control") or {}
     parts = control.get("parts", {})
     if control.get("role") == "slider":
-        owned.update({(parts["fill"], "width"), (parts["thumb"], "left")})
+        if "fill" in parts:
+            owned.add((parts["fill"], "width"))
+        owned.add((parts["thumb"], "left"))
+        if "swatch" in parts:
+            owned.add((parts["swatch"], "background-color"))
+        if "thumbFill" in parts:
+            owned.add((parts["thumbFill"], "background-color"))
     elif control.get("role") == "choice":
         owned.update((parts["popup"], key) for key in ("display", "left", "top", "width", "height"))
         owned.update({(parts["viewport"], "width"), (parts["viewport"], "height"), (parts["content"], "top")})
@@ -697,6 +703,26 @@ def settings_subpage(doc: Document, prefix: str, title_key: str, tabs: list, *, 
         back = page_prompts(doc, back_id or f"{prefix}_back", event=back_event, **(prompts or {}))
     if body is not None:
         pages = [group(body, FULL, pages)]
+    if prefix in ("settings", "audio", "controls", "game"):
+        doc.state.setdefault("vrProfile.active", {"type": "boolean", "initial": False})
+        vr_badge = label(
+            f"{prefix}-vr-profile-badge",
+            "#str_234247",
+            {
+                **absolute(left=U * 290, top=U * 14, width=U * (CONTENT_LEFT + CONTENT_W - 290), height=U * 18),
+                **typeface("lowpixel", 13, U * 18, rgb(VALUE, 0.92)),
+                "text-align": keyword("right"),
+                "white-space": keyword("nowrap"),
+                "overflow": keyword("hidden"),
+                "text-overflow": keyword("ellipsis"),
+                "pointer-events": keyword("none"),
+                "display": keyword("none"),
+            },
+        )
+        fixed_text(doc, vr_badge)
+        doc.bind(f"{prefix}-vr-profile-badge.display", f"{prefix}-vr-profile-badge", "display",
+                 {"op": "select", "args": [{"state": "vrProfile.active"}, "block", "none"]})
+        chrome.append(vr_badge)
     return subpage_document(doc, prefix, crumb, title_key, firsts[0], [*chrome, *pages, *footer, back, *above], list(overlays),
                             stretch=tuple(scrollers), activate=activate(steps) if activate else steps,
                             backing_node=settings_backing(f"{prefix}-backing"))

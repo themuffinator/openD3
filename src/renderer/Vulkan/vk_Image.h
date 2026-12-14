@@ -110,5 +110,6 @@ void	VK_Image_PrintTextureBudget( void );
 // and stay within fraction of its budget (the driver's, or 80% of the heap).
 bool	VK_Image_DeviceLocalFits( VkDeviceSize bytes, double fraction );
 #endif
+bool	VK_Image_GetDeviceLocalBudget( VkDeviceSize &usage, VkDeviceSize &limit, VkDeviceSize &budget, bool &explicitLimit );
 
 #endif /* !__VK_IMAGE_H__ */

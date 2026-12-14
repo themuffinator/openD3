@@ -1,0 +1,233 @@
+name: openD3
+options:
+  deploymentTarget:
+    iOS: "16.0"
+  bundleIdPrefix: com.darkmatter
+  createIntermediateGroups: true
+
+schemes:
+  openD3:
+    build:
+      targets:
+        openD3: all
+    archive:
+      config: Release
+  openD3-visionOS:
+    build:
+      targets:
+        openD3-visionOS: all
+    archive:
+      config: Release
+
+targets:
+  openD3:
+    type: application
+    platform: iOS
+    sources:
+      - path: shell
+      - path: Assets.xcassets
+        buildPhase: resources
+      - path: Resources
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.darkmatter.opend3
+        PRODUCT_NAME: openD3
+        # Signing identity is always supplied externally (never hardcoded in-tree).
+        DEVELOPMENT_TEAM: ""
+        CODE_SIGN_STYLE: Automatic
+        TARGETED_DEVICE_FAMILY: "1,2"
+        IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: Info.plist
+        MARKETING_VERSION: 0.0.0-unset
+        CURRENT_PROJECT_VERSION: 0
+        ENABLE_BITCODE: NO
+        SWIFT_VERSION: "5.0"
+        SWIFT_OBJC_BRIDGING_HEADER: "$(SRCROOT)/shell/opend3_bridging.h"
+        # The shell's Objective-C++ includes the C++17 headers in src/sys/macos/;
+        # match meson.build's cpp_std rather than XcodeGen's gnu++14 default.
+        CLANG_CXX_LANGUAGE_STANDARD: "c++20"
+        # Preserve vkGetInstanceProcAddr so SDL3 dlsym(RTLD_DEFAULT, ...) finds
+        # statically linked MoltenVK in Release/IPA archives.
+        STRIP_INSTALLED_PRODUCT: NO
+        COPY_PHASE_STRIP: NO
+        GCC_PREPROCESSOR_DEFINITIONS:
+          - "$(inherited)"
+          - "OPEND3_APPLE_MOBILE=1"
+          - "OPEND3_RENDERER_MODULE_STATIC=1"
+        OPEND3_APPLE_LANE: "iphoneos-arm64"
+        LIBRARY_SEARCH_PATHS:
+          - "$(SRCROOT)/../../builddir-apple-$(OPEND3_APPLE_LANE)"
+          - "$(SRCROOT)/../../.tmp/apple-deps/$(OPEND3_APPLE_LANE)/lib"
+        OTHER_LDFLAGS:
+          - "-ObjC"
+          - "-force_load"
+          - "$(SRCROOT)/../../builddir-apple-$(OPEND3_APPLE_LANE)/libopend3.a"
+          - "-lSDL3"
+          - "-lMoltenVK"
+          - "-lopenal"
+          - "-lc++"
+          - "-lz"
+          - "-liconv"
+          # Unexport OpenAL Soft's legacy aligned operator new/delete shims so
+          # Apple CoreText/UIKit never bind to them at runtime.
+          - "-Wl,-unexported_symbol,__ZnwmSt11align_val_t"
+          - "-Wl,-unexported_symbol,__ZnamSt11align_val_t"
+          - "-Wl,-unexported_symbol,__ZdlPvSt11align_val_t"
+          - "-Wl,-unexported_symbol,__ZdaPvSt11align_val_t"
+          - "-Wl,-unexported_symbol,__ZnwmSt11align_val_tRKSt9nothrow_t"
+          - "-Wl,-unexported_symbol,__ZnamSt11align_val_tRKSt9nothrow_t"
+          - "-Wl,-unexported_symbol,__ZdlPvSt11align_val_tRKSt9nothrow_t"
+          - "-Wl,-unexported_symbol,__ZdaPvSt11align_val_tRKSt9nothrow_t"
+          - "-Wl,-unexported_symbol,__ZdlPvmSt11align_val_t"
+          - "-Wl,-unexported_symbol,__ZdaPvmSt11align_val_t"
+      configs:
+        Release:
+          GCC_PREPROCESSOR_DEFINITIONS:
+            - "$(inherited)"
+            - "OPEND3_PUBLIC_BUILD=1"
+    postBuildScripts:
+      - name: Stage Unified Game Module and Runtime Packs
+        script: |
+          set -euo pipefail
+          BUILD_ROOT="${SRCROOT}/../../builddir-apple-${OPEND3_APPLE_LANE}"
+          mkdir -p "${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}"
+          if [ -f "${BUILD_ROOT}/baseod3/game_arm64.dylib" ]; then
+            cp -f "${BUILD_ROOT}/baseod3/game_arm64.dylib" "${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}/game_arm64.dylib"
+            # Xcode signs only the nested code its own embed phases copy. Sign the
+            # game module before the app signature seals the bundle, or a signed
+            # device build cannot load it.
+            if [ "${CODE_SIGNING_ALLOWED:-NO}" = "YES" ] && [ -n "${EXPANDED_CODE_SIGN_IDENTITY:-}" ]; then
+              /usr/bin/codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY}" --timestamp=none "${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}/game_arm64.dylib"
+            fi
+          fi
+          if [ -d "${BUILD_ROOT}/baseod3" ]; then
+            mkdir -p "${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/baseod3"
+            rsync -a --include='*.pk4' --include='mod.json' --exclude='*' "${BUILD_ROOT}/baseod3/" "${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/baseod3/"
+          fi
+    dependencies:
+      - sdk: Metal.framework
+      - sdk: QuartzCore.framework
+      - sdk: IOSurface.framework
+      - sdk: CoreGraphics.framework
+      - sdk: UIKit.framework
+      - sdk: Foundation.framework
+      - sdk: CoreVideo.framework
+      - sdk: CoreMotion.framework
+      - sdk: AudioToolbox.framework
+      - sdk: AVFoundation.framework
+      - sdk: CoreAudio.framework
+      - sdk: GameController.framework
+      - sdk: MetricKit.framework
+      - sdk: CoreHaptics.framework
+      - sdk: CoreMedia.framework
+      - sdk: CoreBluetooth.framework
+      - sdk: Security.framework
+      - sdk: UniformTypeIdentifiers.framework
+      - sdk: OpenGLES.framework
+
+  openD3-visionOS:
+    type: application
+    platform: visionOS
+    sources:
+      - path: shell
+      - path: shell-visionos
+      - path: Assets-visionos.xcassets
+        buildPhase: resources
+      - path: Resources
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.darkmatter.opend3
+        PRODUCT_NAME: openD3
+        DEVELOPMENT_TEAM: ""
+        CODE_SIGN_STYLE: Automatic
+        TARGETED_DEVICE_FAMILY: "7"
+        XROS_DEPLOYMENT_TARGET: "2.5"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: Info-visionos.plist
+        MARKETING_VERSION: 0.0.0-unset
+        CURRENT_PROJECT_VERSION: 0
+        ENABLE_BITCODE: NO
+        SWIFT_VERSION: "5.0"
+        SWIFT_OBJC_BRIDGING_HEADER: "$(SRCROOT)/shell-visionos/opend3_vision_bridging.h"
+        CLANG_CXX_LANGUAGE_STANDARD: "c++20"
+        STRIP_INSTALLED_PRODUCT: NO
+        COPY_PHASE_STRIP: NO
+        GCC_PREPROCESSOR_DEFINITIONS:
+          - "$(inherited)"
+          - "OPEND3_APPLE_MOBILE=1"
+          - "OPEND3_RENDERER_MODULE_STATIC=1"
+          - "OPEND3_SWIFT_MAIN=1"
+          - "OPEND3_VISIONOS_3D=1"
+        OPEND3_APPLE_LANE: "xros-arm64"
+        LIBRARY_SEARCH_PATHS:
+          - "$(SRCROOT)/../../builddir-apple-$(OPEND3_APPLE_LANE)"
+          - "$(SRCROOT)/../../.tmp/apple-deps/$(OPEND3_APPLE_LANE)/lib"
+        OTHER_LDFLAGS:
+          - "-ObjC"
+          - "-force_load"
+          - "$(SRCROOT)/../../builddir-apple-$(OPEND3_APPLE_LANE)/libopend3.a"
+          - "-lSDL3"
+          - "-lMoltenVK"
+          - "-lopenal"
+          - "-lc++"
+          - "-lz"
+          - "-liconv"
+          - "-Wl,-unexported_symbol,__ZnwmSt11align_val_t"
+          - "-Wl,-unexported_symbol,__ZnamSt11align_val_t"
+          - "-Wl,-unexported_symbol,__ZdlPvSt11align_val_t"
+          - "-Wl,-unexported_symbol,__ZdaPvSt11align_val_t"
+          - "-Wl,-unexported_symbol,__ZnwmSt11align_val_tRKSt9nothrow_t"
+          - "-Wl,-unexported_symbol,__ZnamSt11align_val_tRKSt9nothrow_t"
+          - "-Wl,-unexported_symbol,__ZdlPvSt11align_val_tRKSt9nothrow_t"
+          - "-Wl,-unexported_symbol,__ZdaPvSt11align_val_tRKSt9nothrow_t"
+          - "-Wl,-unexported_symbol,__ZdlPvmSt11align_val_t"
+          - "-Wl,-unexported_symbol,__ZdaPvmSt11align_val_t"
+      configs:
+        Release:
+          GCC_PREPROCESSOR_DEFINITIONS:
+            - "$(inherited)"
+            - "OPEND3_PUBLIC_BUILD=1"
+    postBuildScripts:
+      - name: Stage Unified Game Module and Runtime Packs
+        script: |
+          set -euo pipefail
+          BUILD_ROOT="${SRCROOT}/../../builddir-apple-${OPEND3_APPLE_LANE}"
+          mkdir -p "${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}"
+          if [ -f "${BUILD_ROOT}/baseod3/game_arm64.dylib" ]; then
+            cp -f "${BUILD_ROOT}/baseod3/game_arm64.dylib" "${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}/game_arm64.dylib"
+            # Xcode signs only the nested code its own embed phases copy. Sign the
+            # game module before the app signature seals the bundle, or a signed
+            # device build cannot load it.
+            if [ "${CODE_SIGNING_ALLOWED:-NO}" = "YES" ] && [ -n "${EXPANDED_CODE_SIGN_IDENTITY:-}" ]; then
+              /usr/bin/codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY}" --timestamp=none "${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}/game_arm64.dylib"
+            fi
+          fi
+          if [ -d "${BUILD_ROOT}/baseod3" ]; then
+            mkdir -p "${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/baseod3"
+            rsync -a --include='*.pk4' --include='mod.json' --exclude='*' "${BUILD_ROOT}/baseod3/" "${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/baseod3/"
+          fi
+    dependencies:
+      - sdk: ARKit.framework
+      - sdk: CompositorServices.framework
+      - sdk: Metal.framework
+      - sdk: QuartzCore.framework
+      - sdk: IOSurface.framework
+      - sdk: CoreGraphics.framework
+      - sdk: UIKit.framework
+      - sdk: SwiftUI.framework
+      - sdk: Foundation.framework
+      - sdk: CoreVideo.framework
+      - sdk: AudioToolbox.framework
+      - sdk: AVFoundation.framework
+      - sdk: CoreAudio.framework
+      - sdk: GameController.framework
+      - sdk: CoreHaptics.framework
+      - sdk: CoreMedia.framework
+      - sdk: CoreBluetooth.framework
+      - sdk: Security.framework
+      - sdk: UniformTypeIdentifiers.framework

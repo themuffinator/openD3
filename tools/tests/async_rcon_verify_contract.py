@@ -13,8 +13,8 @@ openD3 builds every target with OPEND3 defined, and Doom 3's v8 idGame has no
 Admin page: ProcessRconReturn and ReceiveRemoteConsoleOutput sit behind
 OPEND3-GATED(D9) in AsyncClient.cpp. The fixture is compiled with OPEND3, as
 openD3 builds it, so it checks that the game is never called and that the check
-still resolves (its pending state clears) exactly where Quake 4's game would
-have heard the answer; whether that answer was true or false is not observable.
+still resolves (its pending state clears) and refused or timed-out rcon requests
+clear their pending request state cleanly.
 --mutations reverts each rule and requires the harness to catch it.
 """
 from __future__ import annotations
@@ -303,6 +303,39 @@ int main() {
 		CHECK( gameValue.answers.empty() && guiValue.status == "rcon verified\n", "client-unasked-never-answered" );
 		CHECK( GameHeardNoOutput(), "client-command-output-not-to-game" );
 	}
+	{	// a command whose challenge the server never answers clears the request when it times out (revocation is D9-gated under OPEND3)
+		Fixture f;
+		f.client.RemoteConsole( "status" );
+		f.client.realTime += RCON2_CLIENT_TIMEOUT_MSEC + 1;
+		f.client.UpdateRemoteConsoleRequest();
+		CHECK( gameValue.answers.empty() && f.client.rcon2Request.state == RCON_REPLY_NONE,
+			"client-unanswered-command-revokes" );
+	}
+	{	// past the proof the server's one completion may just be lost: the timeout clears the request without calling game
+		Fixture f;
+		f.client.RemoteConsole( "status" );
+		f.client.rcon2Request.state = RCON_REPLY_OUTPUT;	// the challenge was answered and the proof sent
+		f.client.realTime += RCON2_CLIENT_TIMEOUT_MSEC + 1;
+		f.client.UpdateRemoteConsoleRequest();
+		CHECK( gameValue.answers.empty() && f.client.rcon2Request.state == RCON_REPLY_NONE,
+			"client-lost-completion-keeps-admin" );
+	}
+	{	// a legacy request has no completion, so its timeout clears the request without calling game
+		Fixture f( true, "pw" );
+		f.client.RemoteConsole( "status" );
+		f.client.realTime += RCON2_CLIENT_TIMEOUT_MSEC + 1;
+		f.client.UpdateRemoteConsoleRequest();
+		CHECK( gameValue.answers.empty() && f.client.rcon2Request.state == RCON_REPLY_NONE,
+			"client-legacy-timeout-keeps-admin" );
+	}
+	{	// a refused proof clears the request at once (revocation is D9-gated under OPEND3)
+		Fixture f;
+		f.client.RemoteConsole( "status" );
+		f.client.rcon2Request.state = RCON_REPLY_OUTPUT;
+		f.client.ProcessPrintMessage( f.server, Print( SERVER_PRINT_MISC, "#str_04847" ) );
+		CHECK( gameValue.answers.empty() && f.client.rcon2Request.state == RCON_REPLY_NONE,
+			"client-refused-command-revokes" );
+	}
 	{	// a connection refusal never answers the check
 		Fixture f;
 		f.client.RemoteConsole( "verifyRconPass" );
@@ -338,9 +371,18 @@ MUTATIONS = {
                               "\tif ( game != NULL ) {\n\t\tgame->ProcessRconReturn( success );",
                               "#if 1\n\tif ( game != NULL ) {\n\t\tgame->ProcessRconReturn( success );",
                               "client-verified-answers"),
-    "client-gamedeny-classified": ("opcode != SERVER_PRINT_GAMEDENY && rconVerifyPending", "rconVerifyPending", "client-gamedeny-ignored"),
+    "client-ungated-timeout-revoke": ("#if !defined( OPEND3 )\n\t\t// OPEND3-GATED(D9): Doom 3's v8 idGame has no rcon admin page callback.\n"
+                                      "\t\tif ( revokeRcon && game != NULL ) {\n\t\t\tgame->ProcessRconReturn( false );",
+                                      "#if 1\n\t\tif ( revokeRcon && game != NULL ) {\n\t\t\tgame->ProcessRconReturn( false );",
+                                      "client-unanswered-command-revokes"),
+    "client-ungated-refused-revoke": ("#if !defined( OPEND3 )\n\t\t\t// OPEND3-GATED(D9): Doom 3's v8 idGame has no rcon admin page callback.\n"
+                                      "\t\t\tif ( game != NULL ) {\n\t\t\t\tgame->ProcessRconReturn( false );",
+                                      "#if 1\n\t\t\tif ( game != NULL ) {\n\t\t\t\tgame->ProcessRconReturn( false );",
+                                      "client-refused-command-revokes"),
+    "client-gamedeny-classified": ("if ( opcode != SERVER_PRINT_GAMEDENY ) {", "if ( true ) {", "client-gamedeny-ignored"),
     "client-answer-keeps-pending": ("void idAsyncClient::AnswerRconVerify( bool success ) {\n\trconVerifyPending = false;",
                                     "void idAsyncClient::AnswerRconVerify( bool success ) {", "client-verified-answers"),
+    "client-refused-command-kept": ("} else if ( badPass && (", "} else if ( false && (", "client-refused-command-revokes"),
 }
 
 

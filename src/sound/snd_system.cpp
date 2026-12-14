@@ -594,13 +594,15 @@ void idSoundSystemLocal::Restart()
 			}
 		}
 	}
-	// Drain pending async decode jobs so decodingSamples holds no stale entries across restart
-	FinishSampleDecodes( true );
-	// Free sample buffers while OpenAL is still active
+	// Free sample buffers while OpenAL is still active. FreeData cancels a decode
+	// still running on a job worker; finishing it first would only decode and
+	// upload work that is freed straight away.
 	for( int i = 0; i < samples.Num(); i++ )
 	{
 		samples[i]->FreeData();
 	}
+	// every pending decode was cancelled above, so no stale entry survives the restart
+	decodingSamples.Clear();
 	FreeStreamBuffers();
 	// Shutdown sound hardware
 	hardware.Shutdown();
@@ -1830,6 +1832,7 @@ void idSoundSystemLocal::TrimMemory( const char* reason, int idleSeconds, int os
 					freedSamples.Append( sample );
 				}
 				freed++;
+				residencyEvictionCount++;
 				break;
 			case SoundTrimAction::ReleaseCopy:
 				copyBytes += sample->ReleaseCpuCopy();
@@ -2344,6 +2347,42 @@ void idSoundSystemLocal::ClearSubtitleRuntimeQueue()
 	sb_subtitleQueue.Clear();
 	sf_subtitleQueue.Clear();
 	subtitleQueueChanged = true;
+}
+
+void idSoundSystemLocal::GetResidencyStats( int64 *residentBytes, int64 *staticBytes, int64 *dynamicBytes,
+	int *residentCount, int *staticCount, int *dynamicCount, int64 *evictionCount ) const
+{
+	int64 totalBytes = 0;
+	int64 persistBytes = 0;
+	int64 levelBytes = 0;
+	int totalCount = 0;
+	int persistCount = 0;
+	int levelCount = 0;
+
+	for ( int i = 0; i < samples.Num(); ++i ) {
+		const idSoundSample *sample = samples[ i ];
+		if ( sample == NULL || !sample->IsLoaded() || sample->IsDefault() ) {
+			continue;
+		}
+		const int64 bytes = Max( static_cast<int64>( 0 ), static_cast<int64>( sample->BufferSize() ) );
+		totalBytes += bytes;
+		totalCount++;
+		if ( sample->GetNeverPurge() ) {
+			persistBytes += bytes;
+			persistCount++;
+		} else {
+			levelBytes += bytes;
+			levelCount++;
+		}
+	}
+
+	if ( residentBytes ) *residentBytes = totalBytes;
+	if ( staticBytes ) *staticBytes = persistBytes;
+	if ( dynamicBytes ) *dynamicBytes = levelBytes;
+	if ( residentCount ) *residentCount = totalCount;
+	if ( staticCount ) *staticCount = persistCount;
+	if ( dynamicCount ) *dynamicCount = levelCount;
+	if ( evictionCount ) *evictionCount = residencyEvictionCount;
 }
 
 /*

@@ -463,7 +463,7 @@ def validate_vulkan_consumer() -> None:
             "for ( int pass = 0; pass < 3; pass++ )",
             "if ( pass == 1 )",
             "VK_Fog_DrawAllLights( viewDef );",
-            "if ( sharedWorldAmbientOwned && !( rtPathTracedOwned && pass == 0 ) && pass < 2 )",
+            "if ( sharedWorldAmbientOwned && !rtPathTracedOwned && pass < 2 )",
             "VK_ClassicWorldAmbient_DrawPhase(",
             "pass == 0",
             "CLASSIC_WORLD_AMBIENT_PHASE_PRE_FOG",
@@ -474,7 +474,7 @@ def validate_vulkan_consumer() -> None:
     )
     require(
         draw_view,
-        "VK_Exec_DrawAmbientStages( viewDef, drawSurf, tri, mvp, true );",
+        "VK_Exec_DrawAmbientStages( viewDef, drawSurf, tri, mvp, true, false, &ambBindCache );",
         "untouched Vulkan classic ambient fallback",
     )
 
@@ -524,6 +524,55 @@ def validate_ci_registration() -> None:
     # openD3 has no GitHub workflows; the validation runner is the registry
 
 
+def validate_forced_ambient_demo_handles() -> None:
+    # Render-demo playback writes each light at its recorded handle, and the
+    # viewer's r_forceAmbient light may hold that handle. The recorded light
+    # takes it back from a fresh def, and during playback the forced light is
+    # rebuilt past every handle seen so far rather than in the lowest gap.
+    world = read("src/renderer/RenderWorld.cpp")
+    yield_handle = braced_body(
+        world,
+        "void idRenderWorldLocal::YieldForcedAmbientLightHandle(",
+        "forced ambient handle yield",
+    )
+    require_order(
+        yield_handle,
+        (
+            "lightHandle != forcedAmbientLightHandle",
+            "light->lightShader == R_ForcedAmbientLightMaterial()",
+            "FreeLightDef( lightHandle );",
+            "forcedAmbientLightHandle = -1;",
+        ),
+        "forced ambient handle yield",
+    )
+    update = braced_body(
+        world,
+        "void idRenderWorldLocal::UpdateForcedAmbientLight(",
+        "forced ambient light update",
+    )
+    require_order(
+        update,
+        (
+            "session->readDemo != NULL && lightDefs.Num() <= LUDICROUS_INDEX",
+            "forcedAmbientLightHandle = lightDefs.Num();",
+            "UpdateLightDef( forcedAmbientLightHandle, &parms );",
+            "forcedAmbientLightHandle = AddLightDef( &parms );",
+        ),
+        "forced ambient light placement during playback",
+    )
+    # openD3 dropped Quake 4's retail 1.4.2 demo reader (RenderWorld_demo_retail.cpp);
+    # check the engine's render-demo reader.
+    for path, marker in (
+        ("src/renderer/RenderWorld_demo.cpp", "bool\tidRenderWorldLocal::ReadRenderLight("),
+    ):
+        reader = braced_body(read(path), marker, path)
+        require_order(
+            reader,
+            ("YieldForcedAmbientLightHandle( index );", "UpdateLightDef( index, &light );"),
+            f"{path} recorded light claims its handle",
+        )
+
+
 def main() -> None:
     validate_world_material_table()
     validate_transactional_domain()
@@ -531,6 +580,7 @@ def main() -> None:
     validate_vulkan_consumer()
     validate_control_and_evidence()
     validate_ci_registration()
+    validate_forced_ambient_demo_handles()
     print("renderer_classic_world_ambient_domain: ok")
 
 

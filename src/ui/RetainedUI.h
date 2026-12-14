@@ -69,9 +69,10 @@ bool RetainedUI_SoftenScreen(float sigma, float saturation);
 // A dedicated server answers desktop.
 opend3::ui::InterfaceVariant RetainedUI_InterfaceVariant();
 opend3::ui::InterfaceDeviceClass RetainedUI_InterfaceDeviceClass();
-// Whether a keyboard, or a mouse, is attached or was used.
+// Whether a keyboard, mouse, or gamepad is attached or was used.
 bool RetainedUI_InterfaceKeyboard();
 bool RetainedUI_InterfaceMouse();
+bool RetainedUI_InterfaceGamepad();
 // The text size a device class starts at (a new Android install's phone 1.5
 // and tablet 1.25, the Steam Deck profile's 1.25; 1 elsewhere), which the
 // canvas menus need and the touch documents divide back out.

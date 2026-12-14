@@ -222,6 +222,9 @@ typedef enum {
 // controls and malformed UTF-8 dropped, at most maxBytes bytes on maxLines
 // lines, never read as a #str_ key.
 idStr Session_RetainedPlayerText( const char *text, int maxBytes, int maxLines );
+// Same sanitization as Session_RetainedPlayerText while keeping valid color
+// escapes intact for retained rainbow text rendering.
+idStr Session_RetainedColoredText( const char *text, int maxBytes, int maxLines );
 
 // A difficulty's localized name (g_skill 0-4) and a play time in seconds as
 // the retained screens show them (Session.cpp).
@@ -241,12 +244,14 @@ enum {
 	RETAINED_NOTICE_CONTROLLER = 2,		// a controller crossed out
 	RETAINED_NOTICE_BATTERY = 3,		// a controller: its battery is low, or it started charging
 	RETAINED_NOTICE_NEW_CONTROLLER = 4,	// a controller family's first connection: where its prompts are chosen
-	RETAINED_NOTICE_VR_HEADSET = 5		// a VR headset: Automatic found one after launch, or vr_detect's answer (Session_vr.cpp)
+	RETAINED_NOTICE_VR_HEADSET = 5,		// a VR headset: Automatic found one after launch, or vr_detect's answer (Session_vr.cpp)
+	RETAINED_NOTICE_CAPTURE = 6			// a screenshot or video was saved (UserStorage.cpp)
 };
 enum {
 	RETAINED_NOTICE_UNDO_NONE,
 	RETAINED_NOTICE_UNDO_FAVORITE,		// puts a server back among the favorites
-	RETAINED_NOTICE_UNDO_VR_START		// not an undo: Play in VR takes the offered headset (vr_start)
+	RETAINED_NOTICE_UNDO_VR_START,		// not an undo: Play in VR takes the offered headset (vr_start)
+	RETAINED_NOTICE_UNDO_OPEN_CAPTURE	// reveals the saved screenshot or video in the desktop file manager
 };
 
 class idSessionLocal : public idSession {
@@ -529,6 +534,8 @@ public:
 	void				ResolveRetainedNotices( int kind );
 	void				UpdateRetainedNotices();
 	void				UpdateControllerNotices();	// openD3 (PAD-01): pause or HUD notice on loss, battery notices
+	void				DrawCaptureNotice( int presentationTime );
+	void				NotifyCaptureSaved( bool isVideo, const char *osPath, const char *displayName );
 	void				UpdateControllerTestPanel();	// openD3 (PAD-07): the Controls page's live controller state
 	// openD3 (PAD-05): the on-screen keyboard over the retained screen whose field is being edited
 	idUserInterface *	OnScreenKeyboardOwner();
@@ -989,6 +996,10 @@ public:
 	bool				retainedNoticesDirty;		// the stack changed since it was published
 	idUserInterface *	retainedNoticesGui;			// the retained menu it was published to
 	idStr				retainedNoticeGamepad;		// in_gamepadFamily as last seen (empty: not yet read)
+	idUserInterface *	guiCaptureNotice;			// non-interactive gameplay toast (guis/hud/capture_notice.rui)
+	idStr				captureNoticeText;
+	int					captureNoticeShownAt;		// presentation time when the toast appeared (-1: inactive)
+	int					captureNoticeLeavingAt;		// presentation time when leave animation started (-1: not leaving)
 	idUserInterface *	guiLoading;
 	idUserInterface *	guiIntro;
 	idUserInterface *	guiGameOver;

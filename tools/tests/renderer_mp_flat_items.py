@@ -592,7 +592,7 @@ def test_render_entity_render_demo_and_module_abi_are_versioned():
     require(gate, "ent.flatDiffuseFlags", "version 10 demos must restore flat flags")
 
     api = read(RENDERER / "RenderModuleAPI.h")
-    require(api, "#define RENDER_API_VERSION\t\t\t41", "the current renderer ABI must be version 41")
+    require(api, "#define RENDER_API_VERSION\t\t\t43", "the current renderer ABI must be version 43")
 
     loader = read(RENDERER / "RendererModule.cpp")
     require(

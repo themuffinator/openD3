@@ -67,8 +67,8 @@ Upstream syncs (SYNC) continue throughout; each one is checked against
 
 ## Upstream sync
 
-No sync is open. The latest merged upstream through `c9723740e`
-(2026-12-07); the rebase record lists what it brought and "Verified" what was
+No sync is open. The latest merged upstream through `7001a61a5`
+(2026-12-14); the rebase record lists what it brought and "Verified" what was
 checked. The next one follows "Syncing with upstream" there.
 
 ## Play evidence

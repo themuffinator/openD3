@@ -213,7 +213,8 @@ def validate_game_module_fallback_contract() -> None:
 
 def validate_invalid_mod_fallback_contract() -> None:
     source = read("src/framework/FileSystem.cpp")
-    warning = "common->Warning( \"Ignoring fs_game '%s': %s\""
+    # Deferred until the search path (and with it the log file) exists, issue #273.
+    warning = "deferredWarnings.Append( va( \"Ignoring fs_game '%s': %s\""
     # An empty fs_game also disables the openD3 runtime underlay, so a broken
     # mod manifest must fall back to the default openD3 game, never to
     # retail-only q4base content.

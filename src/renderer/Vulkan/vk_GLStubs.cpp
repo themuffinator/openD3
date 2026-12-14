@@ -455,7 +455,9 @@ extern "C" openD3GlewProcAddress_t openD3_GlewGetProcAddress(const unsigned char
 // the qgl loader surface the mixed TUs reference on Windows
 PROC ( WINAPI *qwglGetProcAddress )( LPCSTR ) = NULL;
 
-// wgl extension pointers RenderSystem_init externs
+#ifndef OPEND3_RENDERER_MODULE_STATIC
+// wgl extension pointers RenderSystem_init externs; statically linked,
+// src/sys/sdl3/sdl3_backend.cpp already defines these on Windows.
 #include "../wglext.h"
 PFNWGLGETEXTENSIONSSTRINGARBPROC wglGetExtensionsStringARB = NULL;
 PFNWGLSWAPINTERVALEXTPROC wglSwapIntervalEXT = NULL;
@@ -471,7 +473,12 @@ PFNWGLBINDTEXIMAGEARBPROC wglBindTexImageARB = NULL;
 PFNWGLRELEASETEXIMAGEARBPROC wglReleaseTexImageARB = NULL;
 PFNWGLSETPBUFFERATTRIBARBPROC wglSetPbufferAttribARB = NULL;
 #endif
+#endif
 
+#if !defined( OPEND3_RENDERER_MODULE_STATIC ) || defined( _WIN32 )
+// On POSIX SDL3 hosts (Linux/macOS/iOS), the platform host TU defines
+// QGL_Init/QGL_Shutdown directly; keep these only for dynamic modules and
+// Windows static-Vulkan builds.
 bool QGL_Init( const char *dllname ) {
 	(void)dllname;
 	return true;
@@ -479,6 +486,7 @@ bool QGL_Init( const char *dllname ) {
 
 void QGL_Shutdown( void ) {
 }
+#endif
 
 // RB_UnderwaterViewAvailable lives with the Vulkan underwater pass in
 // vk_PostProcess.cpp.

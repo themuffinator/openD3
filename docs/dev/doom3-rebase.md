@@ -28,7 +28,35 @@ The branch history, oldest first:
 1. **Merge openQ4** through `55bbe166a`, taking the upstream tree unchanged.
    openQ4's history is now part of openD3's, so later syncs are ordinary
    merges of `openq4-upstream/main`. The latest sync merged upstream through
-   `dd7c826e5` (2026-12-07), and then `c9723740e`, whose two commits change
+   `7001a61a5` (2026-12-14, 110 first-parent / 116 total commits after
+   `c9723740e`). It brought the CORE-08 to CORE-13 loading and streaming work
+   (shared `idJobSystem` parallel-for, parallel AAS and surface workers, early
+   DDS prefetch, fast entity-only `.map` parsing under `com_fastMapParse` wired
+   into both `src/game` and `src/d3xp`, lock-free mmap PK4 reads under
+   `fs_mmapPacks`, `.oqgc` v2 async pipeline and single-pass image hashing,
+   Vulkan transfer queue and double-buffered staging ring, async pipeline
+   warmup, full GL shadow binary caching, parallel startup decls, retained-UI
+   document caching, progressive mip streaming, unified sound/image residency
+   accounting and cross-level LRU retention), modern GL sealed-stream corridor
+   and bind/copy churn cuts, projected shadow handedness and apex near-clip
+   fixes, blue-noise Vogel-disk shadow PCF (`r_shadowMapFilterMode 3`,
+   `r_shadowMapPointFilterMode 2`, REN-17), adaptive shadow-map resolution
+   tiers and VRAM auto-budgeting (`r_shadowMapAdaptiveResolution`, REN-18),
+   Vulkan authored material, internal HDR, state-cache, diagnostics and HDR
+   calibration/SMAA parity (VK-04 to VK-08) and Vulkan RT-07 to RT-14 updates
+   (anti-lag, light grid, radiance cache, 1440p scaling, PCSS, Halton-jittered
+   RT TAAU, RT-lit translucent particles and GPU phase profiling), 64-bit PK4 /
+   Zip64 container support, JPEG screenshots (`r_screenshotFormat 2`) and Q50
+   JPEG save thumbnails, international scancode bindings (`K_SC_*`), Shift+Esc
+   console, keyboard grab, `m_invertLook`, 26-color text editor and overhauled
+   console autocomplete, UserStorage Phase 1 & 2 (media routing, portable mode,
+   `paths`, `clearCache`, `capture_notice.rui` and native folder picker), Phase
+   3 sparse VR vs flatscreen settings profile (`openD3_vr.cfg`), the Windows
+   SDL3 WGL pixel-format/context patch and GDI Generic GL diagnostics, the
+   Apple iOS/iPadOS/visionOS platform layer and static Vulkan renderer mode,
+   the AAS leaf-merge crash fix (`964b9a998`), and the 5–12 December hardening
+   and correctness round (`c5cc2b3fe`). The sync before it merged upstream
+   through `dd7c826e5` (2026-12-07), and then `c9723740e`, whose two commits change
    only upstream's release notes, which openD3 does not carry. It brought
    optional Vulkan hardware ray tracing
    (`r_rayTracing`, RT-01 to RT-07), opt-in shape-preserving MD5 mesh
@@ -380,6 +408,46 @@ release of Doom 3 (1.3.1 packs):
   and the native suite (`push` profile) passes all 218 tests, the five new
   ones included. Not run: ray tracing, MD5 refinement, the retained console
   (no `guis/console.rui`), touch, a remote client and Resurrection of Evil.
+- After the `7001a61a5` sync (2026-12-14), on the staged Windows x64
+  `debugoptimized` build (MSVC 19.50, NVIDIA GeForce RTX 4060 Laptop GPU,
+  driver 591.74 / Vulkan 1.4.325) at 1280x720 with `r_fullscreen 0` and
+  `ui_retained 1`, against the Steam Doom 3 install: configure (after
+  re-extracting `subprojects/SDL3-3.4.18` with upstream's WGL pixel-format
+  patch), compile and stage of every target (`openD3-client_x64.exe`,
+  `openD3-ded_x64.exe`, `openD3-updater_x64.exe`, `renderer-gl_x64.dll`,
+  `renderer-vk_x64.dll`, `game_x64.dll`, `game-d3xp_x64.dll`, `pak0.pk4`,
+  `pak2.pk4`, `opend3-xr-test-runtime.dll`). All three Vulkan shader pin checks
+  pass on the five regenerated SPIR-V headers, `build_doom3_menus.py --check`
+  passes, and `rebrand_upstream.py --check` finds zero path or identifier
+  collisions (only the intentional `openQ4Config` sibling-port check in
+  `startup_language_override.py`). The `checks` profile passes 396/396 checks,
+  the Meson native suite (`push` profile, `builddir-tests`) passes all 236
+  tests (including the 18 new tests), the `runtime` profile passes 4/4
+  (`windows_dedicated_server_smoke` x64 on `game/mp/d3dm1`, `controller_runtime`
+  all 7 scenarios on `game/alphalabs1`, `audio_asset_inventory` 593 speech
+  shaders, `audio_dialogue_coverage` 0 gaps), and `suite_inventory` passes
+  (400 checks, 21 pending, 653 files). Live windowed runs on both OpenGL and
+  Vulkan draw the retained Doom 3 title menu, report UserStorage directories
+  through `paths`, load `game/mars_city1` with `com_fastMapParse 1` and draw
+  the intro and Traffic Monitoring Station in-world GUI, and load
+  `game/alphalabs1` with its AAS (zero `.cm`/`.aas` CRC mismatches after the
+  `mapfile.cpp` `#ifndef OPEND3` fix, no `"AAS"` HUD badge) under
+  `r_useShadowMap 1`, `r_shadowMapPointLights 1`, Vogel-disk PCF
+  (`r_shadowMapFilterMode 3`, `r_shadowMapPointFilterMode 2`) and adaptive
+  shadow resolution (`r_shadowMapAdaptiveResolution 1`). Interactive JPEG
+  screenshots (`r_screenshotFormat 2`) write valid JPEGs and load
+  `guis/hud/capture_notice.rui`; `saveGame` writes a JPEG save thumbnail and
+  `loadGame` restores cleanly followed by `disconnect`. On Vulkan, startup
+  merges 15 async pre-warmed pipelines in 88 ms, translates Doom 3 ARB stages
+  (`heatHazeWithMaskAndVertex.vfp`, `colorProcess.vfp`), and spawns a
+  `game/mp/d3dm1` listen server cleanly. Logs have zero errors; Vulkan startup
+  still logs two `frame vertex ring overflow` warnings while slots 0 and 1
+  auto-grow from 16 MiB to 64 MiB on the first two startup frames (open item 4),
+  with zero overflows thereafter. Not run: Vulkan hardware ray tracing
+  (`r_rayTracing`), MD5 refinement (`r_md5Subdivision`), HDR display output
+  (`r_hdrOutput`), VR headset / OpenXR, Apple iOS/iPadOS/visionOS builds,
+  Linux/macOS/Android builds, a remote multiplayer client, and Resurrection of
+  Evil maps (`game-d3xp_x64.dll` was compiled and staged, not played).
 - The game library's loading checkpoints and indexed script immediates
   (2026-11-21), on OpenGL at the staged build's default window, `ui_retained
   1`, `+map game/alphalabs1` at launch, seven runs before the change and
@@ -1166,12 +1234,14 @@ and with what counts as done.
    run. That run's other warnings are triaged under "Verified"; most are
    the retail data's own, and openQ4's "Loading non pre-cached … decl"
    lists the decls Doom 3's map scripts reach at run time.
-   Since the `dd7c826e5` sync a Vulkan start-up warns three times that the
-   frame vertex ring overflowed and skips one draw each time: upstream's
-   `489b6878c` starts each frame slot's ring at 16 MiB instead of 96 MiB
-   and grows it after an overflow, and the first start-up frame needs
-   about 17 MiB. The level then draws normally. The ring should grow before
-   it skips a draw; that belongs upstream.
+   Since the `dd7c826e5` sync a Vulkan start-up warns that the
+   frame vertex ring overflowed (three times after `dd7c826e5`; twice after
+   `7001a61a5` as frame slots 0 and 1 auto-grow from 16 MiB to 32 MiB to
+   64 MiB on the first two startup frames, then zero overflows thereafter) and
+   skips one draw each time: upstream's `489b6878c` starts each frame slot's
+   ring at 16 MiB instead of 96 MiB and grows it after an overflow, and the
+   first start-up frame needs about 17 MiB. The level then draws normally. The
+   ring should grow before it skips a draw; that belongs upstream.
 5. **The retained interface has fifteen Doom 3 documents.** The start-up
    screen, the title, the
    single-player pause, the message box, the death screen's choices, the
@@ -1194,7 +1264,7 @@ and with what counts as done.
    scripts rather than rebuilt for Doom 3: renderer qualification and capture
    runs on maps (GFX-02), the PBR laboratory, performance (GFX-03), Linux,
    macOS and Android lanes (PLAT-01 to PLAT-03), and multiplayer, bot and VR
-   runtime smokes. 13 scripts are pending, each on a named defect or roadmap
+   runtime smokes. 21 scripts are pending, each on a named defect or roadmap
    item. The packager, installer and release verifiers still name Quake 4
    and Prey layers (`content_pack_release_tests.py` fails on them) and have
    not been run; of the release tooling only the documentation side has
@@ -1645,6 +1715,71 @@ What the build, the checks and the runs found on that sync, and the fixes:
 `rebrand_upstream.py` has no `--help`: any argument other than `--check`
 runs it for real. Besides the files below, it renames openD3's own
 `Session_ShowOpenD3Levelshot` in `src/framework/Session.cpp`; restore it.
+
+On the `7001a61a5` sync (110 first-parent / 116 total upstream commits from
+`c9723740e..7001a61a5`), the filtered three-way merge excluded Quake 4-only
+Awakening MVD mounting (`6b1b120f4`) and Horde (`4da5cd593`, keeping the
+general `FlushCreateServerDrafts` fix in `Session_menu.cpp`), preserved
+`src/game`, `src/d3xp`, `content/baseod3` and openD3 docs, and merged
+`content/baseod3/pak0/glprogs`. `RENDER_API_VERSION` stepped from 41 to 43
+(staying one ahead of upstream's 42); `GAME_API_VERSION` stays 8. Five
+regenerated Vulkan SPIR-V headers updated (`gui_shaders_spv.h`,
+`hdr_domain_spv.h`, `pbr_blend_spv.h`, `pbr_blend_hdr_spv.h`,
+`rt_shaders_spv.h`). `subprojects/SDL3-3.4.18` was removed before configuring
+so Meson re-extracted it with upstream's new
+`sdl3/wgl-pixel-format-context.patch`.
+
+Adaptations and bugs found on the `7001a61a5` sync:
+
+- **Modern GL sealed-stream specular.** Upstream's sealed-stream refactor in
+  `ModernGLExecutor.cpp` uploaded 15 `vec4` program parameters and omitted
+  `primitive.params[15]`, which carries openD3's Doom 3 stock-specular
+  `specularParms`. `ModernGLExecutor.cpp` now copies `sealedPrim.specularParms`
+  into `primitive.params[15]` and uploads 16 `vec4`s, keeping Doom 3 specular
+  parity with `draw_arb2.cpp` and Vulkan's `stock_specular.glsl`.
+- **CORE-09 `com_fastMapParse` and Doom 3 geometry-only CRC.** Entity-only
+  `.map` parsing was wired into both `src/game/Game_local.cpp` and
+  `src/d3xp/Game_local.cpp`. Live Doom 3 verification caught that upstream's
+  `FastMapTextScanner::ParseAllEntities` and `idMapEntity::ParseEntitiesOnly`
+  in `src/idlib/mapfile.cpp` hashed `StringCRC(model)` into the geometry CRC
+  without `#ifndef OPEND3`, disagreeing with Doom 3's geometry-only
+  `idMapEntity::GetGeometryCRC()`. That made every retail `.cm` and `.aas`
+  appear out of date on map load (`"AAS"` HUD badge and missing navigation).
+  Both sites are now guarded with `#ifndef OPEND3`, and
+  `tools/tests/core09_fast_map_contract.py` compiles and pins CRC parity with
+  `-DOPEND3`.
+- **Framework and storage `OPEND3` sites.** Added Doom 3 cyan palette constants
+  (`kConsolePopupHighlightColor`, `kConsolePopupMetaColor`,
+  `kConsoleGhostTextColor`) to the `OPEND3` block in `Console.cpp`; removed
+  Awakening remount references from `DeclManager.cpp::AdoptPreParsed` and
+  restored layer helpers (`DeclLayer_IsModDir`, `DeclLayer_DirHoldsFile`);
+  restored `deferredWarnings` declaration and flush in `FileSystem.cpp` outside
+  the dropped Awakening block; kept `OPEND3-GATED(D9)` rcon revocation gates in
+  `AsyncClient.cpp`; kept `net_masterCustom` defaulting to `""` under `OPEND3`
+  in `AsyncNetwork.cpp` and `licensee.h` so openD3 does not query Quake 4's
+  community master; and set `OPEND3_EXPANSION_GAMEDIR` to `"d3xp"` with
+  `FS_AwakeningActive()` gated off in `UserStorage.cpp`.
+- **Localization and runtime content.** Synced 86 new engine-facing strings and
+  the updated `#str_231776` (`TGA;PNG;JPG`) across all 12
+  `content/baseod3/pak0/strings/*_opend3.lang` tables, added 12 rebranded
+  `*_mobile.lang` tables (`#str_235001`–`#str_235003`), added
+  `content/baseod3/pak0/opend3_profile_ios.cfg`, and added
+  `content/baseod3/pak0/guis/hud/capture_notice.rui` (rebranded to
+  `opend3.capture_notice` and using Doom 3's shipped `bank` font instead of
+  Quake 4's `lowpixel`).
+- **Tests.** Wired 14 new upstream contract tests into `python_checks` in
+  `tools/validation/opend3_validate.py` and added 5 hardware/Quake 4-map
+  runtime qualification harnesses (`renderer_shadow_adaptive_tiers.py`,
+  `renderer_shadow_vogel_pcf.py`, `renderer_vk07_diagnostics_capture.py`,
+  `renderer_vulkan_hdr_combinations.py`, `renderer_vulkan_material_parity.py`)
+  to `PENDING_TESTS`. Adapted `apple_mobile_build_contract.py`,
+  `renderer_vulkan_vk08_contract.py`, `user_storage_phase2.py`,
+  `idstr_last_color_code.py`, `renderer_classic_world_ambient_domain.py`,
+  `openxr_vr_contract.py`, `renderer_mp_flat_items.py`,
+  `module_only_render_geo_lifecycle.py`, `tools/build/verify_apple_bundle.py`
+  (`pak0.pk4` instead of Awakening's pack) and
+  `tools/tests/native/UiPlayerSetupRequestTest.cpp` (`force_model` instead of
+  Quake 4's `model_marine`/`model_strogg`).
 
 The script also rewrites openD3's own prose in `docs/` and `assets/` and a
 few tools that the merge did not touch, and the legacy `openq4-ui` format

@@ -180,6 +180,21 @@ PENDING_TESTS = {
     "renderer_gles_symbol_closure.py": (
         "roadmap PLAT-03: the OpenGL ES module calls `R_ARBProgramUsesInteractionInputs` and `R_LoadARBProgramsForStartup`, which live only in `draw_arb2.cpp`, excluded from that module; openPREY's `gles_Backend.cpp` has stubs that openD3's lacks"
     ),
+    "renderer_shadow_adaptive_tiers.py": (
+        "roadmap GFX-07: runtime qualification of upstream's REN-18 adaptive shadow-map tiers and VRAM auto-budgeting on Quake 4 maps (`game/storage2`, `game/airdefense1`, `game/airdefense2`, `game/hub1`, `game/hub2`)"
+    ),
+    "renderer_shadow_vogel_pcf.py": (
+        "roadmap GFX-07: runtime qualification of upstream's REN-17 blue-noise Vogel-disk shadow PCF on Quake 4 maps (`game/airdefense1`, `game/airdefense2`)"
+    ),
+    "renderer_vk07_diagnostics_capture.py": (
+        "roadmap GFX-07: manual OpenGL vs Vulkan developer-diagnostics and mirror-clipping GPU capture harness"
+    ),
+    "renderer_vulkan_hdr_combinations.py": (
+        "roadmap GFX-07: manual OpenGL vs Vulkan internal HDR and tiled-capture GPU qualification harness"
+    ),
+    "renderer_vulkan_material_parity.py": (
+        "roadmap GFX-07: manual OpenGL vs Vulkan authored material and lighting parity GPU qualification harness"
+    ),
     "renderer_vulkan_ray_tracing.py": (
         "roadmap GFX-07: the baseline and qualification runs of upstream's Vulkan `r_rayTracing`, by hand with `baseline` or `qualify`; its scenes are Quake 4 maps (`mp/q4dm1`, `game/airdefense1`, `game/mcc_landing` and others)"
     ),
@@ -872,6 +887,20 @@ def python_checks(root: Path, every_host: bool = False) -> list[tuple[Path, list
         (root / "tools" / "tests" / "validation_hardening.py", []),
         (root / "tools" / "tests" / "vk_shader_header_pin.py", []),
         (root / "tools" / "tests" / "vk_temporal_resolve_shader_pin.py", []),
+        (root / "tools" / "tests" / "apple_localization_contract.py", []),
+        (root / "tools" / "tests" / "apple_mobile_build_contract.py", []),
+        (root / "tools" / "tests" / "apple_visionos_contract.py", []),
+        (root / "tools" / "tests" / "core09_fast_map_contract.py", []),
+        (root / "tools" / "tests" / "keyboard_international_contract.py", []),
+        (root / "tools" / "tests" / "renderer_trisurf_ownership.py", []),
+        (root / "tools" / "tests" / "renderer_vulkan_state_cache.py", []),
+        (root / "tools" / "tests" / "renderer_vulkan_vk07_contract.py", []),
+        (root / "tools" / "tests" / "renderer_vulkan_vk08_contract.py", []),
+        (root / "tools" / "tests" / "sdl3_wgl_context_diagnostics.py", []),
+        (root / "tools" / "tests" / "user_storage_phase1.py", []),
+        (root / "tools" / "tests" / "user_storage_phase2.py", []),
+        (root / "tools" / "tests" / "vr_config_profile.py", []),
+        (root / "tools" / "tests" / "zip64_container_contract.py", []),
         (root / "tools" / "tests" / "vscode_fast_build.py", []),
         (root / "tools" / "tests" / "async_rcon_verify_contract.py", ["--mutations"]),
         (root / "tools" / "tests" / "ui_legacy_feedback.py", []),

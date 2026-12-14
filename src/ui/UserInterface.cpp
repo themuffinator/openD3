@@ -42,6 +42,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "UserInterfaceDeferred.h"
 #ifndef ID_DEDICATED
 #include "UserInterfaceRetained.h"
+#include "retained/ColorText.h"
 #endif
 #include "ChatWindow.h"
 #include "EditWindow.h"
@@ -604,7 +605,15 @@ bool idUserInterfaceManagerLocal::DispatchApplicationActions( idUserInterface *g
 			};
 			if (!boundary(state.anchor) || !boundary(state.caret)) continue;
 			const auto first = (std::min)(state.anchor,state.caret), last = (std::max)(state.anchor,state.caret);
-			const std::string selection = state.text.substr(first,last-first);
+			std::string selection;
+			if (before.editor.colorEscapes) {
+				const auto parsed = opend3::ui::ParseColoredString(state.text);
+				const std::size_t visFirst = opend3::ui::MapRawToVisibleOffset(parsed,first);
+				const std::size_t visLast = opend3::ui::MapRawToVisibleOffset(parsed,last);
+				selection = opend3::ui::CopyVisibleRange(state.text,visFirst,visLast);
+			} else {
+				selection = state.text.substr(first,last-first);
+			}
 			if (!MakeTextInputCommit(selection,checked,error)) continue;
 			if (request.operation != uiClipboardOperation_t::Copy && request.operation != uiClipboardOperation_t::Cut &&
 				request.operation != uiClipboardOperation_t::Paste) continue;
@@ -959,6 +968,7 @@ void idUserInterfaceManagerLocal::Shutdown() {
 		delete allocations[ allocations.Num() - 1 ];
 	}
 	RetainedUI_Shutdown();
+	UI_RetainedClearDocumentCache();
 	dc.Shutdown();
 }
 
@@ -1850,7 +1860,14 @@ void idUserInterfaceLocal::DrawCursor() {
 	}
 	// Doom 3's arrow and hand are authored for 32 units, as upstream draws them
 	// (openPREY's 15 suited Prey's art).
-	if ( !desktop || desktop->GetFlags() & WIN_MENUGUI ) {
+	const bool menuGui = !desktop || ( desktop->GetFlags() & WIN_MENUGUI ) != 0;
+	// In VR, vrSystem->DrawMenuPointer draws the controller's pointer dot over
+	// menus; suppress the flat arrow cursor so menus never show two cursors at
+	// once. World-surface GUIs (!WIN_MENUGUI) keep their own cursor.
+	if ( menuGui && VR_HasInputFocus() && idKeyInput::LastInputWasController() ) {
+		return;
+	}
+	if ( menuGui ) {
 #if defined(USE_SDL3) && !defined(ID_DEDICATED)
 		// openD3: without input focus the platform drops the window's input and
 		// shows the system pointer, so this cursor would stand still beside it
@@ -2852,4 +2869,13 @@ bool idUserInterfaceLocal::GetMaxTextIndex( const char *windowName, const char *
 	}
 
 	return measureDc->GetMaxTextIndex( text, pixelLimit, textScale, wrapInfo );
+}
+
+bool UI_AdoptNativePresenceThread( void ) {
+	if ( uiManagerLocal.nativeBoundaryActive || uiManagerLocal.textBoundaryActive
+			|| uiManagerLocal.clipboardBoundaryActive || uiManagerLocal.applicationPumpDepth != 0 ) {
+		return false;
+	}
+	uiManagerLocal.nativePresenceThread = std::this_thread::get_id();
+	return true;
 }

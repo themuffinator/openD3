@@ -96,6 +96,12 @@ idCVar				idAsyncNetwork::master1( "net_master1", "", CVAR_SYSTEM | CVAR_ARCHIVE
 idCVar				idAsyncNetwork::master2( "net_master2", "", CVAR_SYSTEM | CVAR_ARCHIVE, "2nd master server address" );
 idCVar				idAsyncNetwork::master3( "net_master3", "", CVAR_SYSTEM | CVAR_ARCHIVE, "3rd master server address" );
 idCVar				idAsyncNetwork::master4( "net_master4", "", CVAR_SYSTEM | CVAR_ARCHIVE, "4th master server address" );
+#if defined( OPEND3 )
+// OPEND3: no default community master is configured yet (roadmap PLAT-05); leave empty so openD3 never contacts Quake 4's master.
+idCVar				idAsyncNetwork::masterCustom( "net_masterCustom", "", CVAR_SYSTEM | CVAR_ARCHIVE, "community master server address, asked for the server list and sent heartbeats like net_master1-4 (empty to disable)" );
+#else
+idCVar				idAsyncNetwork::masterCustom( "net_masterCustom", OPEND3_MASTER_HOST ":" IDNET_MASTER_PORT, CVAR_SYSTEM | CVAR_ARCHIVE, "community master server address, asked for the server list and sent heartbeats like net_master1-4 (empty to disable)" );
+#endif
 idCVar				idAsyncNetwork::LANServer( "net_LANServer", "0", CVAR_SYSTEM | CVAR_BOOL | CVAR_NOCHEAT, "config LAN games only - affects clients and servers" );
 idCVar				idAsyncNetwork::serverReloadEngine( "net_serverReloadEngine", "0", CVAR_SYSTEM | CVAR_INTEGER | CVAR_NOCHEAT, "perform a full reload on next map restart (including flushing referenced pak files) - decreased if > 0" );
 idCVar				idAsyncNetwork::serverAllowServerMod( "net_serverAllowServerMod", "0", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_BOOL | CVAR_NOCHEAT, "allow server-side mods" );
@@ -205,6 +211,7 @@ void idAsyncNetwork::Init( void ) {
 	masters[2].var = &master2;
 	masters[3].var = &master3;
 	masters[4].var = &master4;
+	masters[5].var = &masterCustom;
 
 #ifndef	ID_DEMO_BUILD
 	cmdSystem->AddCommand( "spawnServer", SpawnServer_f, CMD_FL_SYSTEM, "spawns a server", idCmdSystem::ArgCompletion_MapName );
@@ -534,7 +541,10 @@ idAsyncNetwork::AreCheatsEnabled
 ==================
 */
 bool idAsyncNetwork::AreCheatsEnabled( void ) {
-	return allowCheats.GetBool() || svCheats.GetBool();
+	// openD3: watching a multi-view demo is offline: nothing reaches a server, so
+	// the viewer may use the cheat-protected camera and renderer settings
+	// (depth of field, the camera rig) that single-player allows
+	return allowCheats.GetBool() || svCheats.GetBool() || multiViewDemo.IsPlaying();
 }
 
 /*
