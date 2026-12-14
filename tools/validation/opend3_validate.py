@@ -153,9 +153,6 @@ PENDING_TESTS = {
         "one launch plays all 27 maps in about 22 minutes with a window parked off the desktop, "
         "so it is run by hand, not by a profile"
     ),
-    "console_presentation_contract.py": (
-        "roadmap MENU-01: it imports upstream's `tools/ui/retained_keyboard.py`, which builds on `retained_mp_menus.py` and reads Quake 4's `src/game/MultiplayerGame.h`; `baseod3` ships no `guis/console.rui` (upstream's `tools/ui/retained_console.py` writes Quake 4's) and no on-screen keyboard, so the console stays classic. The native `ConsolePresentationTest.cpp` still runs"
-    ),
     "content_pack_release_tests.py": (
         "roadmap PLAT-04: tests the release packager, installer and update archives, which still expect upstream's `pak1.pk4` light-grid pack and GitHub release workflow"
     ),
@@ -880,6 +877,7 @@ def python_checks(root: Path, every_host: bool = False) -> list[tuple[Path, list
         (root / "tools" / "tests" / "apple_mobile_build_contract.py", []),
         (root / "tools" / "tests" / "apple_visionos_contract.py", []),
         (root / "tools" / "tests" / "core09_fast_map_contract.py", []),
+        (root / "tools" / "tests" / "console_presentation_contract.py", []),
         (root / "tools" / "tests" / "keyboard_international_contract.py", []),
         (root / "tools" / "tests" / "renderer_trisurf_ownership.py", []),
         (root / "tools" / "tests" / "renderer_vulkan_state_cache.py", []),

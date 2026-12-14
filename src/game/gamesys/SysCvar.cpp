@@ -278,6 +278,9 @@ idCVar g_fov(						"g_fov",					"90",			CVAR_GAME | CVAR_INTEGER | CVAR_ARCHIVE 
 idCVar g_viewKick(					"g_viewKick",				"1",			CVAR_GAME | CVAR_ARCHIVE | CVAR_FLOAT, "scales weapon recoil and damage view kick (0..1)", 0.0f, 1.0f );
 idCVar g_screenShake(				"g_screenShake",			"1",			CVAR_GAME | CVAR_ARCHIVE | CVAR_FLOAT, "scales sound-driven and environmental camera shake (0..1)", 0.0f, 1.0f );
 idCVar g_inCinematicState(			"g_inCinematicState",		"0",			CVAR_GAME | CVAR_BOOL | CVAR_ROM | CVAR_NOCHEAT, "set by the game while a cinematic camera is active" );
+idCVar g_interpolate(				"g_interpolate",			"1",			CVAR_GAME | CVAR_ARCHIVE | CVAR_BOOL, "interpolate camera, view weapon and moving entities between 60 Hz simulation ticks" );
+idCVar g_missionPlaySeconds(		"g_missionPlaySeconds",		"-1",			CVAR_GAME | CVAR_INTEGER | CVAR_ROM | CVAR_NOCHEAT, "internal: active single-player level playtime in seconds for retained pause screen" );
+idCVar g_totalPlaySeconds(			"g_totalPlaySeconds",		"-1",			CVAR_GAME | CVAR_INTEGER | CVAR_ROM | CVAR_NOCHEAT, "internal: cumulative single-player run playtime in seconds for retained pause screen" );
 idCVar g_skipViewEffects(			"g_skipViewEffects",		"0",			CVAR_GAME | CVAR_BOOL, "skip damage and other view effects" );
 idCVar g_mpWeaponAngleScale(		"g_mpWeaponAngleScale",		"0",			CVAR_GAME | CVAR_FLOAT, "Control the weapon sway in MP" );
 

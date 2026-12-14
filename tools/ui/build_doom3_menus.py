@@ -26,6 +26,7 @@ from doom3_menu_kit import (
     path, picture, render, solid, stroke, token, track, trail, transform, typeface, vector, walk, held, nav_modes, SLIDE, far, pinned,
 )
 
+from doom3_menu_console import console_document
 from doom3_menu_credits import credits_document, mods_panel
 from doom3_menu_death import death_document
 from doom3_menu_demos import demos_document
@@ -62,6 +63,7 @@ OUTPUTS = {
     "keyboard": PAK0 / "guis" / "menu" / "keyboard.rui",
     "demos": PAK0 / "guis" / "menu" / "demos.rui",
     "subtitles": PAK0 / "guis" / "hud" / "subtitles.rui",
+    "console": PAK0 / "guis" / "console.rui",
     "mp_escape": PAK0 / "guis" / "menu" / "mp_escape.rui",
 }
 
@@ -652,6 +654,7 @@ def main() -> int:
                  "loading": loading_document(), "mp_escape": multiplayer_menu_document(),
                  "initialization": initialization_document(), "keyboard": keyboard_document(),
                  "demos": demos_document(), "subtitles": subtitles_document(),
+                 "console": console_document(),
                  "presetcheck": preset_check_document()}
     stale = []
     for name, document in documents.items():

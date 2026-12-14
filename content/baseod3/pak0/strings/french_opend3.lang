@@ -1996,6 +1996,7 @@
 	"#str_233594"	"50%;60%;70%;75%;85%"
 	"#str_233595"	"Skinning GPU"
 	"#str_233596"	"Aperçus de techniques de rendu plus récentes, désactivés par défaut. Ils prennent effet immédiatement, peuvent réduire la fréquence d'images et changer dans les versions futures."
+	"#str_233604"	"CONSOLE"
 	"#str_233605"	"COMPLÉTER"
 	"#str_234117"	"Ray Tracing"
 	"#str_234118"	"Désactivé;Hybride;Path Tracing"
@@ -2080,4 +2081,5 @@
 	"#str_235158"	"Ombres adaptatives"
 	"#str_235159"	"Visée tardive"
 	"#str_235160"	"Faible"
+	"#str_235161"	"Interpolation d'images"
 }

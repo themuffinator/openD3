@@ -2034,6 +2034,7 @@
 	"#str_233594"	"50%;60%;70%;75%;85%"
 	"#str_233595"	"Skinning na GPU"
 	"#str_233596"	"Zapowiedzi nowszych technik renderowania, domyślnie wyłączone. Działają od razu, mogą obniżyć liczbę klatek i zmienić się w kolejnych wersjach."
+	"#str_233604"	"KONSOLA"
 	"#str_233605"	"UZUPEŁNIJ"
 	"#str_234117"	"Ray Tracing"
 	"#str_234118"	"Wyłączony;Hybrydowy;Path Tracing"
@@ -2105,4 +2106,5 @@
 	"#str_235158"	"Adaptacyjne cienie"
 	"#str_235159"	"Późny obrót"
 	"#str_235160"	"Niski"
+	"#str_235161"	"Interpolacja klatek"
 }

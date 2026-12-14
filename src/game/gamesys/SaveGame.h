@@ -92,6 +92,7 @@ private:
 	idFile *				file;
 
 	idList<const idClass *>	objects;
+	bool					stampedPayload;
 
 	void					CallSave_r( const idTypeInfo *cls, const idClass *obj );
 };
@@ -154,6 +155,8 @@ public:
 
 private:
 	int						buildNumber;
+	int						payloadVersion;
+	bool					stampedPayload;
 
 	idFile *				file;
 

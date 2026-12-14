@@ -198,6 +198,10 @@ public:
 	virtual void			Present( void );
 	virtual renderEntity_t *GetRenderEntity( void );
 	virtual int				GetModelDefHandle( void );
+	void					CaptureInterpolationPose( int tickTime );
+	void					ResetInterpolation( void );
+	bool					ApplyInterpolation( float alpha, int nowTime );
+	void					RestoreInterpolation( void );
 	virtual void			SetModel( const char *modelname );
 	void					SetSkin( const idDeclSkin *skin );
 	const idDeclSkin *		GetSkin( void ) const;
@@ -387,6 +391,14 @@ private:
 	signalList_t *			signals;
 
 	int						mpGUIState;							// local cache to avoid systematic SetStateInt
+
+	// openD3 (GAME-01): transient previous-tick render pose for sub-tick
+	// presentation interpolation; never serialized or used by simulation.
+	idVec3					prevInterpOrigin;
+	idMat3					prevInterpAxis;
+	int						prevInterpTime;
+	bool					prevInterpValid;
+	bool					interpApplied;
 
 private:
 	void					FixupLocalizedStrings();

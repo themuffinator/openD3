@@ -10095,7 +10095,11 @@ void idFileSystemLocal::FindMapScreenshot( const char *path, char *buf, int len 
 			WriteFile( buf, data, dlen );
 			delete[] data;
 		} else {
+#if defined( OPEND3 )
+			idStr::Copynz( buf, "guis/assets/blankLevelShot.tga", len );
+#else
 			idStr::Copynz( buf, "gfx/guis/loadscreens/generic.tga", len );
+#endif
 		}
 	}
 }

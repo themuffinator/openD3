@@ -36,6 +36,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "ArenaCampaign.h"
 #include "BuildVersion.h"
 #include "SaveGameReleases.h"
+#include "PresentationClock.h"
 #include "VRSystemLocal.h"
 #if defined( OPEND3 )
 #include "SessionPresetCheck.h"
@@ -3279,7 +3280,11 @@ static void Session_DrawFallbackLoadingScreen() {
 
 	static const char *splashMaterialCandidates[] = {
 		"splashScreen",
+#if defined( OPEND3 )
+		"guis/assets/blankLevelShot",
+#else
 		"gfx/guis/loadscreens/generic",
+#endif
 		"gfx/splashScreen",
 		"gfx/splashscreen"
 	};
@@ -3356,8 +3361,13 @@ static void Session_DrawLevelshotBounds() {
 // the difficulty pages give, Warlord the fifth (the Arena's NIGHTMARE is
 // another ladder's).
 const char *Session_SkillName( int skill ) {
+#if defined( OPEND3 )
+	static const char *skills[] = { "#str_04089", "#str_04091", "#str_04093", "#str_04095" };
+	return common->GetLanguageDict()->GetString( skills[ idMath::ClampInt( 0, 3, skill ) ] );
+#else
 	static const char *skills[] = { "#str_200014", "#str_200015", "#str_200016", "#str_200017", "#str_41117" };
 	return common->GetLanguageDict()->GetString( skills[ idMath::ClampInt( 0, 4, skill ) ] );
+#endif
 }
 
 // The current difficulty's name, as the retained pause and loading screens
@@ -4886,7 +4896,184 @@ idSessionLocal::Stop
 called on errors and game exits
 ===============
 */
+#if defined( OPEND3 )
+static idCVar com_presentationAlpha( "com_presentationAlpha", "1", CVAR_SYSTEM | CVAR_FLOAT | CVAR_ROM | CVAR_NOCHEAT, "internal: sub-tick presentation interpolation phase (0..1)" );
+static opend3::PresentationClock sessionPresentationClock;
+
+struct openD3BanEntry_t {
+	idStr	guid;
+	idStr	name;
+};
+
+static idList<openD3BanEntry_t> openD3BanEntries;
+static bool openD3BanListLoaded = false;
+
+static void OpenD3_LoadBanListIfNeeded( void ) {
+	if ( openD3BanListLoaded || fileSystem == NULL ) {
+		return;
+	}
+	openD3BanListLoaded = true;
+	openD3BanEntries.Clear();
+	idFile *file = fileSystem->OpenFileRead( "bans.cfg", true );
+	if ( file == NULL ) {
+		return;
+	}
+	const int len = file->Length();
+	if ( len > 0 && len < 1024 * 1024 ) {
+		idStr content;
+		content.Fill( ' ', len );
+		file->Read( &content[0], len );
+		int pos = 0;
+		while ( pos < content.Length() ) {
+			int end = content.Find( '\n', pos );
+			if ( end < 0 ) {
+				end = content.Length();
+			}
+			idStr line = content.Mid( pos, end - pos );
+			line.StripTrailing( '\r' );
+			line.StripLeading( ' ' );
+			line.StripTrailing( ' ' );
+			if ( !line.IsEmpty() && line[0] != '#' && line[0] != '/' ) {
+				const int tab = line.Find( '\t' );
+				openD3BanEntry_t entry;
+				if ( tab > 0 ) {
+					entry.guid = line.Left( tab );
+					entry.name = line.Right( line.Length() - tab - 1 );
+				} else {
+					entry.guid = line;
+					entry.name = "Player";
+				}
+				entry.guid.StripLeading( ' ' );
+				entry.guid.StripTrailing( ' ' );
+				entry.name.StripLeading( ' ' );
+				entry.name.StripTrailing( ' ' );
+				if ( entry.name.IsEmpty() ) {
+					entry.name = "Player";
+				}
+				if ( !entry.guid.IsEmpty() ) {
+					openD3BanEntries.Append( entry );
+				}
+			}
+			pos = end + 1;
+		}
+	}
+	fileSystem->CloseFile( file );
+}
+
+static void OpenD3_SaveBanList( void ) {
+	if ( fileSystem == NULL ) {
+		return;
+	}
+	idFile *file = fileSystem->OpenFileWrite( "bans.cfg", "fs_savepath" );
+	if ( file == NULL ) {
+		common->Warning( "Failed to write bans.cfg\n" );
+		return;
+	}
+	for ( int i = 0; i < openD3BanEntries.Num(); ++i ) {
+		idStr line = va( "%s\t%s\n", openD3BanEntries[i].guid.c_str(), openD3BanEntries[i].name.c_str() );
+		file->Write( line.c_str(), line.Length() );
+	}
+	file->Sync();
+	fileSystem->CloseFile( file );
+}
+
+void OpenD3_PopulateBanList( idUserInterface *gui ) {
+	OpenD3_LoadBanListIfNeeded();
+	if ( gui == NULL ) {
+		return;
+	}
+	for ( int i = 0; i < openD3BanEntries.Num(); ++i ) {
+		gui->SetStateString( va( "sa_banList_item_%d", i ),
+			va( "%d:  %s\t%s", i + 1, openD3BanEntries[i].name.c_str(), openD3BanEntries[i].guid.c_str() ) );
+	}
+	gui->DeleteStateVar( va( "sa_banList_item_%d", openD3BanEntries.Num() ) );
+}
+
+void OpenD3_RemoveGuidFromBanList( const char *guid ) {
+	OpenD3_LoadBanListIfNeeded();
+	if ( guid == NULL || guid[0] == '\0' ) {
+		return;
+	}
+	bool removed = false;
+	for ( int i = openD3BanEntries.Num() - 1; i >= 0; --i ) {
+		if ( !idStr::Icmp( openD3BanEntries[i].guid.c_str(), guid ) ) {
+			openD3BanEntries.RemoveIndex( i );
+			removed = true;
+		}
+	}
+	if ( removed ) {
+		OpenD3_SaveBanList();
+	}
+}
+
+static void Session_AddBan_f( const idCmdArgs &args ) {
+	if ( args.Argc() < 2 ) {
+		common->Printf( "usage: addBan <guid> [player name]\n" );
+		return;
+	}
+	OpenD3_LoadBanListIfNeeded();
+	idStr guid = args.Argv( 1 );
+	guid.StripLeading( ' ' );
+	guid.StripTrailing( ' ' );
+	if ( guid.IsEmpty() || guid.Find( '\t' ) >= 0 || guid.Find( '\n' ) >= 0 || guid.Find( '\r' ) >= 0 ) {
+		common->Warning( "addBan: invalid GUID '%s'\n", args.Argv( 1 ) );
+		return;
+	}
+	idStr name = ( args.Argc() >= 3 ) ? args.Args( 2, -1 ) : "Player";
+	name.Replace( "\t", " " );
+	name.Replace( "\r", "" );
+	name.Replace( "\n", " " );
+	name.StripLeading( ' ' );
+	name.StripTrailing( ' ' );
+	if ( name.IsEmpty() ) {
+		name = "Player";
+	}
+	for ( int i = 0; i < openD3BanEntries.Num(); ++i ) {
+		if ( !idStr::Icmp( openD3BanEntries[i].guid.c_str(), guid.c_str() ) ) {
+			openD3BanEntries[i].name = name;
+			OpenD3_SaveBanList();
+			common->Printf( "Updated ban for GUID '%s' (%s)\n", guid.c_str(), name.c_str() );
+			return;
+		}
+	}
+	openD3BanEntry_t entry;
+	entry.guid = guid;
+	entry.name = name;
+	openD3BanEntries.Append( entry );
+	OpenD3_SaveBanList();
+	common->Printf( "Banned GUID '%s' (%s)\n", guid.c_str(), name.c_str() );
+}
+
+static void Session_RemoveBan_f( const idCmdArgs &args ) {
+	if ( args.Argc() < 2 ) {
+		common->Printf( "usage: removeBan <guid>\n" );
+		return;
+	}
+	OpenD3_LoadBanListIfNeeded();
+	const int before = openD3BanEntries.Num();
+	OpenD3_RemoveGuidFromBanList( args.Argv( 1 ) );
+	if ( openD3BanEntries.Num() < before ) {
+		common->Printf( "Removed ban for GUID '%s'\n", args.Argv( 1 ) );
+	} else {
+		common->Printf( "GUID '%s' was not found in the ban list\n", args.Argv( 1 ) );
+	}
+}
+
+static void Session_ListBans_f( const idCmdArgs &args ) {
+	(void)args;
+	OpenD3_LoadBanListIfNeeded();
+	common->Printf( "Banned GUIDs (%d):\n", openD3BanEntries.Num() );
+	for ( int i = 0; i < openD3BanEntries.Num(); ++i ) {
+		common->Printf( "  %d: %s (%s)\n", i + 1, openD3BanEntries[i].name.c_str(), openD3BanEntries[i].guid.c_str() );
+	}
+}
+#endif
+
 void idSessionLocal::Stop() {
+#if defined( OPEND3 )
+	sessionPresentationClock.Reset();
+	com_presentationAlpha.SetFloat( 1.0f );
+#endif
 	StopInternal( false, false );
 }
 
@@ -7130,6 +7317,10 @@ Leaves the existing userinfo and serverinfo
 ===============
 */
 void idSessionLocal::MoveToNewMap( const char *mapName ) {
+#if defined( OPEND3 )
+	sessionPresentationClock.Reset();
+	com_presentationAlpha.SetFloat( 1.0f );
+#endif
 	idStr normalizedMapName;
 	idStr embeddedEntityFilter;
 	// Preserve filters already chosen by map/devmap/session-command callers.
@@ -8662,7 +8853,11 @@ void idSessionLocal::PublishCampaignChapters( idUserInterface *gui, int select )
 	}
 	const bool open = ( reached & ( 1 << chosen ) ) != 0;
 	const bool saved = open && saves[chosen].Length() > 0;
+#if defined( OPEND3 )
+	const idStr shot = open ? RetainedPauseShot( chapters[chosen].map, chapters[chosen].entityFilter ) : idStr( "guis/assets/blankLevelShot" );
+#else
 	const idStr shot = open ? RetainedPauseShot( chapters[chosen].map, chapters[chosen].entityFilter ) : idStr( "gfx/guis/loadscreens/generic" );
+#endif
 	const char *fresh = gui->State().FindKey( "skill" ) != NULL ? SESSION_CHAPTER_DETAIL_FRESH : SESSION_CHAPTER_DETAIL_FRESH_CURRENT;
 	const char *detail = language->GetString( !open ? SESSION_CHAPTER_DETAIL_LOCKED : saved ? SESSION_CHAPTER_DETAIL_SAVED : fresh );
 	if ( retained ) {
@@ -10317,7 +10512,11 @@ bool idSessionLocal::SaveGame( const char *saveName, saveType_t saveType ) {
 	Session_EscapeSaveDescription( escapedSlotName );
 
 	idStr mapDisplayName = mapName;
+#if defined( OPEND3 )
+	idStr saveImage = "guis/assets/blankLevelShot";
+#else
 	idStr saveImage = "gfx/guis/loadscreens/generic";
+#endif
 	idDict mapDeclDict;
 	const char *entityFilter = mapSpawnData.serverInfo.GetString( "si_entityFilter", "" );
 	const idDict *mapDef = Session_GetMapDeclDict( mapName, entityFilter, mapDeclDict ) ? &mapDeclDict : NULL;
@@ -12129,6 +12328,16 @@ void idSessionLocal::Draw() {
 		// normal drawing for both single and multi player
 		if ( !com_skipGameDraw.GetBool() && GetLocalClientNum() >= 0 ) {
 #if defined( OPEND3 )
+			{
+				const double ticksPerSec = Sys_ClockTicksPerSecond();
+				const double nowMs = ( ticksPerSec > 0.0 )
+					? ( Sys_GetClockTicks() * 1000.0 / ticksPerSec )
+					: static_cast<double>( Sys_Milliseconds() );
+				const bool frozen = ( guiActive != NULL || readDemo != NULL || com_skipGameDraw.GetBool() ||
+					( cvarSystem != NULL && cvarSystem->GetCVarBool( "g_stopTime" ) ) );
+				const float phase = sessionPresentationClock.Phase( latchedTicNumber * USERCMD_MSEC, USERCMD_MSEC, USERCMD_HZ, nowMs, frozen );
+				com_presentationAlpha.SetFloat( phase );
+			}
 			float presYaw = 0.0f;
 			float presPitch = 0.0f;
 			const bool presValid = ( usercmdGen != NULL ) && usercmdGen->GetPresentationViewAngles( presYaw, presPitch );
@@ -12905,6 +13114,11 @@ void idSessionLocal::Init() {
 	cmdSystem->AddCommand( "publishSI", Session_PublishSI_f, CMD_FL_SYSTEM, "internal - publish the named serverinfo cvars only: publishSI <cvar> [cvar...]" );
 
 	cmdSystem->AddCommand( "hitch", Session_Hitch_f, CMD_FL_SYSTEM|CMD_FL_CHEAT, "hitches the game" );
+#if defined( OPEND3 )
+	cmdSystem->AddCommand( "addBan", Session_AddBan_f, CMD_FL_SYSTEM, "adds a GUID to the server ban list (bans.cfg): addBan <guid> [name]" );
+	cmdSystem->AddCommand( "removeBan", Session_RemoveBan_f, CMD_FL_SYSTEM, "removes a GUID from the server ban list (bans.cfg): removeBan <guid>" );
+	cmdSystem->AddCommand( "listBans", Session_ListBans_f, CMD_FL_SYSTEM, "lists GUIDs in the server ban list (bans.cfg)" );
+#endif
 
 #ifndef ID_DEDICATED
 	// A rejected recoverable restart can leave no device until the next safe

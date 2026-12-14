@@ -1987,6 +1987,7 @@
 	"#str_233594"	"50%;60%;70%;75%;85%"
 	"#str_233595"	"GPU ile skinning"
 	"#str_233596"	"Daha yeni işleme tekniklerinin ön izlemeleri, varsayılan olarak kapalı. Hemen uygulanır, kare hızını düşürebilir ve sonraki sürümlerde değişebilir."
+	"#str_233604"	"KONSOL"
 	"#str_233605"	"TAMAMLA"
 	"#str_234117"	"Işın İzleme"
 	"#str_234118"	"Kapalı;Hibrit;Yol İzleme"
@@ -2071,4 +2072,5 @@
 	"#str_235158"	"Uyarlamalı Gölgeler"
 	"#str_235159"	"Gecikmesiz Bakış"
 	"#str_235160"	"Düşük"
+	"#str_235161"	"Kare Enterpolasyonu"
 }

@@ -1996,6 +1996,7 @@
 	"#str_233594"	"50%;60%;70%;75%;85%"
 	"#str_233595"	"Skinning su GPU"
 	"#str_233596"	"Anteprime di tecniche di rendering più recenti, disattivate di base. Hanno effetto subito, possono ridurre il frame rate e cambiare nelle versioni future."
+	"#str_233604"	"CONSOLE"
 	"#str_233605"	"COMPLETA"
 	"#str_234117"	"Ray Tracing"
 	"#str_234118"	"Disattivato;Ibrido;Path Tracing"
@@ -2080,4 +2081,5 @@
 	"#str_235158"	"Ombre adattive"
 	"#str_235159"	"Mira ritardata"
 	"#str_235160"	"Basso"
+	"#str_235161"	"Interpolazione fotogrammi"
 }

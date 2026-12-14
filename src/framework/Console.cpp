@@ -5360,7 +5360,11 @@ text; black, which cannot show on the panel, is a dark grey.
 */
 static int Con_RetainedColour( int index ) {
 	if ( index == idStr::ColorIndex( C_COLOR_CONSOLE ) ) {
+#if defined( OPEND3 )
+		return 0xCBE6F5;
+#else
 		return 0xDCD6C4;
+#endif
 	}
 	if ( index == idStr::ColorIndex( C_COLOR_BLACK ) || index == 0 ) {
 		return 0x5C5C5C;

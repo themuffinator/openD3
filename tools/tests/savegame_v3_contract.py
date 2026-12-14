@@ -6,10 +6,12 @@ staged save files and the load page's preview fit. The source contracts check
 the engine's side: Session.cpp's payload constants and wire ABI stamps, the size
 cap before every CRC scan, durable writes and the payload as the last commit.
 
-Doom 3's game library writes its original unstamped payload (docs/dev/doom3-rebase.md,
-open item 2). Upstream's game-side decoders for its own releases' payloads (the
-v0.10 class frames, liquid-field thresholds, release snapshots, GUI layout
-revisions) and Quake 4's mainmenu.gui are therefore not checked here.
+Both Doom 3 (`src/game/`) and Resurrection of Evil (`src/d3xp/`) now write the
+stamped v5 header (`OQ4S`) and trailing 5-int footer (`OQ4F`) while retaining
+unstamped legacy fallback restore. Upstream's game-side decoders for Quake 4's
+own releases' payloads (the v0.10 class frames, liquid-field thresholds,
+release snapshots, GUI layout revisions) and Quake 4's mainmenu.gui are
+therefore not checked here.
 """
 
 from __future__ import annotations
@@ -282,8 +284,21 @@ def validate_source_contracts() -> None:
     engine_file_cpp = read(ROOT / "src/framework/File.cpp")
     releases_h = read(ROOT / "src/framework/SaveGameReleases.h")
 
-    # The engine's stamped-payload reader: v5 (portable encodings) is current and
-    # v3 keeps its bounded reader. Doom 3's game writes neither (see above).
+    # The engine's stamped-payload reader and both Doom 3 game libraries write
+    # the stamped v5 header (OQ4S) and 5-int footer (OQ4F).
+    for game_save_rel in ("src/game/gamesys/SaveGame.cpp", "src/d3xp/gamesys/SaveGame.cpp"):
+        game_save = read(ROOT / game_save_rel)
+        for token in (
+            "OPEND3_SAVEGAME_COMPATIBILITY_MAGIC",
+            "OPEND3_SAVEGAME_PORTABLE_VERSION",
+            "OPEND3_SAVEGAME_COMPAT_SOURCE_HASH",
+            "OPEND3_SAVEGAME_COMPAT_SOURCE_FILE_COUNT",
+            "openD3_SaveGamePortableWireABI( SaveGame_GetWireABI() )",
+            "OPEND3_SAVEGAME_FOOTER_MAGIC",
+            "OPEND3_SAVEGAME_FOOTER_VERSION",
+            "openD3_SaveGameReadLayoutBuild(",
+        ):
+            require(game_save, token, f"{game_save_rel} stamped savegame contract")
     if constant(session, "SESSION_OPEND3_SAVEGAME_COMPATIBILITY_VERSION") != 5:
         raise AssertionError("Engine writer must use the v5 portable payload")
     if constant(session, "SESSION_OPEND3_SAVEGAME_TYPED_COMPATIBILITY_VERSION") != 3:

@@ -31,8 +31,84 @@ If you have questions concerning this license or the applicable additional terms
 
 #include "../Game_local.h"
 #include "../../framework/BuildVersion.h"
+#include "../../framework/SaveGameReleases.h"
+#if __has_include( "opend3_savegame_compat_generated.h" )
+#include "opend3_savegame_compat_generated.h"
+#endif
+#ifndef OPEND3_SAVEGAME_COMPAT_SOURCE_HASH
+#define OPEND3_SAVEGAME_COMPAT_SOURCE_HASH "unknown"
+#endif
+#ifndef OPEND3_SAVEGAME_COMPAT_SOURCE_FILE_COUNT
+#define OPEND3_SAVEGAME_COMPAT_SOURCE_FILE_COUNT -1
+#endif
 
 #include "TypeInfo.h"
+
+namespace {
+
+const int OPEND3_SAVEGAME_COMPATIBILITY_MAGIC = 'O' | ( 'Q' << 8 ) | ( '4' << 16 ) | ( 'S' << 24 );
+const int OPEND3_SAVEGAME_TYPED_COMPATIBILITY_VERSION = 3;
+const int OPEND3_SAVEGAME_FOOTER_MAGIC = 'O' | ( 'Q' << 8 ) | ( '4' << 16 ) | ( 'F' << 24 );
+const int OPEND3_SAVEGAME_FOOTER_VERSION = 1;
+const int OPEND3_SAVEGAME_SOURCE_STAMP_MAX_BYTES = 128;
+const int OPEND3_SAVEGAME_ABI_STAMP_MAX_BYTES = 96;
+
+const char *SaveGame_GetWireABI( void ) {
+#if defined( _WIN32 )
+	#define GAME_SAVEGAME_ABI_OS "windows"
+	#define GAME_SAVEGAME_ABI_COMPILER "msvcabi"
+#elif defined( __APPLE__ )
+	#define GAME_SAVEGAME_ABI_OS "macos"
+	#define GAME_SAVEGAME_ABI_COMPILER "itaniumabi"
+#elif defined( __linux__ )
+	#define GAME_SAVEGAME_ABI_OS "linux"
+	#define GAME_SAVEGAME_ABI_COMPILER "itaniumabi"
+#else
+	#define GAME_SAVEGAME_ABI_OS "unknownos"
+	#define GAME_SAVEGAME_ABI_COMPILER "unknownabi"
+#endif
+
+#if defined( _M_X64 ) || defined( __x86_64__ )
+	#define GAME_SAVEGAME_ABI_ARCH "x64"
+#elif defined( _M_ARM64 ) || defined( __aarch64__ )
+	#define GAME_SAVEGAME_ABI_ARCH "arm64"
+#elif defined( _M_IX86 ) || defined( __i386__ )
+	#define GAME_SAVEGAME_ABI_ARCH "x86"
+#elif defined( _M_ARM ) || defined( __arm__ )
+	#define GAME_SAVEGAME_ABI_ARCH "arm32"
+#else
+	#define GAME_SAVEGAME_ABI_ARCH "unknownarch"
+#endif
+
+#if defined( __BYTE_ORDER__ ) && defined( __ORDER_BIG_ENDIAN__ ) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+	#define GAME_SAVEGAME_ABI_ENDIAN "be"
+#else
+	#define GAME_SAVEGAME_ABI_ENDIAN "le"
+#endif
+
+	return GAME_SAVEGAME_ABI_OS "-" GAME_SAVEGAME_ABI_COMPILER "-" GAME_SAVEGAME_ABI_ARCH "-" GAME_SAVEGAME_ABI_ENDIAN "-raw1";
+
+#undef GAME_SAVEGAME_ABI_ENDIAN
+#undef GAME_SAVEGAME_ABI_ARCH
+#undef GAME_SAVEGAME_ABI_COMPILER
+#undef GAME_SAVEGAME_ABI_OS
+}
+
+bool SaveGame_ReadStampedString( idFile *file, idStr &out, int maxLength ) {
+	int len = 0;
+	if ( file->ReadInt( len ) != sizeof( len ) || len < 0 || len > maxLength ) {
+		out.Clear();
+		return false;
+	}
+	out.Fill( ' ', len );
+	if ( len > 0 && file->Read( &out[0], len ) != len ) {
+		out.Clear();
+		return false;
+	}
+	return true;
+}
+
+} // namespace
 
 /*
 Save game related helper classes.
@@ -69,6 +145,7 @@ idSaveGame::idSaveGame()
 idSaveGame::idSaveGame( idFile *savefile ) {
 
 	file = savefile;
+	stampedPayload = false;
 
 	// Put NULL at the start of the list so we can skip over it.
 	objects.Clear();
@@ -93,6 +170,8 @@ idSaveGame::Close
 */
 void idSaveGame::Close( void ) {
 	int i;
+	const int savedObjectCount = ( objects.Num() > 0 ) ? ( objects.Num() - 1 ) : 0;
+	int savedSyncCount = 0;
 
 	WriteSoundCommands();
 
@@ -101,6 +180,16 @@ void idSaveGame::Close( void ) {
 
 	for( i = 1; i < objects.Num(); i++ ) {
 		CallSave_r( objects[ i ]->GetType(), objects[ i ] );
+		savedSyncCount++;
+	}
+
+	if ( stampedPayload ) {
+		const int footerOffset = file->Tell();
+		file->WriteInt( OPEND3_SAVEGAME_FOOTER_MAGIC );
+		file->WriteInt( OPEND3_SAVEGAME_FOOTER_VERSION );
+		file->WriteInt( footerOffset );
+		file->WriteInt( savedObjectCount );
+		file->WriteInt( savedSyncCount );
 	}
 
 	objects.Clear();
@@ -766,7 +855,13 @@ idSaveGame::WriteBuildNumber
 ======================
 */
 void idSaveGame::WriteBuildNumber( const int value ) {
-	file->WriteInt( BUILD_NUMBER );
+	file->WriteInt( OPEND3_SAVEGAME_COMPATIBILITY_MAGIC );
+	file->WriteInt( OPEND3_SAVEGAME_PORTABLE_VERSION );
+	file->WriteInt( value );
+	WriteString( OPEND3_SAVEGAME_COMPAT_SOURCE_HASH );
+	file->WriteInt( OPEND3_SAVEGAME_COMPAT_SOURCE_FILE_COUNT );
+	WriteString( openD3_SaveGamePortableWireABI( SaveGame_GetWireABI() ) );
+	stampedPayload = true;
 }
 
 /***********************************************************************
@@ -782,6 +877,9 @@ idRestoreGame::RestoreGame
 */
 idRestoreGame::idRestoreGame( idFile *savefile ) {
 	file = savefile;
+	buildNumber = 0;
+	payloadVersion = 0;
+	stampedPayload = false;
 	numRestoresBegun = 1;
 	objectsRestored = false;
 }
@@ -838,11 +936,39 @@ void idRestoreGame::RestoreObjects( void ) {
 	idClipModel::RestoreTraceModels( this );
 
 	// restore all the objects
+	int restoredSyncCount = 0;
 	for( i = 1; i < objects.Num(); i++ ) {
 		numRestoresBegun = i + 1;
 		CallRestore_r( objects[ i ]->GetType(), objects[ i ] );
+		restoredSyncCount++;
 	}
 	objectsRestored = true;
+
+	if ( stampedPayload ) {
+		const int expectedFooterOffset = file->Tell();
+		const int expectedObjectCount = ( objects.Num() > 0 ) ? ( objects.Num() - 1 ) : 0;
+		int footerMarker = 0;
+		int footerVersion = 0;
+		int savedFooterOffset = 0;
+		int savedObjectCount = 0;
+		int savedSyncCount = 0;
+		if ( file->ReadInt( footerMarker ) != sizeof( footerMarker ) ||
+			 file->ReadInt( footerVersion ) != sizeof( footerVersion ) ||
+			 file->ReadInt( savedFooterOffset ) != sizeof( savedFooterOffset ) ||
+			 file->ReadInt( savedObjectCount ) != sizeof( savedObjectCount ) ||
+			 file->ReadInt( savedSyncCount ) != sizeof( savedSyncCount ) ) {
+			Error( "idRestoreGame::RestoreObjects: truncated savegame footer at offset %d", expectedFooterOffset );
+		}
+		if ( footerMarker != OPEND3_SAVEGAME_FOOTER_MAGIC ||
+			 footerVersion != OPEND3_SAVEGAME_FOOTER_VERSION ||
+			 savedFooterOffset != expectedFooterOffset ||
+			 savedObjectCount != expectedObjectCount ||
+			 savedSyncCount != restoredSyncCount ) {
+			Error( "idRestoreGame::RestoreObjects: savegame footer mismatch (marker 0x%08x, version %d, offset %d/%d, objects %d/%d, sync %d/%d)",
+				footerMarker, footerVersion, savedFooterOffset, expectedFooterOffset,
+				savedObjectCount, expectedObjectCount, savedSyncCount, restoredSyncCount );
+		}
+	}
 
 	// regenerate render entities and render lights because are not saved
 	for( i = 1; i < objects.Num(); i++ ) {
@@ -1584,7 +1710,57 @@ idRestoreGame::ReadBuildNumber
 =====================
 */
 void idRestoreGame::ReadBuildNumber( void ) {
-	file->ReadInt( buildNumber );
+	int marker = 0;
+	if ( file->ReadInt( marker ) != sizeof( marker ) ) {
+		Error( "idRestoreGame::ReadBuildNumber: truncated savegame header" );
+	}
+
+	if ( marker != OPEND3_SAVEGAME_COMPATIBILITY_MAGIC ) {
+		stampedPayload = false;
+		payloadVersion = 0;
+		buildNumber = marker;
+		return;
+	}
+
+	stampedPayload = true;
+	int payloadBuild = 0;
+	idStr payloadSourceStamp;
+	int payloadSourceFileCount = 0;
+	idStr payloadWireABI;
+
+	if ( file->ReadInt( payloadVersion ) != sizeof( payloadVersion ) ||
+		 file->ReadInt( payloadBuild ) != sizeof( payloadBuild ) ||
+		 !SaveGame_ReadStampedString( file, payloadSourceStamp, OPEND3_SAVEGAME_SOURCE_STAMP_MAX_BYTES ) ||
+		 file->ReadInt( payloadSourceFileCount ) != sizeof( payloadSourceFileCount ) ) {
+		Error( "idRestoreGame::ReadBuildNumber: truncated stamped savegame header" );
+	}
+
+	if ( payloadVersion < OPEND3_SAVEGAME_V2_VERSION || payloadVersion > OPEND3_SAVEGAME_PORTABLE_VERSION ) {
+		Error( "idRestoreGame::ReadBuildNumber: unsupported savegame payload version %d", payloadVersion );
+	}
+
+	if ( payloadVersion >= OPEND3_SAVEGAME_TYPED_COMPATIBILITY_VERSION ) {
+		if ( !SaveGame_ReadStampedString( file, payloadWireABI, OPEND3_SAVEGAME_ABI_STAMP_MAX_BYTES ) ) {
+			Error( "idRestoreGame::ReadBuildNumber: truncated savegame wire ABI stamp" );
+		}
+	} else {
+		payloadWireABI = OPEND3_SAVEGAME_V2_WIRE_ABI;
+	}
+
+	if ( payloadSourceStamp.IsEmpty() || payloadSourceFileCount < 0 ) {
+		Error( "idRestoreGame::ReadBuildNumber: invalid savegame source stamp metadata" );
+	}
+
+	const char *expectedWireABI = ( payloadVersion >= OPEND3_SAVEGAME_PORTABLE_VERSION ) ?
+		openD3_SaveGamePortableWireABI( SaveGame_GetWireABI() ) : SaveGame_GetWireABI();
+	if ( payloadWireABI.Icmp( expectedWireABI ) != 0 ) {
+		Error( "idRestoreGame::ReadBuildNumber: incompatible savegame wire ABI '%s' (expected '%s')",
+			payloadWireABI.c_str(), expectedWireABI );
+	}
+
+	buildNumber = openD3_SaveGameReadLayoutBuild( payloadVersion, payloadBuild,
+		payloadSourceStamp.c_str(), payloadSourceFileCount,
+		BUILD_NUMBER, OPEND3_SAVEGAME_COMPAT_SOURCE_HASH, OPEND3_SAVEGAME_COMPAT_SOURCE_FILE_COUNT );
 }
 
 /*

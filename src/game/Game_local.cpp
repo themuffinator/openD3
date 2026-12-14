@@ -195,6 +195,9 @@ void idGameLocal::Clear( void ) {
 	editEntities = NULL;
 	entityHash.Clear( 1024, MAX_GENTITIES );
 	inCinematic = false;
+	missionPlayMsec = 0;
+	totalPlayBaseSeconds = 0;
+	lastPublishedMissionSec = -1;
 	cinematicSkipTime = 0;
 	cinematicStopTime = 0;
 	cinematicMaxSkipTime = 0;
@@ -600,6 +603,11 @@ const idDict &idGameLocal::GetPersistentPlayerInfo( int clientNum ) {
 	ent = entities[ clientNum ];
 	if ( ent && ent->IsType( idPlayer::Type ) ) {
 		static_cast<idPlayer *>(ent)->SavePersistantInfo();
+	}
+	if ( clientNum == 0 && !isMultiplayer ) {
+		const int missionSec = Max( 0, missionPlayMsec / 1000 );
+		persistentPlayerInfo[ clientNum ].SetInt( "opend3_missionPlaySeconds", missionSec );
+		persistentPlayerInfo[ clientNum ].SetInt( "opend3_totalPlaySeconds", totalPlayBaseSeconds + missionSec );
 	}
 
 	return persistentPlayerInfo[ clientNum ];
@@ -1207,6 +1215,15 @@ void idGameLocal::InitFromNewMap( const char *mapName, idRenderWorld *renderWorl
 
 	gamestate = GAMESTATE_ACTIVE;
 
+	// openD3 (GAME-04): initialize SP playtime feed for retained pause screen
+	missionPlayMsec = 0;
+	totalPlayBaseSeconds = ( !isMultiplayer ) ? Max( 0, persistentPlayerInfo[ 0 ].GetInt( "opend3_totalPlaySeconds", "0" ) ) : 0;
+	lastPublishedMissionSec = -1;
+	if ( cvarSystem != NULL ) {
+		g_missionPlaySeconds.SetInteger( isMultiplayer ? -1 : 0 );
+		g_totalPlaySeconds.SetInteger( isMultiplayer ? -1 : totalPlayBaseSeconds );
+	}
+
 	// openD3: the playthrough helpers' map-start config
 	OpenD3_NoteMapStart( false );
 
@@ -1449,6 +1466,28 @@ bool idGameLocal::RestoreSaveGame( idRestoreGame &savegame, const char *mapName 
 
 	gamestate = GAMESTATE_ACTIVE;
 
+	// openD3 (GAME-04): restore SP playtime feed from persistentPlayerInfo
+	if ( !isMultiplayer ) {
+		const int savedMission = persistentPlayerInfo[ 0 ].GetInt( "opend3_missionPlaySeconds", "-1" );
+		missionPlayMsec = ( savedMission >= 0 ) ? ( savedMission * 1000 ) : Max( 0, time );
+		const int missionSec = missionPlayMsec / 1000;
+		const int savedTotal = persistentPlayerInfo[ 0 ].GetInt( "opend3_totalPlaySeconds", "-1" );
+		totalPlayBaseSeconds = ( savedTotal >= 0 ) ? Max( 0, savedTotal - missionSec ) : 0;
+		lastPublishedMissionSec = missionSec;
+		if ( cvarSystem != NULL ) {
+			g_missionPlaySeconds.SetInteger( missionSec );
+			g_totalPlaySeconds.SetInteger( totalPlayBaseSeconds + missionSec );
+		}
+	} else {
+		missionPlayMsec = 0;
+		totalPlayBaseSeconds = 0;
+		lastPublishedMissionSec = -1;
+		if ( cvarSystem != NULL ) {
+			g_missionPlaySeconds.SetInteger( -1 );
+			g_totalPlaySeconds.SetInteger( -1 );
+		}
+	}
+
 	// openD3: the playthrough helpers' map-start config
 	OpenD3_NoteMapStart( true );
 
@@ -1557,6 +1596,13 @@ void idGameLocal::MapShutdown( void ) {
 			cvarSystem->SetCVarFloat( "in_aimAssistYaw", 0.0f );
 			cvarSystem->SetCVarFloat( "in_aimAssistPitch", 0.0f );
 		}
+	}
+	missionPlayMsec = 0;
+	totalPlayBaseSeconds = 0;
+	lastPublishedMissionSec = -1;
+	if ( cvarSystem != NULL ) {
+		g_missionPlaySeconds.SetInteger( -1 );
+		g_totalPlaySeconds.SetInteger( -1 );
 	}
 
 	MapClear( true );
@@ -2275,6 +2321,29 @@ gameReturn_t idGameLocal::RunFrame( const usercmd_t *clientCmds ) {
 		previousTime = time;
 		time += msec;
 		realClientTime = time;
+
+		// openD3 (GAME-01): capture pre-tick poses for high-FPS presentation interpolation
+		if ( g_interpolate.GetBool() ) {
+			if ( player != NULL && previousTime > 0 ) {
+				player->CaptureInterpolationView( previousTime );
+			}
+			for ( ent = activeEntities.Next(); ent != NULL; ent = ent->activeNode.Next() ) {
+				ent->CaptureInterpolationPose( previousTime );
+			}
+		}
+
+		// openD3 (GAME-04): track SP playtime for retained pause screen
+		if ( !isMultiplayer && gamestate == GAMESTATE_ACTIVE ) {
+			missionPlayMsec += msec;
+			const int missionSec = missionPlayMsec / 1000;
+			if ( missionSec != lastPublishedMissionSec ) {
+				lastPublishedMissionSec = missionSec;
+				if ( cvarSystem != NULL ) {
+					g_missionPlaySeconds.SetInteger( missionSec );
+					g_totalPlaySeconds.SetInteger( totalPlayBaseSeconds + missionSec );
+				}
+			}
+		}
 
 #ifdef GAME_DLL
 		// allow changing SIMD usage on the fly

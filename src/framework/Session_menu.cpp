@@ -4348,10 +4348,11 @@ void idSessionLocal::SetSaveGameGuiVars( void ) {
 	guiActive->SetStateString( "loadgame_sel_0", "-1" );
 #if defined( OPEND3 )
 	guiActive->SetStateString( "loadgame_shot", "guis/assets/blankLevelShot" );
+	const idMaterial *defaultPreview = declManager->FindMaterial( "guis/assets/blankLevelShot" );
 #else
 	guiActive->SetStateString( "loadgame_shot", "gfx/guis/loadscreens/generic" );
-#endif
 	const idMaterial *defaultPreview = declManager->FindMaterial( "gfx/guis/loadscreens/generic" );
+#endif
 	if ( defaultPreview != NULL ) {
 		defaultPreview->SetSort( SS_GUI );
 	}

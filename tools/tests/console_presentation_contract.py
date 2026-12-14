@@ -2,7 +2,7 @@
 """Pin the pull-down console's retained presentation to its document.
 
 The console (src/framework/Console.cpp) keeps its model and input and
-publishes what shows into guis/console.rui, which tools/ui/retained_console.py
+publishes what shows into guis/console.rui, which tools/ui/doom3_menu_console.py
 generates; the on-screen keyboard (guis/menu/keyboard.rui) types into it with
 a row of console keys. tools/tests/native/ConsolePresentationTest.cpp runs the
 rules in src/framework/ConsolePresentation.h. This contract keeps the three in
@@ -69,8 +69,8 @@ def nodes(root: dict) -> set[str]:
 
 
 def main() -> int:
-    import retained_console as panel
-    import retained_keyboard as keyboard
+    import doom3_menu_console as panel
+    import doom3_menu_keyboard as keyboard
 
     header = read("src/framework/ConsolePresentation.h")
     console = read("src/framework/Console.cpp")
@@ -91,7 +91,7 @@ def main() -> int:
              "RETAINED_COMPLETION_DEFAULT_X": panel.COMP_DEFAULT_X,
              "RETAINED_RULER": panel.RULER}
     for name, value in pairs.items():
-        require(constant(name) == float(value), f"{name} is {constant(name)} in C++ and {value} in retained_console.py")
+        require(constant(name) == float(value), f"{name} is {constant(name)} in C++ and {value} in doom3_menu_console.py")
     require(re.search(r"#define\s+NUM_CON_TIMES\s+(\d+)", console).group(1) == str(panel.NOTIFY_ROWS),
             "the panel's notify slots are the console's NUM_CON_TIMES")
     require(re.search(r"#define CON_COMPLETION_MAX_VISIBLE\s+(\d+)", console).group(1) == str(panel.COMPLETION_ROWS),

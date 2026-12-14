@@ -1300,6 +1300,76 @@ run a map.
     haptics, interactive `demosPlay` playback controls overlay, community Doom 3
     caption packs, full Doom 3 `performance_suite.py` scenarios/budgets, and
     Resurrection of Evil gameplay maps.
+- **2026-12-14, Round 4 parity pass (Retained Doom 3 Console, Stamped Cross-Build
+  Savegames, High-FPS Presentation Interpolation, Pause Playtime Feed, Server
+  Ban List, and `QA-04` polish):**
+  - Retained Doom 3 pull-down console (`guis/console.rui`, `MENU-08`, 20th
+    generated Doom 3 retained document): created `tools/ui/doom3_menu_console.py`
+    generating `content/baseod3/pak0/guis/console.rui` in Doom 3's UAC
+    obsidian-slate and cyan palette using Doom 3's shipped fonts (`an`, `bank`,
+    `english`), added localized `#str_233604` (`CONSOLE`) across all 12
+    `*_opend3.lang` tables, tuned `Con_RetainedColour` (`C_COLOR_CONSOLE` =
+    `0xCBE6F5`) under `OPEND3` in `src/framework/Console.cpp`, adapted
+    `tools/tests/console_presentation_contract.py` to Doom 3's
+    `doom3_menu_console` and `doom3_menu_keyboard` generators, and promoted it
+    to passing in `opend3_validate.py` (`401` checks, `16` pending). Verified
+    live on both OpenGL and Vulkan at 1280x720 over the main menu and
+    `game/alphalabs1` with active autocomplete popups, cyan match highlights,
+    modified-CVar amber values, and metadata footers.
+  - Stamped, versioned, checksummed cross-build savegames (`GAME-02`, open item
+    2): implemented clean original GPLv3 stamped v5 headers (`OQ4S`,
+    `OPEND3_SAVEGAME_PORTABLE_VERSION` = 5, `BUILD_NUMBER`, source hash/count,
+    host wire ABI) and 5-int trailing footers (`OQ4F`, version 1, exact byte
+    offset, object count, sync count) in `SaveGame.h` / `SaveGame.cpp` across
+    both `src/game/` and `src/d3xp/`, retaining legacy unstamped `BUILD_NUMBER`
+    restore fallback and strengthening `tools/tests/savegame_v3_contract.py`.
+    Verified live on `game/alphalabs1` on both OpenGL and Vulkan: inspected the
+    binary `OQ4S` / `OQ4F` / `OQ4I` layout (2494 objects/syncs, `windows-msvcabi-x64-le-raw1`),
+    loaded `r4_stamped.save` directly, patched a clone's `payloadBuild` to
+    `BUILD_NUMBER - 5` with recomputed CRC-32 (`r4_crossbuild.save`) and
+    verified clean cross-build restore, and flipped one payload byte
+    (`r4_corrupt.save`) and verified refusal before map teardown
+    (`failed its integrity check`).
+  - High-framerate presentation interpolation (`GAME-01`): wired
+    `opend3::PresentationClock` in `src/framework/Session.cpp` right before
+    `game->Draw()` to publish fractional sub-tick `com_presentationAlpha`
+    (`0..1`, frozen on menus/demos/`g_stopTime`), added archived `g_interpolate`
+    (default `1`, allowlisted in `UserInterfaceRetained.cpp`, exposed as
+    `Frame Interpolation` `#str_235161` on `GAME OPTIONS -> GAMEPLAY`), and
+    interpolated camera origin/axis (`idVec3::Lerp` + `idQuat::Slerp`), view
+    weapon, and moving active world entities (using a stack-local
+    `renderEntity_t` copy with `< 128`-unit teleport guard so authoritative
+    simulation/save/demo/MP state is never mutated) in `Entity.h/.cpp`,
+    `Player.h/.cpp`, `Game_local.cpp`, and `PlayerView.cpp` across both
+    `src/game/` and `src/d3xp/`. Verified live at `com_maxfps 144` with Late
+    Look on `game/alphalabs1` on both OpenGL (`com_presentationAlpha=0.75366`)
+    and Vulkan (`com_presentationAlpha=0.7452`) with zero errors.
+  - Retained screen feed (`GAME-04`) and persistent server ban list (`GAME-08`):
+    tracked active single-player `missionPlayMsec` / `totalPlayBaseSeconds` in
+    both game trees (persisted via `persistentPlayerInfo[0]`, published to
+    read-only `g_missionPlaySeconds` / `g_totalPlaySeconds`) and wired
+    `Doom3GameCompat.h::Doom3Game_HandleMainMenuCommands` for
+    `"retainedPauseState"` and `"retainedLevelImages"`. Implemented a persistent
+    `bans.cfg` server ban list (`addBan`, `removeBan`, `listBans`) in
+    `Session.cpp` feeding `Doom3Game_PopulateBanList` and
+    `Doom3Game_RemoveGuidFromBanList`. Verified live on OpenGL, Vulkan, and
+    `openD3-ded_x64.exe +set fs_game d3xp` (0 warnings).
+  - `QA-04` warning cleanup: replaced remaining Quake 4
+    `gfx/guis/loadscreens/generic` fallbacks in `Session.cpp`,
+    `Session_menu.cpp`, `FileSystem.cpp` and `Common.cpp` with
+    `guis/assets/blankLevelShot` under `OPEND3`, updated `Session_SkillName()`
+    under `OPEND3` to use Doom 3's skill keys (`#str_04089`–`#str_04095`),
+    eliminating `#str_200015` pause warnings, and fixed a stale `"Prey"` comment
+    in `SaveGameReleases.h`.
+  - Native, Python and runtime suites: 236/236 native tests in `builddir-tests`
+    OK (including `opend3-ui-document-files` across all 20 generated `.rui`
+    documents), all 401 Python checks in `opend3_validate.py checks` passing,
+    and all 4 runtime checks in `opend3_validate.py runtime` passing (all 7
+    `controller_runtime.py` scenarios passing with zero `#str_200015` warnings).
+  - Not covered in this pass: skeletal joint interpolation (entities interpolate
+    root origin/axis), remote security-camera subview interpolation, live
+    two-client ban-enforcement testing, interactive pause-menu playtime visual
+    layout inspection, and Resurrection of Evil campaign maps.
 
 ## Open items
 
@@ -1319,48 +1389,22 @@ and with what counts as done.
    the base game, but its own `guis/scoreboard.gui` and
    `guis/ctfscoreboard.gui`, which its packs put ahead of `baseod3`, were
    made for its 8 and may not show them all; no RoE board has been looked at.
-2. **Savegames are not stamped.** The engine's hardened savegame framework
-   expects the game to write a versioned, checksummed payload. Doom 3's game
-   library writes its original unstamped payload, which `Session.cpp` accepts
-   under `OPEND3` for the build that wrote it. Writing the stamped payload is
-   game-side work; it must be written for openD3, not copied from openQ4's or
-   openPREY's game trees, which are under their SDK licences.
+2. **Savegames are now stamped, versioned and cross-build compatible (2026-12-14,
+   `GAME-02`).** Both `src/game/gamesys/SaveGame.cpp` and
+   `src/d3xp/gamesys/SaveGame.cpp` now write clean original GPLv3 stamped v5
+   headers (`OQ4S`, `OPEND3_SAVEGAME_PORTABLE_VERSION` = 5, `BUILD_NUMBER`,
+   source hash/count, host wire ABI) and 5-int trailing footers (`OQ4F`, version
+   1, exact byte offset, object count, sync count) alongside `Session.cpp`'s
+   `OQ4I` CRC-32 integrity trailer, while retaining legacy unstamped
+   `BUILD_NUMBER` restore fallback. Verified live on `game/alphalabs1` (same
+   build, patched cross-build `BUILD_NUMBER - 5`, and single-byte corruption
+   refusal before map teardown; see "Verified").
 
-   A save now loads in the build that wrote it (see "Verified"). Four things
-   stood in the way, fixed in `src/game` and `src/d3xp` alike where they are
-   the game's:
-   - `idScriptObject::Restore` read the object's size, an `int`, through a
-     cast into a `size_t`. On a 64-bit build half of it stayed unset, so the
-     first script object, the player's, was refused. `idEvent`'s trace
-     argument stored a material pointer the same way; it now stores whether
-     there was one. The same pass made queued events keep their string
-     arguments and a trace's entity number, which were never written, and
-     made the clip system's own models keep their trace models across a
-     restore, which had left a warning at every shutdown after a load.
-   - The session (`Session.cpp`, `OPEND3`) reported the unstamped payload as
-     version 0, so the engine read the GUI state inside it as an old payload's
-     raw records while the save had written the current encoding. The payload
-     is this build's own and is now read as the current version.
-   - A failed restore crashed. `idRestoreGame::Error` deleted every object of
-     the save and `idGameLocal::MapClear` then deleted `frameCommandThread`
-     again; deleting half-restored objects could also crash earlier, because a
-     restored object's destructor reaches into objects that hold nothing yet.
-     `idRestoreGame::Abandon` now ends a failed restore whatever raised the
-     error: objects never restored are deleted, the others are left allocated
-     and unreferenced, and the game forgets every pointer it read. A failed
-     restore therefore leaks the objects it had already restored.
-   - The unstamped payload had no integrity check. The session already appends
-     its integrity trailer to every save; under `OPEND3` the unstamped payload
-     is now held to it, so a damaged or truncated file is refused before the
-     map is torn down.
-
-   Still open: the stamped payload itself, and with it saves that survive a
-   new build. The game's readers trust what they read, so a file that passes
-   the integrity check and is wrong inside (a deliberately built one, or a
-   save and restore that disagree) can still restore into a wrong state
-   without an error. Only the 64-bit mistakes that the tested states reached,
-   or that a search for casts in the save code found, are fixed; other entity
-   classes may hold more.
+   Still open: cross-platform portable save encoding (`OPEND3_SAVEGAME_GAME_RECORDS_ARE_PORTABLE`
+   stays `false` because Doom 3's game records still write native-layout structs
+   and bitfields, so saves are cross-build within the same host wire ABI rather
+   than cross-OS/architecture). Only the 64-bit casts reached by tested states
+   or code audits have been fixed; untested entity classes may still hold more.
 3. **Engine features with no stock Doom 3 content.** Kept deliberately,
    because custom content and mods could use them: BSE effects, MD5R models,
    light grids, the retained RmlUi interface, the Arena ladder (it loads only
@@ -1386,17 +1430,21 @@ and with what counts as done.
    notices for map-script decls loaded on demand. Cleared on 2026-12-14:
    `ChatWindow.cpp`'s missing Quake 4 menu images (`screen`, `tooltip_edge`,
    `tooltip_mid`), the `r_showSkel` CVar range mismatch, missing `#str_107240` /
-   `#str_104350` string warnings, and Vulkan's startup `frame vertex ring
-   overflow` on large-BAR GPUs (48 MiB initial ring under `OPEND3`).
-5. **The retained interface has nineteen Doom 3 documents.** The start-up
-   screen, the system check, the on-screen keyboard (`guis/menu/keyboard.rui`),
+   `#str_104350` string warnings, `#str_200015` pause skill warnings
+   (`Session_SkillName`), remaining `gfx/guis/loadscreens/generic` fallbacks,
+   and Vulkan's startup `frame vertex ring overflow` on large-BAR GPUs (48 MiB
+   initial ring under `OPEND3`).
+5. **The retained interface has twenty Doom 3 documents.** The start-up
+   screen, the system check, the pull-down console (`guis/console.rui`), the
+   on-screen keyboard (`guis/menu/keyboard.rui`),
    the Demo Library (`guis/menu/demos.rui`), the live dialogue subtitles
    overlay (`guis/hud/subtitles.rui`), the title, the single-player pause, the
    message box, the death screen's choices, the level loading screens'
    furniture, the in-game multiplayer menu, and the Load Game, Save Game,
    Controls (bindings + Mouse with Late Look + Controller with Aim Assist),
-   Game Options (Gameplay + Files & Storage with UserStorage Phase 2 modal +
-   Subtitles), System (Video, Lighting, Post-Processing, Experimental, Audio),
+   Game Options (Gameplay with Frame Interpolation + Files & Storage with
+   UserStorage Phase 2 modal + Subtitles), System (Video, Lighting,
+   Post-Processing, Experimental, Audio),
    Credits, Game Browser and Create Server pages, with the Mods and Multiplayer
    Settings panels in the title, are built to the
    [visual design specification](ui-visual-design.md) and present with
@@ -1413,7 +1461,7 @@ and with what counts as done.
    scripts rather than rebuilt for Doom 3: renderer qualification and capture
    runs on maps (GFX-02), the PBR laboratory, performance (GFX-03), Linux,
    macOS and Android lanes (PLAT-01 to PLAT-03), and multiplayer, bot and VR
-   runtime smokes. 17 scripts are pending, each on a named roadmap item. The
+   runtime smokes. 16 scripts are pending, each on a named roadmap item. The
    packager, installer and release verifiers still name Quake 4 and Prey layers
    (`content_pack_release_tests.py` fails on them) and have not been run; of
    the release tooling only the documentation side has
@@ -1509,12 +1557,16 @@ and with what counts as done.
       froxel volumetrics, dynamic resolution, GPU skinning, ray tracing,
       MD5 refinement). openD3's SYSTEM page has no Experimental tab yet
       (MENU-04), so those settings are CVars only.
-    - Inert without game support, beyond gate D9: VR hands, weapon and body;
-      and engine-side bans (the ban list is always empty). `Doom3Game_InCinematic()`
-      (`g_inCinematicState`), controller aim assist (`in_aimAssist*`), Late Look
-      (`in_presentationView`), live subtitles (`guis/hud/subtitles.rui`), and
-      the retained Demo Library (`guis/menu/demos.rui`) are now wired across
-      engine and both Doom 3 game trees (2026-12-14).
+    - Inert without game support, beyond gate D9: VR hands, weapon and body.
+      `Doom3Game_InCinematic()` (`g_inCinematicState`), controller aim assist
+      (`in_aimAssist*`), Late Look (`in_presentationView`), high-FPS
+      presentation interpolation (`g_interpolate` + `com_presentationAlpha`),
+      stamped cross-build savegames (`OQ4S`/`OQ4F`), SP pause playtime &
+      levelshot feed (`GAME-04`), persistent `bans.cfg` server ban list
+      (`GAME-08`), live subtitles (`guis/hud/subtitles.rui`), the retained Demo
+      Library (`guis/menu/demos.rui`), and the retained Doom 3 pull-down
+      console (`guis/console.rui`) are now wired across engine and both Doom 3
+      game trees (2026-12-14).
     - Settings with no menu: VR, touch and video capture still have no Doom 3
       menu rows (SYSTEM, GAME OPTIONS and CONTROLS now expose renderer, display,
       shadow/lighting, post-processing, HDR, stereo 3D, experimental previews,

@@ -464,6 +464,7 @@ def game_options_document() -> dict:
         flag("game_decals", "#str_02132", 42 + 23 * 7, "g_decals", initial=True),
         slider_row(doc, "game_viewkick", "#str_231773", 42 + 23 * 8, "g_viewKick", "cvar.g_viewKick", 0, 1, 0.05, 2, left=130, width=320),
         slider_row(doc, "game_screenshake", "#str_231774", 42 + 23 * 9, "g_screenShake", "cvar.g_screenShake", 0, 1, 0.05, 2, left=130, width=320),
+        flag("game_interpolate", "#str_235161", 42 + 23 * 10, "g_interpolate", initial=True),
     ]
     h0 = group("game-rows-0", {**absolute(left=0, top=0, height=0), "width": length(100, "%"), "display": keyword("block")}, t0)
     doc.bind("game-rows-0.display", "game-rows-0", "display",

@@ -81,7 +81,7 @@ added.
 
 ## The passing set
 
-### Source and contract checks (400)
+### Source and contract checks (401)
 
 Run by the `checks` profile, with the arguments shown. They read the
 source tree and the content under `content/baseod3/`, and some compile a
@@ -99,7 +99,7 @@ fixture from the engine's own source and run it.
 
 **Savegames, campaigns and the game modules** (14): `archived_settings_across_modules.py`, `campaign_chapters.py`, `game_module_completion_safety.py`, `lang_table_encoding.py`, `save_codec.py`, `savegame_corruption_contract.py`, `savegame_durability.py`, `savegame_pointer_width_safety.py`, `savegame_restore_matrix.py` (`--self-test`), `savegame_restore_recovery.py`, `savegame_v3_contract.py`, `startup_language_override.py`, `untrusted_file_bounds.py`, `weapon_wheel_time_scale.py`.
 
-**Core library, file system, build and repository** (47): `base64_input_safety.py`, `clang_tidy_input_safety.py`, `cmdargs_append_contract.py`, `console_completion_contract.py`, `console_input_contract.py`, `core09_fast_map_contract.py`, `decl_checksum_stability_contract.py`, `docs_link_integrity.py`, `durable_file.py` (`--mutations`), `fatal_error_startup_safety.py`, `filesystem_case_segments.py`, `filesystem_duplicate_pak_contract.py`, `filesystem_find_file_contract.py`, `filesystem_length_probe_contract.py`, `filesystem_mod_manifest.py`, `filesystem_write_qpath_safety.py`, `idstr_input_safety.py`, `idstr_last_color_code.py`, `in_game_difficulty_restart.py`, `lexer_input_safety.py`, `lexer_peek_contract.py`, `log_write_failure.py`, `module_only_render_geo_lifecycle.py`, `opend3_filesystem_policy.py`, `opend3_pure_pack.py`, `opend3_runtime_branding.py`, `opend3_tool_branding.py`, `openurl_security.py`, `packaging_safety.py`, `parallel_job_system.py`, `parser_include_paths_contract.py`, `performance_preset_check.py`, `pinned_archive_headers.py`, `preprocessor_macro_safety.py`, `pure_image_cache_eviction_contract.py`, `pure_level_load_cache_contract.py`, `release_tooling_safety.py`, `repository_path_portability.py`, `source_charset_integrity.py`, `suite_inventory.py`, `update_manifest_tool.py`, `user_storage_phase1.py`, `user_storage_phase2.py`, `validation_hardening.py`, `vscode_fast_build.py`, `wrap_sources.py`, `zip64_container_contract.py`.
+**Core library, file system, build and repository** (48): `base64_input_safety.py`, `clang_tidy_input_safety.py`, `cmdargs_append_contract.py`, `console_completion_contract.py`, `console_input_contract.py`, `console_presentation_contract.py`, `core09_fast_map_contract.py`, `decl_checksum_stability_contract.py`, `docs_link_integrity.py`, `durable_file.py` (`--mutations`), `fatal_error_startup_safety.py`, `filesystem_case_segments.py`, `filesystem_duplicate_pak_contract.py`, `filesystem_find_file_contract.py`, `filesystem_length_probe_contract.py`, `filesystem_mod_manifest.py`, `filesystem_write_qpath_safety.py`, `idstr_input_safety.py`, `idstr_last_color_code.py`, `in_game_difficulty_restart.py`, `lexer_input_safety.py`, `lexer_peek_contract.py`, `log_write_failure.py`, `module_only_render_geo_lifecycle.py`, `opend3_filesystem_policy.py`, `opend3_pure_pack.py`, `opend3_runtime_branding.py`, `opend3_tool_branding.py`, `openurl_security.py`, `packaging_safety.py`, `parallel_job_system.py`, `parser_include_paths_contract.py`, `performance_preset_check.py`, `pinned_archive_headers.py`, `preprocessor_macro_safety.py`, `pure_image_cache_eviction_contract.py`, `pure_level_load_cache_contract.py`, `release_tooling_safety.py`, `repository_path_portability.py`, `source_charset_integrity.py`, `suite_inventory.py`, `update_manifest_tool.py`, `user_storage_phase1.py`, `user_storage_phase2.py`, `validation_hardening.py`, `vscode_fast_build.py`, `wrap_sources.py`, `zip64_container_contract.py`.
 
 ### Native suite (236 tests)
 
@@ -145,7 +145,6 @@ running, and within 1.3% in two runs without it.
 These are not in the passing set and not retired:
 
 - `campaign_runtime.py`: the campaign run of roadmap PLAY-01 (closed; see "Verified" in the rebase record): one launch plays all 27 maps in about 22 minutes with a window parked off the desktop, so it is run by hand, not by a profile
-- `console_presentation_contract.py`: roadmap MENU-01: it imports upstream's `tools/ui/retained_keyboard.py`, which builds on `retained_mp_menus.py` and reads Quake 4's `src/game/MultiplayerGame.h`; `baseod3` now ships `guis/menu/keyboard.rui` via `tools/ui/doom3_menu_keyboard.py`, while `guis/console.rui` remains unshipped so the console stays classic. The native `ConsolePresentationTest.cpp` still runs
 - `content_pack_release_tests.py`: roadmap PLAT-04: tests the release packager, installer and update archives, which still expect upstream's `pak1.pk4` light-grid pack and GitHub release workflow
 - `performance_cvar_defaults.py`: roadmap GFX-03: checks the performance baselines (`docs/dev/performance-cvar-defaults.json`), which are to be declared for Doom 3
 - `performance_suite.py`: roadmap GFX-03: `g_autoExecAfterMapLoad` and `benchmarkViewSweep` now exist in both Doom 3 game trees, while the suite's scenarios and baselines still name Quake 4 maps

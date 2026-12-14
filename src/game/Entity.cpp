@@ -426,6 +426,12 @@ idEntity::idEntity() {
 	memset( &refSound, 0, sizeof( refSound ) );
 
 	mpGUIState = -1;
+
+	prevInterpOrigin = vec3_origin;
+	prevInterpAxis = mat3_identity;
+	prevInterpTime = 0;
+	prevInterpValid = false;
+	interpApplied = false;
 }
 
 /*
@@ -764,6 +770,7 @@ void idEntity::Restore( idRestoreGame *savefile ) {
 	}
 
 	savefile->ReadInt( mpGUIState );
+	ResetInterpolation();
 
 	// restore must retrieve modelDefHandle from the renderer
 	if ( modelDefHandle != -1 ) {
@@ -1432,6 +1439,89 @@ idEntity::GetModelDefHandle
 */
 int idEntity::GetModelDefHandle( void ) {
 	return modelDefHandle;
+}
+
+/*
+================
+idEntity::CaptureInterpolationPose
+================
+*/
+void idEntity::CaptureInterpolationPose( int tickTime ) {
+	if ( modelDefHandle != -1 && renderEntity.hModel != NULL && !IsHidden() ) {
+		prevInterpOrigin = renderEntity.origin;
+		prevInterpAxis = renderEntity.axis;
+		prevInterpTime = tickTime;
+		prevInterpValid = true;
+	} else {
+		prevInterpValid = false;
+	}
+}
+
+/*
+================
+idEntity::ResetInterpolation
+================
+*/
+void idEntity::ResetInterpolation( void ) {
+	prevInterpValid = false;
+	interpApplied = false;
+}
+
+/*
+================
+idEntity::ApplyInterpolation
+================
+*/
+bool idEntity::ApplyInterpolation( float alpha, int nowTime ) {
+	if ( !prevInterpValid || modelDefHandle == -1 || renderEntity.hModel == NULL || IsHidden() ) {
+		RestoreInterpolation();
+		return false;
+	}
+	const int dt = nowTime - prevInterpTime;
+	if ( dt < 0 || dt > USERCMD_MSEC * 2 ) {
+		RestoreInterpolation();
+		return false;
+	}
+	const idVec3 delta = renderEntity.origin - prevInterpOrigin;
+	const float distSqr = delta.LengthSqr();
+	if ( distSqr >= ( 128.0f * 128.0f ) ) {
+		RestoreInterpolation();
+		return false;
+	}
+	const float axisMatch =
+		prevInterpAxis[0] * renderEntity.axis[0] +
+		prevInterpAxis[1] * renderEntity.axis[1] +
+		prevInterpAxis[2] * renderEntity.axis[2];
+	if ( distSqr <= 1e-4f && axisMatch >= 2.99995f ) {
+		RestoreInterpolation();
+		return false;
+	}
+
+	renderEntity_t interpParms = renderEntity;
+	interpParms.origin.Lerp( prevInterpOrigin, renderEntity.origin, alpha );
+	if ( axisMatch < 2.99995f ) {
+		idQuat q;
+		q.Slerp( prevInterpAxis.ToQuat(), renderEntity.axis.ToQuat(), alpha );
+		interpParms.axis = q.ToMat3();
+	}
+	gameRenderWorld->UpdateEntityDef( modelDefHandle, &interpParms );
+	interpApplied = true;
+	return true;
+}
+
+/*
+================
+idEntity::RestoreInterpolation
+================
+*/
+void idEntity::RestoreInterpolation( void ) {
+	if ( !interpApplied ) {
+		return;
+	}
+	interpApplied = false;
+	if ( modelDefHandle != -1 && renderEntity.hModel != NULL ) {
+		gameRenderWorld->UpdateEntityDef( modelDefHandle, &renderEntity );
+	}
 }
 
 /*

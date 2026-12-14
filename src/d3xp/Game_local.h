@@ -311,6 +311,9 @@ public:
 	int						cinematicStopTime;		// cinematics have several camera changes, so keep track of when we stop them so that we don't reset cinematicSkipTime unnecessarily
 	int						cinematicMaxSkipTime;	// time to end cinematic when skipping.  there's a possibility of an infinite loop if the map isn't set up right.
 	bool					inCinematic;			// game is playing cinematic (player controls frozen)
+	int						missionPlayMsec;		// openD3 (GAME-04): active SP level playtime (ms)
+	int						totalPlayBaseSeconds;	// openD3 (GAME-04): run playtime accumulated prior to this level
+	int						lastPublishedMissionSec;
 	bool					skipCinematic;
 
 													// are kept up to date with changes to serverInfo

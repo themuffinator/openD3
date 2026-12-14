@@ -79,6 +79,20 @@ is limited to what the [rebase record](../doom3-rebase.md#verified) covers. See
   shows instead. Buttons inside a stretched menu container now take the
   pointer where they are drawn; they had answered a whole expansion to the
   left.
+- Add the Doom 3 retained pull-down console (`guis/console.rui`, expanding the
+  generated Doom 3 retained suite to 20 documents) with autocomplete popups,
+  metadata footers, Doom 3 UAC cyan/slate styling and `console_presentation_contract.py`
+  promoted to passing (`401` checks, `16` pending).
+- Write stamped, versioned, cross-build `OQ4S`/`OQ4F` savegame payloads across
+  both `src/game/` and `src/d3xp/` (`GAME-02`) alongside `Session.cpp`'s `OQ4I`
+  CRC-32 trailer, preserving legacy unstamped savegame restore fallback.
+- Add high-framerate presentation interpolation (`g_interpolate` driven by
+  `opend3::PresentationClock` / `com_presentationAlpha`, exposed on
+  `GAME OPTIONS -> GAMEPLAY`) for camera, view weapon and moving active entities
+  across both `src/game/` and `src/d3xp/` (`GAME-01`), live SP playtime &
+  levelshot feeds (`GAME-04`), persistent `bans.cfg` server ban list
+  (`addBan`/`removeBan`/`listBans`, `GAME-08`), and Doom 3 skill/loadscreen
+  fallback cleanup (`#str_04089`–`#str_04095`, `guis/assets/blankLevelShot`).
 - Add the Doom 3 retained Demo Library (`guis/menu/demos.rui`, opened from
   `MULTIPLAYER -> DEMOS` or `demoMenu`) and live two-line dialogue subtitles
   overlay (`guis/hud/subtitles.rui` + `GAME OPTIONS -> SUBTITLES`), expanding

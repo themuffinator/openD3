@@ -43,10 +43,40 @@ along with openD3 Source Code.  If not, see <http://www.gnu.org/licenses/>.
 
 class idUserInterface;
 
-// OPEND3-GATED(D9): retained-screen state queries are Quake 4 game services.
+extern void OpenD3_PopulateBanList( idUserInterface *gui );
+extern void OpenD3_RemoveGuidFromBanList( const char *guid );
+
+// Engine-side feed for retained pause screen playtime (GAME-04) and levelshot
+// precaching without extending Doom 3's GAME_API_VERSION 8.
 static ID_INLINE void Doom3Game_HandleMainMenuCommands( const char *menuCommand, idUserInterface *gui ) {
-	(void)menuCommand;
-	(void)gui;
+	if ( menuCommand == NULL || gui == NULL || cvarSystem == NULL ) {
+		return;
+	}
+	if ( !idStr::Icmp( menuCommand, "retainedPauseState" ) ) {
+		const int missionSeconds = cvarSystem->GetCVarInteger( "g_missionPlaySeconds" );
+		const int totalSeconds = cvarSystem->GetCVarInteger( "g_totalPlaySeconds" );
+		if ( missionSeconds >= 0 ) {
+			gui->SetStateInt( "pause_mission_seconds", missionSeconds );
+		}
+		if ( totalSeconds >= 0 ) {
+			gui->SetStateInt( "pause_total_seconds", totalSeconds );
+		}
+		return;
+	}
+	if ( !idStr::Icmp( menuCommand, "retainedLevelImages" ) ) {
+		const char *mapName = cvarSystem->GetCVarString( "si_map" );
+		if ( mapName != NULL && mapName[0] != '\0' ) {
+			idStr base( mapName );
+			base.BackSlashesToSlashes();
+			base.StripPath();
+			base.StripFileExtension();
+			if ( !base.IsEmpty() ) {
+				gui->SetStateString( "level_image_0", va( "guis/assets/splash/%s", base.c_str() ) );
+				gui->SetStateInt( "level_image_count", 1 );
+			}
+		}
+		return;
+	}
 }
 
 // Both src/game and src/d3xp keep g_inCinematicState aligned with
@@ -56,13 +86,13 @@ static ID_INLINE bool Doom3Game_InCinematic( void ) {
 	return cvarSystem != NULL && cvarSystem->GetCVarBool( "g_inCinematicState" );
 }
 
-// OPEND3-GATED(D9): the multiplayer ban list is a Quake 4 game service.
+// Engine-side multiplayer ban list backed by bans.cfg (GAME-08).
 static ID_INLINE void Doom3Game_PopulateBanList( idUserInterface *gui ) {
-	(void)gui;
+	OpenD3_PopulateBanList( gui );
 }
 
 static ID_INLINE void Doom3Game_RemoveGuidFromBanList( const char *guid ) {
-	(void)guid;
+	OpenD3_RemoveGuidFromBanList( guid );
 }
 
 // Doom 3's idGameEdit has no game clock query; diagnostics report -1.

@@ -955,6 +955,11 @@ idPlayer::idPlayer() {
 	viewAngles				= ang_zero;
 	cmdAngles				= ang_zero;
 
+	interpPrevViewOrigin	= vec3_origin;
+	interpPrevViewAxis		= mat3_identity;
+	interpPrevViewTime		= 0;
+	interpPrevViewValid		= false;
+
 	oldButtons				= 0;
 	buttonMask				= 0;
 	oldFlags				= 0;
@@ -7254,6 +7259,8 @@ void idPlayer::Teleport( const idVec3 &origin, const idAngles &angles, idEntity 
 	}
 
 	UpdateVisuals();
+	ResetInterpolation();
+	ResetInterpolationView();
 
 	teleportEntity = destination;
 

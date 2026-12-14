@@ -1987,6 +1987,7 @@
 	"#str_233594"	"50%;60%;70%;75%;85%"
 	"#str_233595"	"Skinning na GPU"
 	"#str_233596"	"Ukázky novějších technik vykreslování, ve výchozím stavu vypnuté. Projeví se ihned, mohou snížit snímkovou frekvenci a v dalších verzích se mohou změnit."
+	"#str_233604"	"KONZOLE"
 	"#str_233605"	"DOPLNIT"
 	"#str_234117"	"Ray Tracing"
 	"#str_234118"	"Vypnuto;Hybridní;Path Tracing"
@@ -2071,4 +2072,5 @@
 	"#str_235158"	"Adaptivní stíny"
 	"#str_235159"	"Pozdní pohled"
 	"#str_235160"	"Nízká"
+	"#str_235161"	"Interpolace snímků"
 }

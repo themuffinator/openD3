@@ -32,6 +32,7 @@
   "cvar.ui_autoReload": {"type": "boolean", "initial": true, "cvar": "ui_autoReload"},
   "cvar.ui_autoSwitch": {"type": "boolean", "initial": true, "cvar": "ui_autoSwitch"},
   "cvar.g_decals": {"type": "boolean", "initial": true, "cvar": "g_decals"},
+  "cvar.g_interpolate": {"type": "boolean", "initial": true, "cvar": "g_interpolate"},
   "cvar.r_screenshotFormat": {"type": "number", "initial": 1, "cvar": "r_screenshotFormat"},
   "cvar.r_screenshotNaming": {"type": "number", "initial": 0, "cvar": "r_screenshotNaming"},
   "cvar.r_screenshotCopyClipboard": {"type": "boolean", "initial": false, "cvar": "r_screenshotCopyClipboard"},
@@ -88,6 +89,8 @@
    "input": "number",
    "arguments": {"cvar": "g_screenShake", "value": {"input": "value"}}
   },
+  "game_interpolateOn": {"operation": "settings.player.set", "arguments": {"cvar": "g_interpolate", "value": true}},
+  "game_interpolateOff": {"operation": "settings.player.set", "arguments": {"cvar": "g_interpolate", "value": false}},
   "game_screenshotformatV0": {"operation": "settings.player.set", "arguments": {"cvar": "r_screenshotFormat", "value": 0}},
   "game_screenshotformatV2": {"operation": "settings.player.set", "arguments": {"cvar": "r_screenshotFormat", "value": 2}},
   "game_screenshotformatV1": {"operation": "settings.player.set", "arguments": {"cvar": "r_screenshotFormat", "value": 1}},
@@ -187,6 +190,14 @@
     "condition": {"state": "cvar.g_decals"},
     "then": [{"op": "action", "action": "game_decalsOff"}],
     "else": [{"op": "action", "action": "game_decalsOn"}]
+   }
+  ],
+  "game_interpolateStep": [
+   {
+    "op": "if",
+    "condition": {"state": "cvar.g_interpolate"},
+    "then": [{"op": "action", "action": "game_interpolateOff"}],
+    "else": [{"op": "action", "action": "game_interpolateOn"}]
    }
   ],
   "game_screenshotformatStep": [
@@ -391,6 +402,18 @@
    "node": "game_decals-no",
    "property": "display",
    "value": {"op": "select", "args": [{"state": "cvar.g_decals"}, "none", "block"]}
+  },
+  {
+   "id": "game_interpolate-yes.display",
+   "node": "game_interpolate-yes",
+   "property": "display",
+   "value": {"op": "select", "args": [{"state": "cvar.g_interpolate"}, "block", "none"]}
+  },
+  {
+   "id": "game_interpolate-no.display",
+   "node": "game_interpolate-no",
+   "property": "display",
+   "value": {"op": "select", "args": [{"state": "cvar.g_interpolate"}, "none", "block"]}
   },
   {
    "id": "game-rows-0.display",
@@ -2122,6 +2145,116 @@
    "tracks": [
     {
      "node": "game_screenshake-value",
+     "property": "color",
+     "keys": [
+      {"atMs": 0, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 0.5]}},
+      {"atMs": 150, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 0.5]}}
+     ]
+    }
+   ]
+  },
+  {
+   "id": "game_interpolate.default",
+   "durationMs": 100,
+   "tracks": [
+    {
+     "node": "game_interpolate-yes",
+     "property": "color",
+     "keys": [
+      {"atMs": 0, "value": {"type": "color", "value": [0.6, 0.8, 0.8, 1.0]}},
+      {"atMs": 100, "value": {"type": "color", "value": [0.6, 0.8, 0.8, 1.0]}}
+     ]
+    },
+    {
+     "node": "game_interpolate-no",
+     "property": "color",
+     "keys": [
+      {"atMs": 0, "value": {"type": "color", "value": [0.6, 0.8, 0.8, 1.0]}},
+      {"atMs": 100, "value": {"type": "color", "value": [0.6, 0.8, 0.8, 1.0]}}
+     ]
+    }
+   ]
+  },
+  {
+   "id": "game_interpolate.hover",
+   "durationMs": 50,
+   "tracks": [
+    {
+     "node": "game_interpolate-yes",
+     "property": "color",
+     "keys": [
+      {"atMs": 0, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}},
+      {"atMs": 50, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}}
+     ]
+    },
+    {
+     "node": "game_interpolate-no",
+     "property": "color",
+     "keys": [
+      {"atMs": 0, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}},
+      {"atMs": 50, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}}
+     ]
+    }
+   ]
+  },
+  {
+   "id": "game_interpolate.focus",
+   "durationMs": 50,
+   "tracks": [
+    {
+     "node": "game_interpolate-yes",
+     "property": "color",
+     "keys": [
+      {"atMs": 0, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}},
+      {"atMs": 50, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}}
+     ]
+    },
+    {
+     "node": "game_interpolate-no",
+     "property": "color",
+     "keys": [
+      {"atMs": 0, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}},
+      {"atMs": 50, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}}
+     ]
+    }
+   ]
+  },
+  {
+   "id": "game_interpolate.pressed",
+   "durationMs": 200,
+   "tracks": [
+    {
+     "node": "game_interpolate-yes",
+     "property": "color",
+     "keys": [
+      {"atMs": 0, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}},
+      {"atMs": 200, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}}
+     ]
+    },
+    {
+     "node": "game_interpolate-no",
+     "property": "color",
+     "keys": [
+      {"atMs": 0, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}},
+      {"atMs": 200, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}}
+     ]
+    }
+   ]
+  },
+  {
+   "id": "game_interpolate.disabled",
+   "durationMs": 150,
+   "tracks": [
+    {
+     "node": "game_interpolate-yes",
+     "property": "color",
+     "keys": [
+      {"atMs": 0, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 0.5]}},
+      {"atMs": 150, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 0.5]}}
+     ]
+    },
+    {
+     "node": "game_interpolate-no",
      "property": "color",
      "keys": [
       {"atMs": 0, "value": {"type": "color", "value": [1.0, 1.0, 1.0, 0.5]}},
@@ -8931,6 +9064,134 @@
               "fill": "game_screenshake-fill",
               "thumb": "game_screenshake-thumb",
               "value": "game_screenshake-value"
+             }
+            }
+           },
+           {
+            "id": "game_interpolate",
+            "type": "group",
+            "properties": {
+             "position": {"type": "keyword", "value": "absolute"},
+             "left": {"type": "length", "value": 195.0, "unit": "dp"},
+             "top": {"type": "length", "value": 408.0, "unit": "dp"},
+             "width": {"type": "length", "value": 480.0, "unit": "dp"},
+             "height": {"type": "length", "value": 24.0, "unit": "dp"}
+            },
+            "children": [
+             {
+              "id": "game_interpolate-plate",
+              "type": "vector",
+              "properties": {
+               "position": {"type": "keyword", "value": "absolute"},
+               "left": {"type": "length", "value": 0, "unit": "dp"},
+               "top": {"type": "length", "value": 0, "unit": "dp"},
+               "width": {"type": "length", "value": 100, "unit": "%"},
+               "height": {"type": "length", "value": 100, "unit": "%"},
+               "pointer-events": {"type": "keyword", "value": "none"}
+              },
+              "paths": [
+               {
+                "id": "plate",
+                "commands": [
+                 {"id": "p0", "op": "move", "points": [[0, 0]]},
+                 {"id": "p1", "op": "line", "points": [[472.5, 0]]},
+                 {"id": "p2", "op": "line", "points": [[480.0, 7.5]]},
+                 {"id": "p3", "op": "line", "points": [[480.0, 24.0]]},
+                 {"id": "p4", "op": "line", "points": [[0, 24.0]]},
+                 {"id": "close", "op": "close"}
+                ],
+                "fill": {"type": "solid", "color": {"type": "color", "value": [0.0, 0.0, 0.0, 0.6]}}
+               },
+               {
+                "id": "rim",
+                "commands": [
+                 {"id": "p0", "op": "move", "points": [[1.5, 1.5]]},
+                 {"id": "p1", "op": "line", "points": [[471.9, 1.5]]},
+                 {"id": "p2", "op": "line", "points": [[478.5, 8.1]]},
+                 {"id": "p3", "op": "line", "points": [[478.5, 22.5]]},
+                 {"id": "p4", "op": "line", "points": [[1.5, 22.5]]},
+                 {"id": "close", "op": "close"}
+                ],
+                "stroke": {
+                 "paint": {"type": "solid", "color": {"type": "color", "value": [0.0, 0.0, 0.0, 0.33]}},
+                 "widthDp": 3.0,
+                 "minimumPixels": 1,
+                 "join": "miter",
+                 "cap": "butt"
+                }
+               }
+              ]
+             },
+             {
+              "id": "game_interpolate-label",
+              "type": "text",
+              "properties": {
+               "text": {"type": "text", "value": "#str_235161"},
+               "position": {"type": "keyword", "value": "absolute"},
+               "left": {"type": "length", "value": 6.0, "unit": "dp"},
+               "top": {"type": "length", "value": 0.0, "unit": "dp"},
+               "width": {"type": "length", "value": 297.0, "unit": "dp"},
+               "height": {"type": "length", "value": 24.0, "unit": "dp"},
+               "font-family": {"type": "font", "value": "bank"},
+               "font-size": {"type": "length", "value": 19.44, "unit": "dp"},
+               "line-height": {"type": "length", "value": 24.0, "unit": "dp"},
+               "color": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]},
+               "text-align": {"type": "keyword", "value": "right"},
+               "white-space": {"type": "keyword", "value": "nowrap"},
+               "pointer-events": {"type": "keyword", "value": "none"}
+              }
+             },
+             {
+              "id": "game_interpolate-yes",
+              "type": "text",
+              "properties": {
+               "text": {"type": "text", "value": "#str_00836"},
+               "position": {"type": "keyword", "value": "absolute"},
+               "left": {"type": "length", "value": 327.0, "unit": "dp"},
+               "top": {"type": "length", "value": 0.0, "unit": "dp"},
+               "width": {"type": "length", "value": 144.0, "unit": "dp"},
+               "height": {"type": "length", "value": 24.0, "unit": "dp"},
+               "font-family": {"type": "font", "value": "bank"},
+               "font-size": {"type": "length", "value": 19.44, "unit": "dp"},
+               "line-height": {"type": "length", "value": 24.0, "unit": "dp"},
+               "color": {"type": "color", "value": [0.6, 0.8, 0.8, 1.0]},
+               "text-align": {"type": "keyword", "value": "left"},
+               "white-space": {"type": "keyword", "value": "nowrap"},
+               "pointer-events": {"type": "keyword", "value": "none"},
+               "display": {"type": "keyword", "value": "none"}
+              }
+             },
+             {
+              "id": "game_interpolate-no",
+              "type": "text",
+              "properties": {
+               "text": {"type": "text", "value": "#str_00837"},
+               "position": {"type": "keyword", "value": "absolute"},
+               "left": {"type": "length", "value": 327.0, "unit": "dp"},
+               "top": {"type": "length", "value": 0.0, "unit": "dp"},
+               "width": {"type": "length", "value": 144.0, "unit": "dp"},
+               "height": {"type": "length", "value": 24.0, "unit": "dp"},
+               "font-family": {"type": "font", "value": "bank"},
+               "font-size": {"type": "length", "value": 19.44, "unit": "dp"},
+               "line-height": {"type": "length", "value": 24.0, "unit": "dp"},
+               "color": {"type": "color", "value": [0.6, 0.8, 0.8, 1.0]},
+               "text-align": {"type": "keyword", "value": "left"},
+               "white-space": {"type": "keyword", "value": "nowrap"},
+               "pointer-events": {"type": "keyword", "value": "none"},
+               "display": {"type": "keyword", "value": "block"}
+              }
+             }
+            ],
+            "control": {
+             "role": "button",
+             "label": "#str_235161",
+             "event": "game_interpolateStep",
+             "states": {
+              "default": "game_interpolate.default",
+              "hover": "game_interpolate.hover",
+              "focus": "game_interpolate.focus",
+              "pressed": "game_interpolate.pressed",
+              "disabled": "game_interpolate.disabled"
              }
             }
            }

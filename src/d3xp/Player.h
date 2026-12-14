@@ -373,6 +373,24 @@ public:
 	idVec3					firstPersonViewOrigin;
 	idMat3					firstPersonViewAxis;
 
+	// openD3 (GAME-01): transient previous-tick camera pose for sub-tick
+	// presentation interpolation; never serialized.
+	idVec3					interpPrevViewOrigin;
+	idMat3					interpPrevViewAxis;
+	int						interpPrevViewTime;
+	bool					interpPrevViewValid;
+	void					CaptureInterpolationView( int tickTime ) {
+								if ( renderView != NULL ) {
+									interpPrevViewOrigin = renderView->vieworg;
+									interpPrevViewAxis = renderView->viewaxis;
+									interpPrevViewTime = tickTime;
+									interpPrevViewValid = true;
+								}
+							}
+	void					ResetInterpolationView( void ) {
+								interpPrevViewValid = false;
+							}
+
 	idDragEntity			dragEntity;
 
 #ifdef _D3XP

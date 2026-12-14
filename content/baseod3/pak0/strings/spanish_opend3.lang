@@ -1987,6 +1987,7 @@
 	"#str_233594"	"50%;60%;70%;75%;85%"
 	"#str_233595"	"Skinning en GPU"
 	"#str_233596"	"Avances de técnicas de renderizado más nuevas, desactivados por defecto. Se aplican al instante, pueden bajar la tasa de fotogramas y cambiar en versiones futuras."
+	"#str_233604"	"CONSOLA"
 	"#str_233605"	"COMPLETAR"
 	"#str_234117"	"Trazado de rayos"
 	"#str_234118"	"No;Híbrido;Trazado de rutas"
@@ -2071,4 +2072,5 @@
 	"#str_235158"	"Sombras adaptativas"
 	"#str_235159"	"Vista tardía"
 	"#str_235160"	"Bajo"
+	"#str_235161"	"Interpolación de fotogramas"
 }

@@ -1987,6 +1987,7 @@
 	"#str_233594"	"50%;60%;70%;75%;85%"
 	"#str_233595"	"GPU-Skinning"
 	"#str_233596"	"Vorschauen neuerer Rendertechniken, standardmäßig aus. Sie wirken sofort, können die Bildrate senken und sich in späteren Versionen ändern."
+	"#str_233604"	"KONSOLE"
 	"#str_233605"	"ERGÄNZEN"
 	"#str_234117"	"Raytracing"
 	"#str_234118"	"Aus;Hybrid;Pathtracing"
@@ -2071,4 +2072,5 @@
 	"#str_235158"	"Adaptive Schatten"
 	"#str_235159"	"Spätes Umsehen"
 	"#str_235160"	"Niedrig"
+	"#str_235161"	"Bildinterpolation"
 }

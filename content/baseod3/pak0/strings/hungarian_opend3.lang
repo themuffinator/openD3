@@ -1987,6 +1987,7 @@
 	"#str_233594"	"50%;60%;70%;75%;85%"
 	"#str_233595"	"GPU-s skinning"
 	"#str_233596"	"Újabb megjelenítési technikák előzetesei, alapból kikapcsolva. Azonnal érvényesek, csökkenthetik a képkockasebességet, és későbbi verziókban változhatnak."
+	"#str_233604"	"KONZOL"
 	"#str_233605"	"KIEGÉSZÍTÉS"
 	"#str_234117"	"Sugárkövetés"
 	"#str_234118"	"Ki;Hibrid;Útvonalkövetés"
@@ -2071,4 +2072,5 @@
 	"#str_235158"	"Adaptív árnyékok"
 	"#str_235159"	"Késői nézet"
 	"#str_235160"	"Alacsony"
+	"#str_235161"	"Képkocka-interpoláció"
 }

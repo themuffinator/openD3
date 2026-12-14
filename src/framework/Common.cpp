@@ -7991,7 +7991,11 @@ void idCommonLocal::PrintLoadingMessage( const char *msg ) {
 	renderSystem->SetColor( colorWhite );
 	static const char *splashMaterialCandidates[] = {
 		"splashScreen",
+#if defined( OPEND3 )
+		"guis/assets/blankLevelShot",
+#else
 		"gfx/guis/loadscreens/generic",
+#endif
 		"gfx/splashScreen",
 		"gfx/splashscreen"
 	};
