@@ -640,6 +640,9 @@ idImage::reductionKey_t idImage::CurrentReductionKey() const {
 	key.decodedFormat = R_DecodedImageCompression( usage, cubeFiles, allowDownSize, GetName(), color );
 	key.decodedColor = key.decodedFormat != FMT_NONE ? color : CFM_DEFAULT;
 	key.usePrecompressed = image_usePrecompressedTextures.GetInteger();
+#if defined( OPEND3 )
+	key.useNormalCompression = ( usage == TD_BUMP && image_useNormalCompression.GetInteger() > 0 ) ? 1 : 0;
+#endif
 	key.known = true;
 	return key;
 }
@@ -1154,7 +1157,7 @@ bool idImage::PredictDirectDDSPayload( idStr &path ) const {
 		path = name;
 	} else {
 		bool precompressed = false;
-		if ( !R_ResolvePreferredDDSImageSource( GetName(), path, NULL, true, &precompressed ) || !precompressed ) {
+		if ( !R_ResolvePreferredDDSImageSourceForUsage( GetName(), path, NULL, true, &precompressed, usage ) || !precompressed ) {
 			return false;
 		}
 	}
@@ -1537,7 +1540,7 @@ void idImage::ActuallyLoadImage( bool fromBackEnd ) {
 	bool retailResultSuperseded = false;
 	bool preferredDDSImage = !explicitDDSImage &&
 		cubeFiles == CF_2D &&
-		R_ResolvePreferredDDSImageSource( retailSourceName.c_str(), preferredDDSName, &preferredDDSFileTime, true, &preferredDDSPrecompressed, &retailResultSuperseded );
+		R_ResolvePreferredDDSImageSourceForUsage( retailSourceName.c_str(), preferredDDSName, &preferredDDSFileTime, true, &preferredDDSPrecompressed, usage, &retailResultSuperseded );
 	if ( retailResultSuperseded && !preferredDDSImage && usage == TD_BUMP && glConfig.textureCompressionAvailable ) {
 		// A texture pack replaced an input of a bump map Quake 4 ships
 		// precomputed, so it is built again here. Store it the way Quake 4's
@@ -3572,10 +3575,11 @@ void idImage::Reload( bool force ) {
 			idStr preferredDDSName;
 			ID_TIME_T preferredDDSFileTime = FILE_NOT_FOUND_TIMESTAMP;
 			if ( idStr::Icmp( sourceExtension.c_str(), "dds" ) != 0 &&
-				 R_ResolvePreferredDDSImageSource( currentSourceName.c_str(), preferredDDSName, &preferredDDSFileTime, true, NULL ) ) {
+				 R_ResolvePreferredDDSImageSourceForUsage( currentSourceName.c_str(), preferredDDSName, &preferredDDSFileTime, true, NULL, usage ) ) {
 				ID_TIME_T originalSourceTime = FILE_NOT_FOUND_TIMESTAMP;
 				if ( !fileSystem->InProductionMode() ) {
-					R_LoadImageProgram( currentSourceName.c_str(), NULL, NULL, NULL, &originalSourceTime );
+					textureUsage_t probeUsage = usage;
+					R_LoadImageProgramForDeclaredUsage( currentSourceName.c_str(), NULL, NULL, NULL, &originalSourceTime, probeUsage );
 				}
 				if ( R_IsPreferredDDSStale( preferredDDSName, preferredDDSFileTime, originalSourceTime ) ) {
 					current = originalSourceTime;
@@ -3588,7 +3592,8 @@ void idImage::Reload( bool force ) {
 				bool stockFallbackSelected = false;
 				if ( !R_SelectMissingQ4StockImageSource( imgName, currentSourceName,
 						current, stockFallbackSelected ) ) {
-					R_LoadImageProgram( currentSourceName.c_str(), NULL, NULL, NULL, &current );
+					textureUsage_t probeUsage = usage;
+					R_LoadImageProgramForDeclaredUsage( currentSourceName.c_str(), NULL, NULL, NULL, &current, probeUsage );
 				}
 			}
 		}

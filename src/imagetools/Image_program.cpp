@@ -461,9 +461,10 @@ static bool R_ParseImageProgram_r(idLexer& src, byte** pic, int* width, int* hei
 	AppendToken(token);
 
 	if (!token.Icmp("heightmap")) {
+		textureUsage_t childUsage = TD_BUMP;
 		MatchAndAppendToken(src, "(");
 
-		if (!R_ParseImageProgram_r(src, pic, width, height, timestamps, usage)) {
+		if (!R_ParseImageProgram_r(src, pic, width, height, timestamps, &childUsage)) {
 			return false;
 		}
 
@@ -488,16 +489,17 @@ static bool R_ParseImageProgram_r(idLexer& src, byte** pic, int* width, int* hei
 	if (!token.Icmp("addnormals")) {
 		byte* pic2 = NULL;
 		int		width2, height2;
+		textureUsage_t childUsage = TD_BUMP;
 
 		MatchAndAppendToken(src, "(");
 
-		if (!R_ParseImageProgram_r(src, pic, width, height, timestamps, usage)) {
+		if (!R_ParseImageProgram_r(src, pic, width, height, timestamps, &childUsage)) {
 			return false;
 		}
 
 		MatchAndAppendToken(src, ",");
 
-		if (!R_ParseImageProgram_r(src, pic ? &pic2 : NULL, &width2, &height2, timestamps, usage)) {
+		if (!R_ParseImageProgram_r(src, pic ? &pic2 : NULL, &width2, &height2, timestamps, &childUsage)) {
 			if (pic) {
 				R_StaticFree(*pic);
 				*pic = NULL;
@@ -523,9 +525,10 @@ static bool R_ParseImageProgram_r(idLexer& src, byte** pic, int* width, int* hei
 	}
 
 	if (!token.Icmp("smoothnormals")) {
+		textureUsage_t childUsage = TD_BUMP;
 		MatchAndAppendToken(src, "(");
 
-		if (!R_ParseImageProgram_r(src, pic, width, height, timestamps, usage)) {
+		if (!R_ParseImageProgram_r(src, pic, width, height, timestamps, &childUsage)) {
 			return false;
 		}
 

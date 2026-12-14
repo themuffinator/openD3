@@ -219,7 +219,11 @@ idCVar image_useNormalCompression(
 	"image_useNormalCompression",
 	"0",
 	CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGER,
+#if defined( OPEND3 )
+	"block-compress bump maps (and allow Doom 3's shipped RXGB/DXT normal maps): 0 = keep uncompressed RGBA8 from source .tga (Doom 3 High/Ultra behaviour; user dds/ packs still load), 2 = DXT5 RXGB (1 reads as 2)",
+#else
 	"block-compress bump maps decoded from TGA/PNG/JPG/BC5 sources or built by image programs: 0 = keep uncompressed RGBA8, 2 = DXT5 RXGB as Quake 4 stores its own (1 reads as 2)",
+#endif
 	0,
 	2 );
 idCVar image_picmip(

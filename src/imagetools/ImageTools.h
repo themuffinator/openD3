@@ -67,6 +67,7 @@ public:
 	struct resolve_t {
 		std::string					name;
 		bool						allowPrecompressed = false;
+		bool						bumpUsage = false;
 		bool						result = false;
 		std::string					ddsName;
 		ID_TIME_T					timestamp = FILE_NOT_FOUND_TIMESTAMP;
@@ -80,7 +81,7 @@ public:
 	size_t							bytes = 0;
 
 	const file_t *					FindFile( const char *name ) const;
-	const resolve_t *				FindResolve( const char *name, bool allowPrecompressed ) const;
+	const resolve_t *				FindResolve( const char *name, bool allowPrecompressed, bool bumpUsage = false ) const;
 };
 
 class idScopedImageFileTape {

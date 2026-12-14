@@ -1370,6 +1370,46 @@ run a map.
     root origin/axis), remote security-camera subview interpolation, live
     two-client ban-enforcement testing, interactive pause-menu playtime visual
     layout inspection, and Resurrection of Evil campaign maps.
+- **2026-12-14, Shipped Doom 3 normal-map DDS gating (`image_useNormalCompression`):**
+  - Root cause: Doom 3's retail `base/pak001.pk4` ships precompressed `RXGB` and
+    `DXT1` normal maps alongside full uncompressed `.tga` sources (`pak004.pk4`,
+    `pak002.pk4`), which retail Doom 3 skips whenever `image_useNormalCompression`
+    is `0` (High and Ultra). Loading the shipped `RXGB` `addnormals(...)` cache
+    for `textures/base_door/jumbodoor` produced visible 4x4 block stepping along
+    the angled door bevels in `game/alphalabs1` under Doom 3's specular ramp.
+  - Fix (marked `OPEND3`): added `R_ResolvePreferredDDSImageSourceForUsage()` in
+    `src/imagetools/Image_files.cpp` (with `bumpUsage` tracked on
+    `idImageFileTape::resolve_t` in `src/imagetools/ImageTools.h`) so shipped
+    (`FS_FILE_ORIGIN_SHIPPED`) DXT1/DXT5/RXGB normal maps are skipped when
+    `usage == TD_BUMP` and `image_useNormalCompression == 0`, while leaving
+    user-added `dds/` packs (`FS_FILE_ORIGIN_ADDED`) and BC7 packs eligible;
+    propagated `TD_BUMP` into recursive `heightmap`, `addnormals`, and
+    `smoothnormals` calls in `src/imagetools/Image_program.cpp` and
+    `R_LoadImageInternal` so nested `*_local` inputs also skip shipped DXT
+    caches; extended `R_RetailProgramInputReplaced` to honour loose/mod input
+    overrides against shipped `dds/` program caches; routed `PredictDirectDDSPayload`,
+    `ActuallyLoadImage`, and `Reload` in `src/renderer/Image_load.cpp` through
+    the usage-aware resolver; and recorded `useNormalCompression` in
+    `idImage::reductionKey_t` (`src/renderer/Image.h`, `Image_load.cpp`) so live
+    `image_useNormalCompression` changes reload bump maps cleanly.
+  - Verified live on `game/alphalabs1` (1280x720 windowed, `ui_retained 1`,
+    `image_usePrecompressedTextures 1`, `image_useNormalCompression 0`) on both
+    OpenGL and Vulkan: `addnormals(...jumbodoor_local...)` and
+    `jumbodoorguts_local` load as uncompressed `RGBA8` while `jumbodoor_d` and
+    `jumbodoor_s` stay `DXT1`, angled door bevels render cleanly without block
+    stepping on both backends (with `r_useShadowMap 1` and `0`) and zero
+    renderer/image warnings; live `image_useNormalCompression 0 -> 2 -> 0`
+    toggle reloads bump maps between `RGBA8` and `DXT5`; warm-cache reload writes
+    zero `.bimage` files; and a synthetic user-added `dds/` pack
+    (`FS_FILE_ORIGIN_ADDED`) still loads compressed `DXT5` bump textures while
+    shipped `pak001.pk4` normal maps remain skipped.
+  - Automated checks: added `test_doom3_shipped_normal_maps_follow_normal_compression()`
+    to `tools/tests/renderer_picmip_policy.py` (pass), `suite_inventory.py`
+    (pass), 236/236 native tests in `builddir-tests` OK, and all renderer, image,
+    filesystem and preset checks passing in `opend3_validate.py checks` (394/401
+    passing in a dirty concurrent tree; the 7 unrelated `ui_*` /
+    `native_input_driver.py` failures were concurrent working-tree drift and
+    20-way `clang++` compile timeouts).
 
 ## Open items
 

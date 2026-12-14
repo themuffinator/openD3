@@ -446,12 +446,19 @@ private:
 		int						decodedFormat = 0;	// R_DecodedImageCompression's answer
 		int						decodedColor = 0;
 		int						usePrecompressed = 0;
+#if defined( OPEND3 )
+		int						useNormalCompression = 0;
+#endif
 		bool					known = false;
 		bool operator==( const reductionKey_t &other ) const {
 			return known && other.known && policy.maxDimension == other.policy.maxDimension
 				&& policy.mipShift == other.policy.mipShift && policy.minDimension == other.policy.minDimension
 				&& decodedFormat == other.decodedFormat && decodedColor == other.decodedColor
-				&& usePrecompressed == other.usePrecompressed;
+				&& usePrecompressed == other.usePrecompressed
+#if defined( OPEND3 )
+				&& useNormalCompression == other.useNormalCompression
+#endif
+				;
 		}
 	};
 	reductionKey_t		CurrentReductionKey() const;
@@ -850,6 +857,7 @@ void R_LoadImageForUsage(const char* name, byte** pic, int* width, int* height, 
 // retailResultSuperseded: set when Quake 4's own progimg/ result was passed over
 // because one of the program's inputs comes from outside the shipped packs.
 bool R_ResolvePreferredDDSImageSource(const char* name, idStr& ddsName, ID_TIME_T* timestamp, bool allowPrecompressedDDS, bool* precompressedDDS, bool* retailResultSuperseded = NULL);
+bool R_ResolvePreferredDDSImageSourceForUsage(const char* name, idStr& ddsName, ID_TIME_T* timestamp, bool allowPrecompressedDDS, bool* precompressedDDS, textureUsage_t usage, bool* retailResultSuperseded = NULL);
 // The full OS paths of the loose files (outside any pk4) an image or image
 // program reads, comma-separated; returns how many it found. Diagnostics only:
 // it opens every input.

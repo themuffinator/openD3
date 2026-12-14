@@ -449,6 +449,65 @@ def test_reload_decodes_on_workers_from_recorded_reads():
     assert_true("bool		ReloadOrDefer( std::shared_ptr<imageDecodeJob_t> &job );" in image_h, "the route is part of idImage")
 
 
+def test_doom3_shipped_normal_maps_follow_normal_compression():
+    """Shipped Doom 3 DXT/RXGB normal maps stay off while image_useNormalCompression is 0, keeping user dds/ packs eligible."""
+
+    def body(source, signature):
+        text = source[source.index(signature):]
+        return text[:text.index("\n}\n")]
+
+    files = read_repo_file(IMAGE_FILES_CPP)
+    program = read_repo_file(Path("src") / "imagetools" / "Image_program.cpp")
+    tools_h = read_repo_file(Path("src") / "imagetools" / "ImageTools.h")
+    image_h = read_repo_file(IMAGE_H)
+    image_load = read_repo_file(IMAGE_LOAD_CPP)
+
+    try_resolve = body(files, "static bool R_TryResolvePreferredDDSImageSource(")
+    for snippet in (
+        "#if defined( OPEND3 )",
+        "bumpUsage && !R_NormalCompressionEnabled()",
+        "fileSystem->GetFileOrigin( candidateName.c_str() ) == FS_FILE_ORIGIN_SHIPPED",
+    ):
+        assert_true(snippet in try_resolve, f"shipped normal-map DDS gate missing {snippet!r}")
+
+    resolve_for_usage = body(files, "bool R_ResolvePreferredDDSImageSourceForUsage(")
+    assert_true(
+        "FindResolve( key, allowPrecompressedDDS, true )" in resolve_for_usage
+        and "R_ResolvePreferredDDSImageSourceUntaped(" in resolve_for_usage,
+        "usage-aware DDS resolve must record and replay bumpUsage on the image file tape",
+    )
+    assert_true("bool\t\t\t\t\t\tbumpUsage = false;" in tools_h, "tape resolve key must distinguish bump usage")
+    assert_true(
+        "R_ResolvePreferredDDSImageSourceForUsage( name.c_str(), preferredDDSName, &preferredDDSTime, false, NULL, usage )"
+        in body(files, "static void R_LoadImageInternal("),
+        "nested image-program inputs must resolve preferred DDS with their declared usage",
+    )
+
+    parse_program = body(program, "static bool R_ParseImageProgram_r(")
+    assert_true(
+        parse_program.count("textureUsage_t childUsage = TD_BUMP;") == 3,
+        "heightmap, addnormals and smoothnormals must propagate TD_BUMP to recursive input loads and timestamp probes",
+    )
+
+    for signature in (
+        "bool idImage::PredictDirectDDSPayload( idStr &path ) const {",
+        "void idImage::ActuallyLoadImage( bool fromBackEnd ) {",
+        "void idImage::Reload( bool force ) {",
+    ):
+        assert_true(
+            "R_ResolvePreferredDDSImageSourceForUsage(" in body(image_load, signature),
+            f"{signature} must route preferred DDS lookup through R_ResolvePreferredDDSImageSourceForUsage",
+        )
+
+    assert_true(
+        "key.useNormalCompression = ( usage == TD_BUMP && image_useNormalCompression.GetInteger() > 0 ) ? 1 : 0;"
+        in body(image_load, "idImage::reductionKey_t idImage::CurrentReductionKey() const {"),
+        "CurrentReductionKey must track image_useNormalCompression for TD_BUMP so live toggles reload bump maps",
+    )
+    assert_true("useNormalCompression == other.useNormalCompression" in image_h,
+                "reductionKey_t equality must compare useNormalCompression")
+
+
 def main():
     test_picmip_cvars_are_declared_with_explicit_ranges()
     test_picmip_filter_buckets_are_shared_constants()
@@ -460,6 +519,7 @@ def main():
     test_exact_halvings_reuse_the_mip_chain_filter()
     test_reduction_changes_reload_images_without_a_restart()
     test_reload_decodes_on_workers_from_recorded_reads()
+    test_doom3_shipped_normal_maps_follow_normal_compression()
     print("renderer_picmip_policy: ok")
     return 0
 

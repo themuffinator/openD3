@@ -482,9 +482,9 @@ const idImageFileTape::file_t *idImageFileTape::FindFile( const char *name ) con
 	return NULL;
 }
 
-const idImageFileTape::resolve_t *idImageFileTape::FindResolve( const char *name, bool allowPrecompressed ) const {
+const idImageFileTape::resolve_t *idImageFileTape::FindResolve( const char *name, bool allowPrecompressed, bool bumpUsage ) const {
 	for ( const resolve_t &resolve : resolves ) {
-		if ( resolve.allowPrecompressed == allowPrecompressed && resolve.name == name ) {
+		if ( resolve.allowPrecompressed == allowPrecompressed && resolve.bumpUsage == bumpUsage && resolve.name == name ) {
 			return &resolve;
 		}
 	}
@@ -1864,7 +1864,16 @@ static bool R_ImageHasRetailProgramDDSName( const char *imageProgram ) {
 	return strchr( imageProgram, '(' ) != NULL;
 }
 
-static bool R_TryResolvePreferredDDSImageSource( const idStr &candidateName, idStr &ddsName, ID_TIME_T *timestamp, bool allowPrecompressedDDS, bool *precompressedDDS, const char **rejectReason = NULL ) {
+#if defined( OPEND3 )
+static bool R_NormalCompressionEnabled( void ) {
+	if ( cvarSystem == NULL || cvarSystem->Find( "image_useNormalCompression" ) == NULL ) {
+		return false;
+	}
+	return cvarSystem->GetCVarInteger( "image_useNormalCompression" ) > 0;
+}
+#endif
+
+static bool R_TryResolvePreferredDDSImageSource( const idStr &candidateName, idStr &ddsName, ID_TIME_T *timestamp, bool allowPrecompressedDDS, bool *precompressedDDS, const char **rejectReason = NULL, bool bumpUsage = false ) {
 	if ( rejectReason != NULL ) {
 		*rejectReason = "no such file";
 	}
@@ -1885,6 +1894,24 @@ static bool R_TryResolvePreferredDDSImageSource( const idStr &candidateName, idS
 			}
 			return false;
 		}
+#if defined( OPEND3 )
+		// Doom 3 ships uncompressed .tga sources alongside pak001.pk4's
+		// precompressed DXT/RXGB normal maps, and retail Doom 3 skips
+		// precompressed bump maps unless image_useNormalCompression is on
+		// (High and Ultra keep normal maps uncompressed to avoid 4x4 RXGB
+		// block stepping on bevels and specular highlights). User-added
+		// dds/ packs (FS_FILE_ORIGIN_ADDED) stay eligible regardless.
+		if ( bumpUsage && !R_NormalCompressionEnabled() &&
+			 fileSystem != NULL &&
+			 fileSystem->GetFileOrigin( candidateName.c_str() ) == FS_FILE_ORIGIN_SHIPPED ) {
+			if ( rejectReason != NULL ) {
+				*rejectReason = "shipped DXT/RXGB normal map ignored because image_useNormalCompression is 0";
+			}
+			return false;
+		}
+#else
+		(void)bumpUsage;
+#endif
 		ddsName = candidateName;
 		if ( timestamp != NULL ) {
 			*timestamp = ddsTimestamp;
@@ -2249,7 +2276,7 @@ static bool R_RetailProgramInputReplaced( const char *imageProgram, idStr &repla
 R_ResolvePreferredDDSImageSource
 =============
 */
-static bool R_ResolvePreferredDDSImageSourceUntaped( const char *cname, idStr &ddsName, ID_TIME_T *timestamp, bool allowPrecompressedDDS, bool *precompressedDDS, bool *retailResultSuperseded ) {
+static bool R_ResolvePreferredDDSImageSourceUntaped( const char *cname, idStr &ddsName, ID_TIME_T *timestamp, bool allowPrecompressedDDS, bool *precompressedDDS, bool *retailResultSuperseded, bool bumpUsage = false ) {
 	if ( precompressedDDS != NULL ) {
 		*precompressedDDS = false;
 	}
@@ -2281,9 +2308,14 @@ static bool R_ResolvePreferredDDSImageSourceUntaped( const char *cname, idStr &d
 			continue;
 		}
 		const char *rejectReason = NULL;
-		if ( R_TryResolvePreferredDDSImageSource( candidates[i], ddsName, timestamp, allowPrecompressedDDS, precompressedDDS, &rejectReason ) ) {
+		if ( R_TryResolvePreferredDDSImageSource( candidates[i], ddsName, timestamp, allowPrecompressedDDS, precompressedDDS, &rejectReason, bumpUsage ) ) {
 			idStr replacedInput;
-			if ( origins[i] == R_RETAIL_PROGRAM_DDS_ORIGIN &&
+			const bool retailProgramDDS = ( origins[i] == R_RETAIL_PROGRAM_DDS_ORIGIN )
+#if defined( OPEND3 )
+				|| ( strchr( cname, '(' ) != NULL && R_ImageNameHasDDSShadowPrefix( candidates[i] ) )
+#endif
+				;
+			if ( retailProgramDDS &&
 				 fileSystem->GetFileOrigin( candidates[i].c_str() ) == FS_FILE_ORIGIN_SHIPPED &&
 				 R_RetailProgramInputReplaced( cname, replacedInput ) ) {
 				ddsName.Clear();
@@ -2359,6 +2391,57 @@ bool R_ResolvePreferredDDSImageSource( const char *cname, idStr &ddsName, ID_TIM
 		&resolve.precompressed, &resolve.superseded );
 	resolve.ddsName = found.c_str();
 	if ( imageFileTape->FindResolve( key, allowPrecompressedDDS ) == NULL ) {
+		imageFileTape->resolves.push_back( resolve );
+	}
+	ddsName = found;
+	if ( timestamp != NULL ) {
+		*timestamp = resolve.timestamp;
+	}
+	if ( precompressedDDS != NULL ) {
+		*precompressedDDS = resolve.precompressed;
+	}
+	if ( retailResultSuperseded != NULL ) {
+		*retailResultSuperseded = resolve.superseded;
+	}
+	return resolve.result;
+}
+
+bool R_ResolvePreferredDDSImageSourceForUsage( const char *cname, idStr &ddsName, ID_TIME_T *timestamp, bool allowPrecompressedDDS, bool *precompressedDDS, textureUsage_t usage, bool *retailResultSuperseded ) {
+	const bool bumpUsage = ( usage == TD_BUMP );
+	if ( !bumpUsage ) {
+		return R_ResolvePreferredDDSImageSource( cname, ddsName, timestamp, allowPrecompressedDDS, precompressedDDS, retailResultSuperseded );
+	}
+	if ( imageFileTape == NULL ) {
+		return R_ResolvePreferredDDSImageSourceUntaped( cname, ddsName, timestamp, allowPrecompressedDDS, precompressedDDS, retailResultSuperseded, true );
+	}
+	const char *key = cname != NULL ? cname : "";
+	if ( imageFileTapeMode == IMAGE_TAPE_REPLAY ) {
+		const idImageFileTape::resolve_t *resolve = imageFileTape->FindResolve( key, allowPrecompressedDDS, true );
+		if ( resolve == NULL ) {
+			imageFileTape->missed = true;
+			return false;
+		}
+		ddsName = resolve->ddsName.c_str();
+		if ( timestamp != NULL ) {
+			*timestamp = resolve->timestamp;
+		}
+		if ( precompressedDDS != NULL ) {
+			*precompressedDDS = resolve->precompressed;
+		}
+		if ( retailResultSuperseded != NULL ) {
+			*retailResultSuperseded = resolve->superseded;
+		}
+		return resolve->result;
+	}
+	idImageFileTape::resolve_t resolve;
+	resolve.name = key;
+	resolve.allowPrecompressed = allowPrecompressedDDS;
+	resolve.bumpUsage = true;
+	idStr found;
+	resolve.result = R_ResolvePreferredDDSImageSourceUntaped( cname, found, &resolve.timestamp, allowPrecompressedDDS,
+		&resolve.precompressed, &resolve.superseded, true );
+	resolve.ddsName = found.c_str();
+	if ( imageFileTape->FindResolve( key, allowPrecompressedDDS, true ) == NULL ) {
 		imageFileTape->resolves.push_back( resolve );
 	}
 	ddsName = found;
@@ -3506,7 +3589,7 @@ static void R_LoadImageInternal( const char *cname, byte **pic, int *width, int 
 
 	idStr preferredDDSName;
 	ID_TIME_T preferredDDSTime = FILE_NOT_FOUND_TIMESTAMP;
-	if ( ext != "dds" && R_ResolvePreferredDDSImageSource( name.c_str(), preferredDDSName, &preferredDDSTime, false, NULL ) ) {
+	if ( ext != "dds" && R_ResolvePreferredDDSImageSourceForUsage( name.c_str(), preferredDDSName, &preferredDDSTime, false, NULL, usage ) ) {
 		if ( pic == NULL ) {
 			// timestamp-only probe: the resolve already opened this file and read
 			// its timestamp, so don't open it a second time
