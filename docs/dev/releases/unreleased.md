@@ -83,12 +83,13 @@ is limited to what the [rebase record](../doom3-rebase.md#verified) covers. See
   generated Doom 3 retained suite to 20 documents), following upstream openQ4's
   retained console structure (header band, 44-row `16 dp` scrollable log, slim
   scrollbars, unread-lines chip, chamfered edit trough with trailing OSK toggle,
-  docked 8-row autocomplete card with metadata footer, and compact notify stack)
-  in Doom 3's visual identity (dark obsidian-slate glass body with glowing
-  `#99CCFF`/`#00FFFF` hairline rail, 2:1 condensed fixed-cell `bigchars-small`
-  log and input cells, `english`/`bank`/`an` chrome typography, cyan `]` prompt,
-  baseline-bar/block cursor, `well.select` and `#FFBF66` modified-CVar accents),
-  fix console history replay colour bleed on rewrap, and promote
+  docked 8-row autocomplete card with flex metadata footer, and compact notify
+  stack) in Doom 3's visual identity (dark obsidian-slate glass body with
+  glowing `#99CCFF`/`#00FFFF` hairline rail, modern CLI monospace `mono`
+  (`Roboto Mono`, SIL OFL 1.1) log/input/completions/footer text, `english`/`bank`
+  header typography, cyan `]` prompt, cyan insert/overstrike caret, `well.select`
+  and `#FFBF66` modified-CVar accents), fix console history replay colour bleed
+  on rewrap and autocomplete footer right-edge clipping, and promote
   `console_presentation_contract.py` to passing (`401` checks, `16` pending).
 - Write stamped, versioned, cross-build `OQ4S`/`OQ4F` savegame payloads across
   both `src/game/` and `src/d3xp/` (`GAME-02`) alongside `Session.cpp`'s `OQ4I`

@@ -5912,8 +5912,9 @@ void idConsoleLocal::PublishRetained( float open, bool forced ) {
 			char probeCount[64];
 			BuildCompletionMetadata( 72, probeMeta, sizeof( probeMeta ), probeCount, sizeof( probeCount ) );
 			if ( probeMeta[0] != '\0' ) {
-				const float metaNeededW = ( static_cast<float>( strlen( probeMeta ) ) + 2.0f ) * metaAdvance + 96.0f;
-				minCardW = idMath::ClampFloat( 280.0f, 460.0f, metaNeededW );
+				const float probeCountW = static_cast<float>( strlen( probeCount ) ) * metaAdvance;
+				const float metaNeededW = ( static_cast<float>( strlen( probeMeta ) ) + 2.0f ) * metaAdvance + probeCountW + 44.0f;
+				minCardW = idMath::ClampFloat( 280.0f, 520.0f, metaNeededW );
 			} else {
 				minCardW = 200.0f;
 			}
@@ -5990,7 +5991,12 @@ void idConsoleLocal::PublishRetained( float open, bool forced ) {
 		if ( showFooter ) {
 			char metaBuf[MAX_EDIT_LINE];
 			char countBuf[64];
-			const int maxMetaChars = Max( 8, static_cast<int>( std::floor( ( cardW - 88.0f ) / metaAdvance ) ) );
+			// Measure the actual count badge first so the helper description uses
+			// the exact remaining footer width without scissoring its right edge.
+			BuildCompletionMetadata( 0, NULL, 0, countBuf, sizeof( countBuf ) );
+			const float countW = static_cast<float>( strlen( countBuf ) ) * metaAdvance;
+			const float metaAvailDp = Max( 48.0f, cardW - 42.0f - countW );
+			const int maxMetaChars = Max( 8, static_cast<int>( std::floor( metaAvailDp / metaAdvance ) ) );
 			BuildCompletionMetadata( maxMetaChars, metaBuf, sizeof( metaBuf ), countBuf, sizeof( countBuf ) );
 			std::string metaText, countText;
 			Con_AppendCleanUtf8( metaText, metaBuf );

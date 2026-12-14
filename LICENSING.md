@@ -7,7 +7,7 @@ General Public License version 3, and its dependencies keep their own licences.
 | --- | --- |
 | Engine and engine-authored support code (everything under `src/` outside the game trees and `src/external/`) | [GNU GPL version 3](LICENSE), retained per-file notices and the applicable [Doom 3](LICENSES/DOOM-3-ADDITIONAL-TERMS.txt) or [Doom 3 BFG](LICENSES/DOOM-3-BFG-ADDITIONAL-TERMS.txt) Additional Terms |
 | Game library in `src/game/` (Doom 3) and `src/d3xp/` (Resurrection of Evil), including openD3's changes to it | [GNU GPL version 3](LICENSE) with the [Doom 3 Additional Terms](LICENSES/DOOM-3-ADDITIONAL-TERMS.txt), as id Software released it; original notices preserved |
-| Third-party dependencies | Their own retained licences; see the [dependency notices](LICENSES/), the individual source trees and the Meson wraps |
+| Third-party dependencies | Their own retained licences; see the [dependency notices](LICENSES/), the individual source trees and the Meson wraps (including [Roboto Mono](LICENSES/RobotoMono-OFL.txt) under SIL OFL 1.1 for the console monospace font) |
 | Retail Doom 3 content | Not included or relicensed; users supply their own copy |
 
 Because both sides are GPLv3, openD3 has no licence boundary between engine and

@@ -32,7 +32,7 @@ FONTS_DIR = ROOT / "content" / "baseod3" / "pak0" / "fonts"
 
 # The default face is english.ttf: the renderer resolves "fonts" to
 # "fonts/english" and looks for the .ttf beside that folder.
-FACES = ("english", "an", "bank", "micro", "bigchars")
+FACES = ("english", "an", "bank", "micro", "bigchars", "mono")
 LATIN_ONLY_FACES: set[str] = set()
 CELL_FACES = {"bigchars"}
 # Filled-coverage overlap above which two letters count as one drawing.

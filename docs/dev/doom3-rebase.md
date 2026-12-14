@@ -1311,27 +1311,29 @@ run a map.
     log, `30 dp` header band with `CONSOLE` title and version, slim
     hover-expanding scrollbars, unread-lines chip, `32 dp` chamfered edit trough
     with trailing on-screen keyboard toggle, docked 8-row autocomplete card with
-    metadata footer, and 4-row top-leading notify stack) in Doom 3's visual
-    identity (`docs/dev/ui-visual-design.md` sections 4, 5, 6 and 10.15):
-    obsidian-slate glass body with subtle `plate.sheen`, `45°` bottom-left
-    chamfer, Doom 3 glowing `plate.outline` (`#99CCFF`) hairline rail +
-    `console.rule` (`#00FFFF`) inner accent + `chrome.glow` falloff, 2:1
-    condensed fixed-cell `bigchars-small` (`8 x 16 dp` log/completions and
-    `9 x 18 dp` input, wired in `src/ui/RetainedUI.cpp` sharing
-    `fonts/bigchars.ttf` under `OPEND3`), `english`/`bank`/`an` chrome
-    typography, cyan `]` prompt, baseline-bar insert / solid-block overstrike
-    cursor, `well.select` (`#4C8580`) selection bands, `#00FFFF` match
-    highlights, `#99CCCC` default values, and `#FFBF66` (`text.data`) modified
-    values. Tuned `Con_RetainedColour` (`C_COLOR_CONSOLE` = `0x00FFFF`) under
-    `OPEND3` and fixed `idConsoleLocal::Print` to terminate colour escapes in
+    flex metadata footer, and 4-row top-leading notify stack) in Doom 3's visual
+    identity (`docs/dev/ui-visual-design.md` sections 4, 5 and 6): obsidian-slate
+    glass body with subtle `plate.sheen`, `45°` bottom-left chamfer, Doom 3
+    glowing `plate.outline` (`#99CCFF`) hairline rail + `console.rule`
+    (`#00FFFF`) inner accent + `chrome.glow` falloff, modern CLI monospace
+    `mono` (`content/baseod3/pak0/fonts/mono.ttf`, static decomposed `Roboto Mono`
+    under SIL OFL 1.1 with `LICENSES/RobotoMono-OFL.txt`, registered in
+    `src/ui/RetainedUI.cpp` and verified by `ttf_font_integrity.py` across all 6
+    faces), `english`/`bank` header typography, cyan `]` prompt, cyan
+    insert/overstrike caret, `well.select` (`#4C8580`) selection bands, `#00FFFF`
+    match highlights, `#99CCCC` default values, and `#FFBF66` (`text.data`)
+    modified values. Tuned `Con_RetainedColour` (`C_COLOR_CONSOLE` = `0x00FFFF`)
+    under `OPEND3`, fixed `idConsoleLocal::Print` to terminate colour escapes in
     `printHistory` with `S_COLOR_DEFAULT` so `RebuildBufferFromHistory()` never
-    bleeds `^1` warning red across subsequent lines on rewrap, adapted
-    `tools/tests/console_presentation_contract.py` to Doom 3's
-    `doom3_menu_console` and `doom3_menu_keyboard` generators, and promoted it
-    to passing in `opend3_validate.py` (`401` checks, `16` pending). Verified
+    bleeds `^1` warning red across subsequent lines on rewrap, measured the
+    actual `countBuf` width before computing `maxMetaChars` alongside a flex
+    `text-overflow: ellipsis` footer so helper descriptions never scissor at the
+    right edge, adapted `tools/tests/console_presentation_contract.py` to Doom
+    3's `doom3_menu_console` and `doom3_menu_keyboard` generators, and promoted
+    it to passing in `opend3_validate.py` (`401` checks, `16` pending). Verified
     live on both OpenGL and Vulkan at 1280x720 over the main menu and
-    `game/alphalabs1` with autocomplete popups, baseline cursor, scrolled state,
-    and notify lines.
+    `game/alphalabs1` with autocomplete popups, helper footer, cursor, and
+    notify lines.
   - Stamped, versioned, checksummed cross-build savegames (`GAME-02`, open item
     2): implemented clean original GPLv3 stamped v5 headers (`OQ4S`,
     `OPEND3_SAVEGAME_PORTABLE_VERSION` = 5, `BUILD_NUMBER`, source hash/count,

@@ -7,23 +7,22 @@ unread-lines chip, 32 dp chamfered edit trough with trailing on-screen keyboard
 key, docked 8-row autocomplete card with metadata footer, and 4-row top-leading
 notify stack — keeping ``src/framework/ConsolePresentation.h`` unchanged from
 upstream) rendered in Doom 3's visual identity (``docs/dev/ui-visual-design.md``
-sections 4, 5, 6 and 10.15):
+sections 4, 5 and 6) with a modern CLI monospace font:
 
   * Palette & chrome: deep UAC dark slate-black glass body grounded in
     `plate.shade` / `plate.page` with subtle `plate.sheen`, 45-degree bottom-left
     chamfer, Doom 3 glowing `plate.outline` (#99CCFF) hairline rail with crisp
     `console.rule` (#00FFFF) accent and `chrome.glow` (#80B2CC) falloff,
     `rule.title` dividers, and `well.select` (#4C8580) selection highlights.
-  * Typography: Doom 3's shipped faces throughout — 2:1 condensed fixed-cell
-    `bigchars-small` (`fonts/bigchars.ttf` at 8 x 16 dp in log/completions and
-    9 x 18 dp in the edit line), `english` for the `CONSOLE` header title,
-    `bank` for the version line, unread count and completion badge, and `an`
-    for the compact metadata description footer.
-  * Classic Doom 3 terminal cues: `#00FFFF` (`console.text`) default log text
-    and cyan `]` square-bracket prompt, `#FFFFFF` (`console.input`) typed line,
-    horizontal baseline-bar insert / solid-block overstrike cursor, `#00FFFF`
-    matched completion substring, `#99CCCC` (`text.value`) default CVar values,
-    and `#FFBF66` (`text.data`) modified CVar values.
+  * Typography: modern CLI monospace ``mono`` (Roboto Mono, SIL OFL 1.1,
+    ``fonts/mono.ttf``) for the log (13 dp), edit line (14 dp), completion rows
+    (13 dp), metadata footer (11.5 dp) and notify stack (13 dp); Doom 3's
+    ``english`` for the `CONSOLE` header title and ``bank`` for the version line
+    and unread-lines badge.
+  * Doom 3 console cues: `#00FFFF` (`console.text`) default log text and cyan
+    `]` prompt, `#FFFFFF` (`console.input`) typed line, cyan insert/overstrike
+    caret, `#00FFFF` matched completion substring, `#99CCCC` (`text.value`)
+    default CVar values, and `#FFBF66` (`text.data`) modified CVar values.
 
 ``tools/tests/console_presentation_contract.py`` pins the slot counts and
 metrics here to ``src/framework/ConsolePresentation.h`` and ``Console.cpp``.
@@ -32,8 +31,8 @@ metrics here to ``src/framework/ConsolePresentation.h`` and ``Console.cpp``.
 from __future__ import annotations
 
 from doom3_menu_kit import (
-    FACE_AN, FACE_BANK, FACE_DEFAULT, NO_POINTER, U, Document, absolute, colour, font, group, hairline, keyword, label,
-    length, linear, number, path, rgb, solid, stroke, token, vector,
+    FACE_BANK, FACE_DEFAULT, NO_POINTER, Document, absolute, colour, font, group, hairline, keyword, label, length,
+    linear, number, path, rgb, solid, stroke, token, vector,
 )
 from doom3_menu_pages import PLACEHOLDER
 
@@ -43,10 +42,10 @@ ROWS = 44                 # log rows: a full-height console at 720 dp
 SEGMENTS = 4              # coloured runs per row; trailing text shares the last run
 NOTIFY_ROWS = 4           # Console.cpp NUM_CON_TIMES
 COMPLETION_ROWS = 8       # Console.cpp CON_COMPLETION_MAX_VISIBLE
-ROW_H = 16.0              # dp: one log row (8 x 16 dp condensed BigChars small cells)
-LOG_FONT = 16.0           # dp: bigchars-small -> exact 8 x 16 dp fixed-cell pitch
-INPUT_FONT = 18.0         # dp: bigchars-small -> exact 9 x 18 dp fixed-cell pitch
-COMP_FONT = 16.0          # dp: bigchars-small -> exact 8 x 16 dp inside 20 dp rows
+ROW_H = 16.0              # dp: one log row
+LOG_FONT = 13.0           # dp: modern CLI monospace (Roboto Mono) log & completion rows
+INPUT_FONT = 14.0         # dp: modern CLI monospace edit line
+META_FONT = 11.5          # dp: modern CLI monospace footer description & count badge
 HEADER_H = 30.0           # dp: top title & version band
 FIELD_H = 32.0            # dp: chamfered edit-line trough
 FIELD_GAP = 8.0           # dp: vertical breathing room under and over the edit trough
@@ -60,15 +59,14 @@ COMP_DEFAULT_X = SIDE + 22.0  # dp: default left anchor aligned to edit text sta
 CUT = 12.0                # dp: panel's 45-degree chamfer cut at its leading foot
 RULER = 100.0             # dp: ruler box side for pixel-to-dp conversion
 
-FACE_SMALL = "bigchars-small"  # fonts/bigchars.ttf condensed 2:1 (section 10.15)
-TITLE = "#str_233604"          # CONSOLE
+FACE_MONO = "mono"        # fonts/mono.ttf (Roboto Mono, SIL OFL 1.1; 1229/2048 em pitch)
+TITLE = "#str_233604"     # CONSOLE
 
 # Doom 3 visual identity tokens (docs/dev/ui-visual-design.md sections 4 & 10.15).
 BODY_TOP = rgb("#03080E", 0.95)          # deep obsidian slate over plate.shade
 BODY_BOTTOM = rgb("#081520", 0.92)       # subtle Doom 3 steel-blue depth near rail
 SHEEN_START = token("plate.sheen", 0.05) # faint Doom 3 glass corner sheen
 SHEEN_END = token("plate.sheen", 0.0)
-RAIL_LINE = token("plate.outline", 0.92) # #99CCFF Doom 3 menu outline hairline
 RAIL_CYAN = [0.0, 1.0, 1.0, 0.90]        # #00FFFF console.rule inner accent
 RIM_GLOW = token("chrome.glow", 0.28)    # #80B2CC downward rail glow
 RIM_CLEAR = token("chrome.glow", 0.0)
@@ -92,11 +90,11 @@ POPUP_TEXT = [1.0, 1.0, 1.0, 0.94]
 POPUP_VALUE = token("text.value", 0.88)  # #99CCCC default CVar values
 POPUP_MODIFIED = token("text.data")      # #FFBF66 modified user CVar values
 POPUP_META = token("text.value", 0.92)   # #99CCCC description text
-POPUP_COUNT = token("text.action", 0.88) # #99FFFF count badge
+POPUP_COUNT = token("text.action", 0.90) # #99FFFF count badge
 
 SCROLL_GUTTER = [1.0, 1.0, 1.0, 0.17]    # section 6.7 scroll bar gutter
 SCROLL_THUMB = token("text.action", 0.85)
-NOTIFY_BACK = rgb("#03080E", 0.64)
+NOTIFY_BACK = rgb("#03080E", 0.66)
 CLEAR = [0.0, 0.0, 0.0, 0.0]
 DEFAULT_LOG_COLOUR = 0x00FFFF
 
@@ -122,14 +120,15 @@ def _packed_colour(state: str, alpha: float) -> list:
     return [_op("/", red, 255), _op("/", green, 255), _op("/", blue, 255), alpha]
 
 
-def _face(family: str, size_dp: float, line_dp: float, tint: list[float], align: str = "left") -> dict:
+def _face(family: str, size_dp: float, line_dp: float, tint: list[float], align: str = "left",
+          whitespace: str = "pre") -> dict:
     return {
         "font-family": font(family),
         "font-size": length(size_dp),
         "line-height": length(line_dp),
         "color": colour(tint),
         "text-align": keyword(align),
-        "white-space": keyword("pre"),
+        "white-space": keyword(whitespace),
     }
 
 
@@ -161,7 +160,7 @@ def _segments(doc: Document, prefix: str, state: str, size: float, line: float) 
         _declare(doc, f"{state}s{j}", "string", "")
         _declare(doc, f"{state}c{j}", "number", DEFAULT_LOG_COLOUR)
         run = _bound_text(doc, ident, f"{state}s{j}", {
-            **_face(FACE_SMALL, size, line, CONSOLE_CYAN),
+            **_face(FACE_MONO, size, line, CONSOLE_CYAN),
             "display": keyword("block"),
             "flex-shrink": number(0),
             **NO_POINTER,
@@ -204,10 +203,10 @@ def _log_rows(doc: Document) -> dict:
         **NO_POINTER,
     }, rows)
     doc.bind("con-rows.bottom", "con-rows", "bottom", _op("-", 0, _state("con.scroll")))
-    # Measures carets in the exact condensed BigChars log font for click/drag hit-testing.
+    # Measures carets in the exact log font for click/drag hit-testing and autocomplete layout.
     measure = label("con-measure", PLACEHOLDER, {
         **absolute(left=0, top=0, width=1, height=ROW_H),
-        **_face(FACE_SMALL, LOG_FONT, ROW_H, CLEAR),
+        **_face(FACE_MONO, LOG_FONT, ROW_H, CLEAR),
         "opacity": number(0),
         **NO_POINTER,
     })
@@ -301,14 +300,14 @@ def _keyboard_key(doc: Document) -> dict:
 
 
 def _edit_line(doc: Document) -> dict:
-    """Chamfered Doom 3 glass edit trough: cyan `]` prompt, white condensed BigChars, D3 cursor & OSK key."""
+    """Chamfered Doom 3 glass edit trough: cyan `]` prompt, modern CLI mono input, caret & OSK key."""
     for name in ("con.inBefore", "con.inSel", "con.inAfter", "con.inGhost"):
         _declare(doc, name, "string", "")
     for name, initial in (("con.caretStart", False), ("con.caretEnd", True), ("con.caretOn", True), ("con.overstrike", False),
                           ("con.focusInput", True), ("con.keys", False), ("con.keysHot", False)):
         _declare(doc, name, "boolean", initial)
     entry = {
-        **_face(FACE_SMALL, INPUT_FONT, FIELD_H, CONSOLE_INPUT),
+        **_face(FACE_MONO, INPUT_FONT, FIELD_H, CONSOLE_INPUT),
         "display": keyword("block"),
         "flex-shrink": number(0),
         **NO_POINTER,
@@ -317,23 +316,19 @@ def _edit_line(doc: Document) -> dict:
     selected = _bound_text(doc, "con-in-sel", "con.inSel", {**entry, "background-color": colour(SELECTION)})
     after = _bound_text(doc, "con-in-after", "con.inAfter", entry)
     ghost = _bound_text(doc, "con-in-ghost", "con.inGhost", {**entry, "color": colour(CONSOLE_GHOST)})
-    cell_w = INPUT_FONT * 0.5  # 9.0 dp for 18 dp bigchars-small
-    # Baseline of 18 dp bigchars-small centered in 32 dp field sits at ~22.75 dp.
-    baseline_top = 22.0
-    block_top = 8.5
+    advance = round(1229.0 / 2048.0 * INPUT_FONT, 3)  # Roboto Mono cell width (8.401 dp)
     carets = []
-    # Classic Doom 3 cyan cursor: horizontal baseline bar when inserting, solid block when overstriking.
+    # Modern CLI vertical bar when inserting, cell-wide underline when overstriking (cyan).
     for ident, state in (("con-caret-a", "con.caretStart"), ("con-caret-b", "con.caretEnd")):
         bar = group(f"{ident}-bar", {
-            **absolute(left=0, top=baseline_top, width=cell_w, height=2.5),
+            **absolute(left=0, top=(FIELD_H - 18) / 2, width=2, height=18),
             "background-color": colour(CONSOLE_CYAN),
-            "opacity": number(1.0),
             **NO_POINTER,
         })
         overstrike = _state("con.overstrike")
-        doc.bind(f"{ident}-bar.height", f"{ident}-bar", "height", _op("select", overstrike, 15.0, 2.5))
-        doc.bind(f"{ident}-bar.top", f"{ident}-bar", "top", _op("select", overstrike, block_top, baseline_top))
-        doc.bind(f"{ident}-bar.opacity", f"{ident}-bar", "opacity", _op("select", overstrike, 0.65, 1.0))
+        doc.bind(f"{ident}-bar.width", f"{ident}-bar", "width", _op("select", overstrike, advance, 2))
+        doc.bind(f"{ident}-bar.height", f"{ident}-bar", "height", _op("select", overstrike, 2, 18))
+        doc.bind(f"{ident}-bar.top", f"{ident}-bar", "top", _op("select", overstrike, (FIELD_H + 18) / 2 - 2, (FIELD_H - 18) / 2))
         at = group(ident, {
             "position": keyword("relative"),
             "display": keyword("none"),
@@ -351,7 +346,7 @@ def _edit_line(doc: Document) -> dict:
     })
     measure = label("con-in-measure", PLACEHOLDER, {
         **absolute(left=0, top=0, width=1, height=FIELD_H),
-        **_face(FACE_SMALL, INPUT_FONT, FIELD_H, CLEAR),
+        **_face(FACE_MONO, INPUT_FONT, FIELD_H, CLEAR),
         "opacity": number(0),
         **NO_POINTER,
     })
@@ -384,11 +379,11 @@ def _edit_line(doc: Document) -> dict:
         **NO_POINTER,
     }, [path("frame", frame_pts, stroke=stroke(solid(INSET_FRAME), 1.0, minimum=1))])
     doc.bind("con-field-frame.opacity", "con-field-frame", "opacity", _op("select", focus, 0.85, 0.28))
-    # Doom 3's signature cyan `]` square-bracket prompt matched to 9 x 18 dp BigChars metrics.
-    prompt = vector("con-prompt", {**absolute(left=10, top=7, width=10, height=18), **NO_POINTER}, [
+    # Doom 3's signature cyan `]` square-bracket prompt sized cleanly for 14 dp Roboto Mono.
+    prompt = vector("con-prompt", {**absolute(left=10, top=9, width=9, height=14), **NO_POINTER}, [
         path("bracket", [
-            (2.0, 2.0), (7.5, 2.0), (7.5, 16.0), (2.0, 16.0),
-            (2.0, 14.0), (5.5, 14.0), (5.5, 4.0), (2.0, 4.0),
+            (2.0, 1.0), (7.0, 1.0), (7.0, 13.0), (2.0, 13.0),
+            (2.0, 11.2), (5.2, 11.2), (5.2, 2.8), (2.0, 2.8),
         ], fill=solid(CONSOLE_CYAN)),
     ])
     keys = _keyboard_key(doc)
@@ -399,7 +394,7 @@ def _edit_line(doc: Document) -> dict:
 
 
 def _completion(doc: Document) -> dict:
-    """Autocomplete card over the edit line in Doom 3 UAC glass/cyan chrome."""
+    """Autocomplete card over the edit line in Doom 3 UAC glass/cyan chrome with flex footer."""
     for name, initial in (("con.compX", COMP_DEFAULT_X), ("con.compW", 240), ("con.compH", 0),
                           ("con.compSel", -1), ("con.compHover", -1)):
         _declare(doc, name, "number", initial)
@@ -408,7 +403,7 @@ def _completion(doc: Document) -> dict:
     for name in ("con.compMeta", "con.compCount"):
         _declare(doc, name, "string", "")
     run_base = {
-        **_face(FACE_SMALL, COMP_FONT, COMP_ROW_H, POPUP_TEXT),
+        **_face(FACE_MONO, LOG_FONT, COMP_ROW_H, POPUP_TEXT),
         "display": keyword("block"),
         "flex-shrink": number(0),
         **NO_POINTER,
@@ -444,7 +439,7 @@ def _completion(doc: Document) -> dict:
         })
         value = _bound_text(doc, f"{ident}-value", f"{state}v", {
             **absolute(right=14, top=0, height=COMP_ROW_H),
-            **_face(FACE_SMALL, COMP_FONT, COMP_ROW_H, POPUP_VALUE, "right"),
+            **_face(FACE_MONO, LOG_FONT, COMP_ROW_H, POPUP_VALUE, "right"),
             **NO_POINTER,
         })
         modified = _state(f"{state}m")
@@ -465,7 +460,6 @@ def _completion(doc: Document) -> dict:
         "box-sizing": keyword("border-box"),
         **NO_POINTER,
     })
-    # Subtle Doom 3 UAC top cyan accent rail instead of Quake 4's orange corner triangle.
     accent = group("con-comp-accent", {
         **absolute(left=1, right=1, top=1, height=2),
         "background-color": colour(token("text.action", 0.55)),
@@ -481,23 +475,42 @@ def _completion(doc: Document) -> dict:
         "background-color": colour(RULE_TITLE),
         **NO_POINTER,
     })
+    # Flex row keeps the helper description expanding cleanly right up to the
+    # badge with ellipsis overflow so right-hand text never scissors mid-glyph.
     footer_meta = _bound_text(doc, "con-comp-meta", "con.compMeta", {
-        **absolute(left=10, right=74, top=1, height=COMP_FOOTER_H - 1),
-        **_face(FACE_AN, 12.5, COMP_FOOTER_H - 1, POPUP_META),
+        "position": keyword("relative"),
+        "display": keyword("block"),
+        "flex-grow": number(1),
+        "flex-shrink": number(1),
+        "min-width": length(0),
+        "height": length(COMP_FOOTER_H - 1),
+        **_face(FACE_MONO, META_FONT, COMP_FOOTER_H - 1, POPUP_META, "left", "nowrap"),
         "overflow": keyword("hidden"),
+        "text-overflow": keyword("ellipsis"),
         **NO_POINTER,
     })
     footer_count = _bound_text(doc, "con-comp-count", "con.compCount", {
-        **absolute(right=10, top=1, height=COMP_FOOTER_H - 1),
-        **_face(FACE_BANK, 11.5, COMP_FOOTER_H - 1, POPUP_COUNT, "right"),
+        "position": keyword("relative"),
+        "display": keyword("block"),
+        "flex-shrink": number(0),
+        "height": length(COMP_FOOTER_H - 1),
+        **_face(FACE_MONO, META_FONT, COMP_FOOTER_H - 1, POPUP_COUNT, "right", "pre"),
         **NO_POINTER,
     })
+    footer_row = group("con-comp-footer-row", {
+        **absolute(left=10, right=10, top=1, height=COMP_FOOTER_H - 1),
+        "display": keyword("flex"),
+        "flex-direction": keyword("row"),
+        "align-items": keyword("center"),
+        "column-gap": length(12),
+        **NO_POINTER,
+    }, [footer_meta, footer_count])
     footer = group("con-comp-footer", {
         **absolute(left=1, right=1, bottom=1, height=COMP_FOOTER_H),
         "background-color": colour(POPUP_FOOTER),
         "display": keyword("none"),
         **NO_POINTER,
-    }, [footer_rule, footer_meta, footer_count])
+    }, [footer_rule, footer_row])
     doc.bind("con-comp-footer.display", "con-comp-footer", "display", _shown(_state("con.compFooter")))
     card = group("con-comp", {
         **absolute(left=COMP_DEFAULT_X, bottom=FOOTER_H - FIELD_GAP + 4, width=240, height=0),
@@ -561,7 +574,6 @@ def _panel(doc: Document) -> dict:
         *hairline("rail", rail, "#99CCFF", closed=False, alpha=0.85),
         path("rule", cyan_rule, closed=False, stroke=stroke(solid(RAIL_CYAN), 1.5, minimum=1)),
     ])
-    # Doom 3 UAC vertical accent pip left of the CONSOLE title (in place of Q4's corner triangle).
     marker = vector("con-title-marker", {**absolute(left=SIDE - 10, top=8, width=4, height=14), **NO_POINTER}, [
         path("pip", [(0, 2), (2, 0), (4, 0), (4, 14), (0, 14)], fill=solid(CONSOLE_CYAN)),
     ])
@@ -633,7 +645,7 @@ def console_document() -> dict:
         **absolute(left=0, top=0),
         "width": length(100, "%"),
         "height": length(100, "%"),
-        "font-family": font(FACE_SMALL),
+        "font-family": font(FACE_MONO),
         "font-size": length(LOG_FONT),
         "color": colour(CONSOLE_CYAN),
         **NO_POINTER,
