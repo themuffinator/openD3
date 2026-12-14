@@ -5827,9 +5827,19 @@ static bool VK_GuiExecutor_Init( void ) {
 
 	const uint64_t initialPixels = static_cast<uint64_t>( vkCtx.swapchainExtent.width )
 			* static_cast<uint64_t>( vkCtx.swapchainExtent.height );
+#if defined( OPEND3 )
+	// Doom 3's retained start-up vector scene (honeycomb + starfield) uses >32 MiB
+	// on its first frames even at 720p; GPUs with large host-visible device-local
+	// BAR can allocate 48 MiB upfront without risking 256 MiB BAR exhaustion or
+	// skipping start-up draws while auto-growing.
+	( void )initialPixels;
+	const int initialVertexRingBytes = vkCtx.largeHostVisibleDeviceLocal
+			? VK_VERTEX_RING_4K_INITIAL_BYTES : VK_VERTEX_RING_INITIAL_BYTES;
+#else
 	const int initialVertexRingBytes =
 			( vkCtx.largeHostVisibleDeviceLocal && initialPixels > ( 2560ull * 1440ull ) )
 			? VK_VERTEX_RING_4K_INITIAL_BYTES : VK_VERTEX_RING_INITIAL_BYTES;
+#endif
 	for ( int i = 0; i < VK_FRAMES_IN_FLIGHT; i++ ) {
 		if ( !VK_Ring_Create( vkExec.vertexRings[ i ], initialVertexRingBytes,
 				VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT )

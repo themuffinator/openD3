@@ -162,9 +162,6 @@ PENDING_TESTS = {
     "content_pack_release_tests.py": (
         "roadmap PLAT-04: tests the release packager, installer and update archives, which still expect upstream's `pak1.pk4` light-grid pack and GitHub release workflow"
     ),
-    "material_constant_registers_contract.py": (
-        "an engine inconsistency: the material parser (from openPREY) makes `fragmentPrograms` varying and adds Prey's `scopeView`, `spiritWalk`, `shuttleView`, `parm12` and `distance` registers, while the runtime self-test (from openQ4) expects `fragmentPrograms` folded to a constant, as id's Doom 3 does"
-    ),
     "performance_cvar_defaults.py": (
         "roadmap GFX-03: checks the performance baselines (`docs/dev/performance-cvar-defaults.json`), which are to be declared for Doom 3"
     ),
@@ -176,9 +173,6 @@ PENDING_TESTS = {
     ),
     "renderer_md5_refinement.py": (
         "roadmap GFX-07: the runtime qualification of upstream's `r_md5Subdivision`, which drives Quake 4 maps (`mp/q4dm1`, `game/mcc_landing`)"
-    ),
-    "renderer_gles_symbol_closure.py": (
-        "roadmap PLAT-03: the OpenGL ES module calls `R_ARBProgramUsesInteractionInputs` and `R_LoadARBProgramsForStartup`, which live only in `draw_arb2.cpp`, excluded from that module; openPREY's `gles_Backend.cpp` has stubs that openD3's lacks"
     ),
     "renderer_shadow_adaptive_tiers.py": (
         "roadmap GFX-07: runtime qualification of upstream's REN-18 adaptive shadow-map tiers and VRAM auto-budgeting on Quake 4 maps (`game/storage2`, `game/airdefense1`, `game/airdefense2`, `game/hub1`, `game/hub2`)"
@@ -200,9 +194,6 @@ PENDING_TESTS = {
     ),
     "renderer_vulkan_shadow_compatibility.py": (
         "roadmap GFX-03: it imports `renderer_gameplay_benchmark.py`, retired by QA-02 because its scenes were Prey and Quake 4 maps. The shader gap it was first held for closed with the `dd7c826e5` sync"
-    ),
-    "server_browser_contract.py": (
-        "a Game Browser defect: `ServerScan.cpp` filters on Quake 4's game types (\"DM\", \"Arena CTF\" and so on; id's list is Deathmatch, Tourney, Team DM, Last Man, CTF) and labels them with 16 Quake 4 string ids that no Doom 3 or openD3 table defines"
     ),
     "tools/validation/renderer_budget_contract.py": (
         "roadmap GFX-03: the per-map renderer budgets, which name Quake 4 maps until Doom 3 budgets are declared"
@@ -901,6 +892,9 @@ def python_checks(root: Path, every_host: bool = False) -> list[tuple[Path, list
         (root / "tools" / "tests" / "user_storage_phase2.py", []),
         (root / "tools" / "tests" / "vr_config_profile.py", []),
         (root / "tools" / "tests" / "zip64_container_contract.py", []),
+        (root / "tools" / "tests" / "material_constant_registers_contract.py", []),
+        (root / "tools" / "tests" / "renderer_gles_symbol_closure.py", []),
+        (root / "tools" / "tests" / "server_browser_contract.py", []),
         (root / "tools" / "tests" / "vscode_fast_build.py", []),
         (root / "tools" / "tests" / "async_rcon_verify_contract.py", ["--mutations"]),
         (root / "tools" / "tests" / "ui_legacy_feedback.py", []),

@@ -28570,6 +28570,7 @@
                "text-align": {"type": "keyword", "value": "center"},
                "white-space": {"type": "keyword", "value": "nowrap"},
                "letter-spacing": {"type": "length", "value": 1.8, "unit": "dp"},
+               "overflow": {"type": "keyword", "value": "hidden"},
                "pointer-events": {"type": "keyword", "value": "none"}
               }
              }
@@ -28967,6 +28968,7 @@
                "text-align": {"type": "keyword", "value": "center"},
                "white-space": {"type": "keyword", "value": "nowrap"},
                "letter-spacing": {"type": "length", "value": 1.8, "unit": "dp"},
+               "overflow": {"type": "keyword", "value": "hidden"},
                "pointer-events": {"type": "keyword", "value": "none"}
               }
              }
@@ -30945,6 +30947,7 @@
                "text-align": {"type": "keyword", "value": "center"},
                "white-space": {"type": "keyword", "value": "nowrap"},
                "letter-spacing": {"type": "length", "value": 1.8, "unit": "dp"},
+               "overflow": {"type": "keyword", "value": "hidden"},
                "pointer-events": {"type": "keyword", "value": "none"}
               }
              }

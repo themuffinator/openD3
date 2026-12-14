@@ -78,6 +78,20 @@ is limited to what the [rebase record](../doom3-rebase.md#verified) covers. See
   shows instead. Buttons inside a stretched menu container now take the
   pointer where they are drawn; they had answered a whole expansion to the
   left.
+- Expand the Doom 3 retained menus (`SYSTEM` 5-tab display/lighting/post-fx/experimental/audio,
+  `GAME OPTIONS` gameplay + UserStorage Phase 2 `FILES & STORAGE` modal,
+  `CONTROLS` Mouse + Controller tabs, `LOAD GAME` / `SAVE GAME` Open Folder
+  buttons) and add the Doom 3 retained On-Screen Keyboard (`guis/menu/keyboard.rui`).
+- Wire live cinematic reporting (`g_inCinematicState` -> `Doom3Game_InCinematic`),
+  archived `g_fov` (60–130), `g_viewKick` and `g_screenShake` comfort scaling,
+  and native controller weapon/damage haptics and adaptive-trigger state across
+  both `src/game/` and `src/d3xp/`.
+- Fix Doom 3 Game Browser game types (`ServerScan.cpp`), `R_MaterialConstantRegistersSelfTest`,
+  GLES ARB stubs, Doom 3 music path classification (`SND_IsMusicSamplePath`),
+  `ChatWindow` missing Quake 4 menu images, `r_showSkel` CVar range parity,
+  Quake 4 `buymenu`/`_voicechat` controller binds, Steam Deck profile cleanup,
+  Vulkan large-BAR startup vertex-ring sizing, and 208 localized strings across
+  all 12 `*_opend3.lang` tables.
 - The VS Code compile task reconfigures `builddir` when source files are
   added or removed.
 - Add the first retained Doom 3 menus, behind `ui_retained 1`: the title screen

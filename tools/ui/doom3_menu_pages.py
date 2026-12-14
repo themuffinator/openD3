@@ -39,6 +39,7 @@ STR = {
     "name": "#str_02181", "level": "#str_41583", "yes": "#str_02308", "no": "#str_04144", "ok": "#str_04339",
     "empty": "#str_231100", "empty.text": "#str_231101", "newer": "#str_231106", "older": "#str_231107",
     "name.field": "#str_231109", "notice.title": "#str_02179",
+    "open.folder": "#str_234156",
 }
 
 WHOLE = [(0, 0), ({"fraction": 1}, 0), ({"fraction": 1}, {"fraction": 1}), (0, {"fraction": 1})]
@@ -108,7 +109,7 @@ def page_shell(doc: Document, plate: list, bridge: list, flairs: list) -> list:
 # ------------------------------------------------------------------ components
 
 def glow_button(doc: Document, ident: str, key: str, x: float, y: float, width: float = 99.0, *, action: str | None = None,
-                event: str | None = None, hint: str | None = None) -> dict:
+                event: str | None = None, hint: str | None = None, face: str = FACE_DEFAULT, scale: float = 0.25) -> dict:
     """Section 6.5's small glow button: hairlines 16 u apart with a square
     leading end and a 5 u chamfer on the top-trailing corner, filled with the
     frame's colour at 53 % beside the lines and 40 % across the middle. No
@@ -122,7 +123,7 @@ def glow_button(doc: Document, ident: str, key: str, x: float, y: float, width: 
     line = vector(f"{ident}-line", {**outset_box(), **NO_POINTER, "opacity": number(0.5)}, hairline("line", outset(shape), "#80B2CC"))
     hot = vector(f"{ident}-hot", {**outset_box(), **NO_POINTER, "opacity": number(0)}, hairline("line", outset(shape), "#99CCE6"))
     flash = vector(f"{ident}-flash", {**outset_box(), **NO_POINTER, "opacity": number(0)}, hairline("line", outset(shape), "#FFFFFF"))
-    text_node = label(f"{ident}-label", key, {**FULL, **typeface(FACE_DEFAULT, 0.25, 16, token("text.action"), "center"), **NO_POINTER})
+    text_node = label(f"{ident}-label", key, {**FULL, **typeface(face, scale, 16, token("text.action"), "center"), "overflow": keyword("hidden"), **NO_POINTER})
     ids = doc.states(ident, [
         (f"{ident}-fill", "opacity", {"default": number(1), "hover": number(1), "disabled": number(0.5)}, 250, 400),
         (f"{ident}-line", "opacity", {"default": number(0.5), "hover": number(0), "disabled": number(0.25)}, 250, 400),
@@ -394,7 +395,8 @@ def load_game_document() -> dict:
     for name in ("context", "shot", "date", "time", "skill", "played", "error"):
         doc.state[f"load.{name}"] = {"type": "string", "initial": ""}
     doc.state["load.ingame"] = {"type": "boolean", "initial": False}
-    for action, command in (("back", "loadBack"), ("newer", "loadNewer"), ("older", "loadOlder")):
+    doc.state["load.canOpenFolder"] = {"type": "boolean", "initial": False}
+    for action, command in (("back", "loadBack"), ("newer", "loadNewer"), ("older", "loadOlder"), ("openFolder", "loadOpenFolder")):
         doc.session(action, command)
     generation = {"state": "browser.generation"}
     picked = {"op": "+", "args": [{"state": "load.first"}, {"state": "load.pick"}]}
@@ -428,9 +430,13 @@ def load_game_document() -> dict:
         details.append(node)
     load_button = glow_button(doc, "load_go", STR["load.button"], 422, 252, action="load", hint=STR["load.hint"])
     delete_button = glow_button(doc, "load_delete", STR["delete"], 422, 274, event="deleteAsk", hint=STR["delete.hint"])
+    folder_button = glow_button(doc, "load_openfolder", STR["open.folder"], 422, 296, action="openFolder", hint=STR["open.folder"])
+    folder_button["properties"]["display"] = keyword("none")
+    doc.bind("load_openfolder.display", "load_openfolder", "display",
+             {"op": "select", "args": [{"state": "load.canOpenFolder"}, "block", "none"]})
     doc.bind("load_go.enabled", "load_go", "enabled", chosen)
     doc.bind("load_delete.enabled", "load_delete", "enabled", chosen)
-    content += [shot, frame, error, details_box, *details, load_button, delete_button]
+    content += [shot, frame, error, details_box, *details, load_button, delete_button, folder_button]
 
     # DELETE asks first (section 7.4), naming the save in text.data.
     selected_row = {"op": "clamp", "args": [{"op": "-", "args": [{"state": "load.selected"}, {"state": "load.first"}]}, 0, ROWS - 1]}
@@ -463,10 +469,11 @@ def save_game_document() -> dict:
     doc = Document("opend3.savegame")
     doc.state.update({"save.name": {"type": "string", "initial": ""}, "save.target": {"type": "string", "initial": ""},
                       "save.notice": {"type": "string", "initial": ""},
+                      "save.canOpenFolder": {"type": "boolean", "initial": False},
                       # The adapter keeps this: the name field holds text not yet entered.
                       "ui.numberDraftsPending": {"type": "boolean", "initial": False}})
     for action, command in (("back", "saveBack"), ("save", "saveSave"), ("overwrite", "saveOverwrite"), ("newer", "saveNewer"),
-                            ("older", "saveOlder")):
+                            ("older", "saveOlder"), ("openFolder", "saveOpenFolder")):
         doc.session(action, command)
     doc.actions["select"] = {"operation": "session.menu", "arguments": {
         "command": "saveSelect", "index": {"op": "+", "args": [{"state": "save.first"}, {"state": "save.pick"}]},
@@ -483,9 +490,13 @@ def save_game_document() -> dict:
     doc.events["onBack"] = [{"op": "call", "event": "pageClose"}]
 
     content = [*title_and_rule("save", STR["save"], 410), *save_list(doc, "save", [{"op": "call", "event": "saveRequested"}], STR["save"])]
-    field = name_field(doc, "save_name", box(8, 297, 295, 16), "save.name", "rename", 32)
-    save_button = glow_button(doc, "save_go", STR["save.button"], 311, 297, event="saveRequested", hint=STR["save.hint"])
-    content += [field, save_button]
+    field = name_field(doc, "save_name", box(8, 297, 214, 16), "save.name", "rename", 32)
+    save_button = glow_button(doc, "save_go", STR["save.button"], 228, 297, width=88.0, event="saveRequested", hint=STR["save.hint"])
+    folder_button = glow_button(doc, "save_openfolder", STR["open.folder"], 322, 297, width=88.0, action="openFolder", hint=STR["open.folder"])
+    folder_button["properties"]["display"] = keyword("none")
+    doc.bind("save_openfolder.display", "save_openfolder", "display",
+             {"op": "select", "args": [{"state": "save.canOpenFolder"}, "block", "none"]})
+    content += [field, save_button, folder_button]
 
     # Saving over a save asks first, naming it; a refusal says why.
     target = label("overwrite-target", PLACEHOLDER, {**box(30, 72, 300, 15), **typeface(FACE_AN, 0.25, 15, token("text.data")), "overflow": keyword("hidden")})

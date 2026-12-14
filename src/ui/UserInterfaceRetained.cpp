@@ -405,7 +405,13 @@ const PlayerSetting* FindPlayerSetting(const std::string& cvar) {
 		{"in_freeLook",{1}},{"ui_autoReload",{1}},{"ui_autoSwitch",{1}},{"in_toggleZoom",{1}},{"pm_zoomedSlow",{0,1,100,true}},
 #if defined( OPEND3 )
 		{"g_showHud",{1}},		// Doom 3's GAME OPTIONS: Show HUD
+		{"g_showPlayerShadow",{1}},	// Doom 3's GAME OPTIONS: first-person player shadow
+		{"g_fov",{0,60,130,true}},	// Doom 3's GAME OPTIONS: archived FOV
+		{"m_invertLook",{0,0,3,true,{},{0,1,2,3}}},	// openD3 mouse axis inversion
 		{"s_volume_dB",{0,-40,0,false}},{"s_reverse",{1}},	// Doom 3's SYSTEM page: Volume, Reverse Channels
+		{"s_musicVolume",{0,0,1,false}},{"s_dialogueVolume",{0,0,1,false}},
+		{"s_openALHRTF",{0,0,2,true,{},{0,1,2}}},{"s_retailUpsampling",{1}},
+		{"r_shadowMapAdaptiveResolution",{1}},
 		// Doom 3's MULTIPLAYER SETTINGS: Always Run and the five player skins.
 		{"in_alwaysRun",{1}},
 		{"ui_skin",{2,0,0,false,{"skins/characters/player/marine_mp","skins/characters/player/marine_mp_green",

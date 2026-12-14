@@ -541,6 +541,15 @@ bool R_IsARBProgramValid( unsigned int target, unsigned int ident ) {
 	return false;
 }
 
+bool R_ARBProgramUsesInteractionInputs( unsigned int target, const char *program ) {
+	( void )target;
+	( void )program;
+	return false;
+}
+
+void R_LoadARBProgramsForStartup( void ) {
+}
+
 void R_ReloadARBPrograms_f( const idCmdArgs &args ) {
 	( void )args;
 }

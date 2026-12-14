@@ -6220,9 +6220,11 @@ static bool R_MaterialConstantRegistersSelfTest( void ) {
 		"rgb time",
 		"rgb parm0", "rgb parm1", "rgb parm2", "rgb parm3", "rgb parm4", "rgb parm5",
 		"rgb parm6", "rgb parm7", "rgb parm8", "rgb parm9", "rgb parm10", "rgb parm11",
+		"rgb parm12", "rgb distance",
 		"rgb global0", "rgb global1", "rgb global2", "rgb global3",
 		"rgb global4", "rgb global5", "rgb global6", "rgb global7",
 		"rgb DecalLife", "rgb DecalSpawn", "rgb VertexRandomizer",
+		"rgb fragmentPrograms", "rgb scopeView", "rgb spiritWalk", "rgb shuttleView",
 		"rgb sound", "rgb glslPrograms",
 		"rgb 0.5 + 0.25 * ( time > 2 )", "alphaTest 0.25 + parm3", "if ( global2 )",
 		"colored",
@@ -6232,7 +6234,7 @@ static bool R_MaterialConstantRegistersSelfTest( void ) {
 	static const char *const constantStages[] = {
 		"rgb 0.25",
 		"rgb 0.75 - 0.25", "rgb ( 3 / 4 ) > 0.5", "alphaTest 7 % 4",
-		"rgb fragmentPrograms", "rgb POTCorrectionX", "rgb POTCorrectionY",
+		"rgb POTCorrectionX", "rgb POTCorrectionY",
 		"rgb VideoWidth", "rgb VideoHeight", "rgb IsMultiplayer",
 	};
 

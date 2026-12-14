@@ -3340,6 +3340,49 @@ WeaponFireFeedback
 Called when a weapon fires, generates head twitches, etc
 ==================
 */
+static int Doom3_WeaponControllerFeel( const char *weaponName ) {
+	if ( weaponName == NULL || weaponName[0] == '\0' ) {
+		return CONTROLLER_FEEL_NONE;
+	}
+	if ( idStr::FindText( weaponName, "chainsaw", false ) >= 0 ||
+			idStr::FindText( weaponName, "grabber", false ) >= 0 ) {
+		return CONTROLLER_FEEL_BEAM;
+	}
+	if ( idStr::FindText( weaponName, "shotgun", false ) >= 0 ||
+			idStr::FindText( weaponName, "rocket", false ) >= 0 ||
+			idStr::FindText( weaponName, "bfg", false ) >= 0 ||
+			idStr::FindText( weaponName, "soulcube", false ) >= 0 ) {
+		return CONTROLLER_FEEL_HEAVY;
+	}
+	if ( idStr::FindText( weaponName, "fists", false ) >= 0 ||
+			idStr::FindText( weaponName, "flashlight", false ) >= 0 ||
+			idStr::FindText( weaponName, "pda", false ) >= 0 ) {
+		return CONTROLLER_FEEL_NONE;
+	}
+	return CONTROLLER_FEEL_LIGHT;
+}
+
+static void Doom3_WeaponFireHaptics( const idDict *weaponDef, float &low, float &high, float &trigger, int &durationMsec ) {
+	const char *name = weaponDef != NULL ? weaponDef->GetString( "classname" ) : "";
+	if ( name[0] == '\0' && weaponDef != NULL ) {
+		name = weaponDef->GetString( "inv_weapon" );
+	}
+	if ( idStr::FindText( name, "bfg", false ) >= 0 ) {
+		low = 1.0f; high = 0.70f; trigger = 0.95f; durationMsec = 190;
+	} else if ( idStr::FindText( name, "shotgun", false ) >= 0 || idStr::FindText( name, "rocket", false ) >= 0 ) {
+		low = 0.85f; high = 0.55f; trigger = 0.85f; durationMsec = 135;
+	} else if ( idStr::FindText( name, "chainsaw", false ) >= 0 || idStr::FindText( name, "grabber", false ) >= 0 ) {
+		low = 0.35f; high = 0.60f; trigger = 0.45f; durationMsec = 95;
+	} else if ( idStr::FindText( name, "chaingun", false ) >= 0 || idStr::FindText( name, "plasmagun", false ) >= 0 ||
+			idStr::FindText( name, "machinegun", false ) >= 0 ) {
+		low = 0.42f; high = 0.52f; trigger = 0.45f; durationMsec = 70;
+	} else if ( idStr::FindText( name, "fists", false ) >= 0 || idStr::FindText( name, "flashlight", false ) >= 0 ) {
+		low = 0.25f; high = 0.30f; trigger = 0.20f; durationMsec = 75;
+	} else {
+		low = 0.45f; high = 0.45f; trigger = 0.50f; durationMsec = 85;
+	}
+}
+
 void idPlayer::WeaponFireFeedback( const idDict *weaponDef ) {
 	// force a blink
 	blink_time = 0;
@@ -3349,6 +3392,16 @@ void idPlayer::WeaponFireFeedback( const idDict *weaponDef ) {
 
 	// update view feedback
 	playerView.WeaponFireFeedback( weaponDef );
+
+	if ( entityNumber == gameLocal.localClientNum && sys != NULL ) {
+		float low = 0.0f, high = 0.0f, trigger = 0.0f;
+		int durationMsec = 0;
+		Doom3_WeaponFireHaptics( weaponDef, low, high, trigger, durationMsec );
+		sys->ControllerRumblePulse( low, high, durationMsec );
+		if ( trigger > 0.0f ) {
+			sys->ControllerTriggerPulse( trigger, durationMsec );
+		}
+	}
 }
 
 /*
@@ -7583,6 +7636,14 @@ void idPlayer::Think( void ) {
 
 	UpdatePowerUps();
 
+	if ( entityNumber == gameLocal.localClientNum && sys != NULL ) {
+		int feel = CONTROLLER_FEEL_NONE;
+		if ( health > 0 && !spectating && !gameLocal.inCinematic && !objectiveSystemOpen && currentWeapon >= 0 ) {
+			feel = Doom3_WeaponControllerFeel( spawnArgs.GetString( va( "def_weapon%d", currentWeapon ) ) );
+		}
+		sys->ControllerSetPlayerState( feel, idMath::ClampInt( 0, 100, health ), gameLocal.isMultiplayer ? team : -1 );
+	}
+
 	UpdateDeathSkin( false );
 
 	if ( gameLocal.isMultiplayer ) {
@@ -9548,6 +9609,14 @@ void idPlayer::ClientPredictionThink( void ) {
 
 	if ( gameLocal.isNewFrame ) {
 		UpdatePowerUps();
+
+		if ( entityNumber == gameLocal.localClientNum && sys != NULL ) {
+			int feel = CONTROLLER_FEEL_NONE;
+			if ( health > 0 && !spectating && !gameLocal.inCinematic && !objectiveSystemOpen && currentWeapon >= 0 ) {
+				feel = Doom3_WeaponControllerFeel( spawnArgs.GetString( va( "def_weapon%d", currentWeapon ) ) );
+			}
+			sys->ControllerSetPlayerState( feel, idMath::ClampInt( 0, 100, health ), gameLocal.isMultiplayer ? team : -1 );
+		}
 	}
 
 	UpdateDeathSkin( false );

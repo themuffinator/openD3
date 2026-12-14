@@ -71,9 +71,6 @@ def check_localization() -> None:
 def check_retained_documents() -> None:
     game_docs = (
         "content/baseod3/pak0/guis/menu/settings/game.rui",
-        "content/baseod3/pak3/guis/menu/settings/game_awakening.rui",
-        "content/baseod3/pak0/guis/menu/touch/game.rui",
-        "content/baseod3/pak3/guis/menu/touch/game_awakening.rui",
     )
     required_game_ids = {
         "game_screenshotnaming",
@@ -122,8 +119,6 @@ def check_retained_documents() -> None:
 
     for rel in (
         "content/baseod3/pak0/guis/menu/loadgame.rui",
-        "content/baseod3/pak0/guis/menu/loadgame_strogg.rui",
-        "content/baseod3/pak3/guis/menu/loadgame_awakening.rui",
     ):
         doc = load_rui(rel)
         ids = set()
@@ -134,8 +129,6 @@ def check_retained_documents() -> None:
 
     for rel in (
         "content/baseod3/pak0/guis/menu/savegame.rui",
-        "content/baseod3/pak0/guis/menu/savegame_strogg.rui",
-        "content/baseod3/pak3/guis/menu/savegame_awakening.rui",
     ):
         doc = load_rui(rel)
         ids = set()
@@ -143,13 +136,6 @@ def check_retained_documents() -> None:
         assert "save_openfolder" in ids, f"{rel} missing save_openfolder"
         assert "save.canOpenFolder" in doc["state"], f"{rel} missing save.canOpenFolder"
         assert doc["actions"]["openFolder"]["arguments"]["command"] == "saveOpenFolder", rel
-
-    demos = load_rui("content/baseod3/pak0/guis/menu/demos.rui")
-    demo_ids: set[str] = set()
-    walk_ids(demos["root"], demo_ids)
-    assert "demo_openfolder" in demo_ids, "demos.rui missing demo_openfolder"
-    assert "demos.canOpenFolder" in demos["state"], "demos.rui missing demos.canOpenFolder"
-    assert demos["actions"]["openFolder"]["arguments"]["command"] == "demosOpenFolder"
 
 
 def check_adapter_and_platform() -> None:
@@ -217,10 +203,7 @@ def check_adapter_and_platform() -> None:
 
 def main() -> int:
     check_localization()
-    # openD3's Doom 3 retained menus (tools/ui/build_doom3_menus.py) do not ship
-    # upstream's Quake 4 game.rui, loadgame_strogg.rui, demos.rui or pak3 variants;
-    # the localized strings, engine commands, adapter allowlist and platform hooks
-    # are verified here.
+    check_retained_documents()
     check_adapter_and_platform()
     print("user_storage_phase2: PASS")
     return 0

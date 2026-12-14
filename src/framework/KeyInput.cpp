@@ -751,15 +751,19 @@ static const keyContextAction_t key_matchActions[] = {
 	{ K_JOY6, "_impulse22" },			// X: spectate
 	{ K_JOY5, "clientMessageMode" },	// Y: chat
 	{ K_JOY4, "clientMessageMode 1" },	// B: team chat
+#if !defined( OPEND3 )
 	{ K_JOY2, "buymenu" },				// RB: buy menu
+#endif
 };
 static const keyContextAction_t key_campaignActions[] = {
 	{ K_JOY3, "savegame quick" },		// A: quick save
 	{ K_JOY6, "loadgame quick" },		// X: quick load
 };
+#if !defined( OPEND3 )
 static const keyContextAction_t key_voiceActions[] = {
 	{ K_JOY9, "_voicechat" },			// D-pad up: voice chat
 };
+#endif
 
 // A controller button the player bound to the command themselves, or -1.
 static int Key_ControllerKeyFor( const char *binding ) {
@@ -785,6 +789,7 @@ static int Key_HeldScoresKey( void ) {
 	return -1;
 }
 
+#if !defined( OPEND3 )
 // A second controller button for the scores, so D-pad up can be spared.
 static bool Key_ScoresHasSpareKey( int key ) {
 	if ( !Key_IsValidKeyNum( key ) || !Key_IsScoresBinding( keys[key].binding.c_str() ) ) {
@@ -797,6 +802,7 @@ static bool Key_ScoresHasSpareKey( int key ) {
 	}
 	return false;
 }
+#endif
 
 static const char *Key_FindContextAction( const keyContextAction_t *actions, int count, int keynum ) {
 	for ( int i = 0; i < count; i++ ) {
@@ -832,9 +838,11 @@ const char *idKeyInput::ContextBinding( int keynum ) {
 			return layer;
 		}
 	}
+#if !defined( OPEND3 )
 	if ( match && Key_ScoresHasSpareKey( keynum ) ) {
 		return Key_FindContextAction( key_voiceActions, sizeof( key_voiceActions ) / sizeof( key_voiceActions[0] ), keynum );
 	}
+#endif
 	return NULL;
 }
 
@@ -853,11 +861,13 @@ static int Key_ContextKeyForPrompt( const char *bind, int &holdKey ) {
 				return key_voteActions[i].key;
 			}
 		}
+#if !defined( OPEND3 )
 		for ( int i = 0; i < static_cast<int>( sizeof( key_voiceActions ) / sizeof( key_voiceActions[0] ) ); i++ ) {
 			if ( BindingsEquivalent( key_voiceActions[i].binding, bind ) && Key_ScoresHasSpareKey( key_voiceActions[i].key ) ) {
 				return key_voiceActions[i].key;
 			}
 		}
+#endif
 	}
 	const keyContextAction_t *layer = match ? key_matchActions : key_campaignActions;
 	const int count = match ? static_cast<int>( sizeof( key_matchActions ) / sizeof( key_matchActions[0] ) ) :

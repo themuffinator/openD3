@@ -49,9 +49,11 @@ static ID_INLINE void Doom3Game_HandleMainMenuCommands( const char *menuCommand,
 	(void)gui;
 }
 
-// Doom 3's idGame does not report cinematics; its own SaveGame refuses them.
+// Both src/game and src/d3xp keep g_inCinematicState aligned with
+// gameLocal.inCinematic so save guards and mobile touch controls honor cinematics
+// without extending GAME_API_VERSION 8.
 static ID_INLINE bool Doom3Game_InCinematic( void ) {
-	return false;
+	return cvarSystem != NULL && cvarSystem->GetCVarBool( "g_inCinematicState" );
 }
 
 // OPEND3-GATED(D9): the multiplayer ban list is a Quake 4 game service.

@@ -1034,6 +1034,9 @@ void idGameLocal::LoadMap( const char *mapName, int randseed ) {
 
 	skipCinematic = false;
 	inCinematic = false;
+	if ( cvarSystem != NULL ) {
+		g_inCinematicState.SetBool( false );
+	}
 	cinematicSkipTime = 0;
 	cinematicStopTime = 0;
 	cinematicMaxSkipTime = 0;
@@ -1504,6 +1507,9 @@ bool idGameLocal::RestoreSaveGame( idRestoreGame &savegame, const char *mapName 
 	savegame.ReadInt( cinematicMaxSkipTime );
 	savegame.ReadBool( inCinematic );
 	savegame.ReadBool( skipCinematic );
+	if ( cvarSystem != NULL ) {
+		g_inCinematicState.SetBool( inCinematic );
+	}
 
 	savegame.ReadBool( isMultiplayer );
 	savegame.ReadInt( (int &)gameType );
@@ -1718,6 +1724,9 @@ void idGameLocal::MapShutdown( void ) {
 	if ( inCinematic ) {
 		camera = NULL;
 		inCinematic = false;
+		if ( cvarSystem != NULL ) {
+			g_inCinematicState.SetBool( false );
+		}
 	}
 
 	MapClear( true );
@@ -4232,6 +4241,9 @@ void idGameLocal::SetCamera( idCamera *cam ) {
 	camera = cam;
 	if ( camera ) {
 		inCinematic = true;
+		if ( cvarSystem != NULL ) {
+			g_inCinematicState.SetBool( true );
+		}
 
 		if ( skipCinematic && camera->spawnArgs.GetBool( "disconnect" ) ) {
 			camera->spawnArgs.SetBool( "disconnect", false );
@@ -4287,6 +4299,9 @@ void idGameLocal::SetCamera( idCamera *cam ) {
 
 	} else {
 		inCinematic = false;
+		if ( cvarSystem != NULL ) {
+			g_inCinematicState.SetBool( false );
+		}
 		cinematicStopTime = time + msec;
 
 		// restore r_znear

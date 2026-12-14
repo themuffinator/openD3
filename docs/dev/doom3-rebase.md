@@ -1146,6 +1146,77 @@ run a map.
   and (-1143 -631 96) are in no area on either build, and neither log has an
   error. The floor was not looked
   at on screen, and Vulkan was not run.
+- Engine, game-library and retained-menu parity round (2026-12-14, staged
+  `.install/openD3-client_x64.exe`, OpenGL and Vulkan, windowed 1280x720,
+  `r_fullscreen 0`, `ui_retained 1`, isolated `fs_savepath`, plus
+  `openD3-ded_x64.exe +set fs_game d3xp`):
+  - Automated suite: all 236 native tests in `builddir-tests` pass (`236/236`),
+    all 399 Python source/contract checks pass (`399/399`, including newly
+    promoted `server_browser_contract.py`,
+    `material_constant_registers_contract.py` and
+    `renderer_gles_symbol_closure.py`, reducing pending checks from 21 to 18),
+    and all 4 runtime checks pass (`windows_dedicated_server_smoke`,
+    `controller_runtime`, `audio_asset_inventory`, `audio_dialogue_coverage`).
+  - Engine fixes and startup warning cleanup: `ChatWindow.cpp` uses Doom 3's
+    `fonts/bank` and a slate/cyan vector plate under `OPEND3` (zero missing
+    `gfx/guis/mainmenu/screen`/`tooltip_edge`/`tooltip_mid` warnings);
+    `r_showSkel` matches range `0..3` in both `src/game` and `src/d3xp` (zero
+    CVar mismatch warnings); 208 missing engine/UI/browser strings (including
+    `#str_107240` and `#str_104350`) are populated across all 12
+    `*_opend3.lang` tables (zero unknown-string warnings);
+    `vk_GuiExecutor.cpp` starts the vertex ring at 48 MiB on large-BAR GPUs
+    under `OPEND3` (zero `frame vertex ring overflow` warnings on startup);
+    `ServerScan.cpp` maps Doom 3's five game types (`Deathmatch`, `Tourney`,
+    `Team DM`, `Last Man`, `CTF`) and match limits (`si_captureLimit` /
+    `si_fragLimit`); `R_MaterialConstantRegistersSelfTest` passes both in the
+    contract harness and live via `rendererPBRMaterialSelfTest` on OpenGL and
+    Vulkan; `gles_Backend.cpp` provides the ARB startup/input stubs;
+    `SND_IsMusicSamplePath` classifies Doom 3's `sound/ed/music/`,
+    `sound/xian/music/` and `music_*` sample paths; `KeyInput.cpp` drops Quake
+    4's `buymenu` and `_voicechat` context actions under `OPEND3`; and
+    `opend3_profile_steamdeck.cfg` removes Quake 4's six `pm_*` CVars and adds
+    `ui_retainedTextScale 1.25`.
+  - Game-side parity (`src/game/` and `src/d3xp/`, `GAME_API_VERSION` kept at
+    8): `g_inCinematicState` mirrors `idGameLocal::inCinematic` and drives
+    `Doom3Game_InCinematic()` — confirmed reading `1` during `game/mars_city1`'s
+    opening cinematic and `0` in `game/alphalabs1` gameplay on both renderers;
+    `g_fov` (archived, 60–130), `g_viewKick` (0–1) and `g_screenShake` (0–1)
+    are wired into `PlayerView.cpp` and verified on `game/alphalabs1` at
+    `g_fov 105` with Vogel-disk PCF (`r_shadowMapFilterMode 3`,
+    `r_shadowMapPointFilterMode 2`) on both OpenGL and Vulkan; and
+    `openD3-ded_x64.exe +set fs_game d3xp` verifies all new CVars and
+    `r_showSkel` register cleanly in `game-d3xp_x64.dll` with zero warnings.
+    Weapon-fire rumble/trigger pulses, directional damage haptics and per-frame
+    controller state (`ControllerRumblePulse`, `ControllerTriggerPulse`,
+    `ControllerDirectionalPulse`, `ControllerSetPlayerState`) are wired into
+    `Player.cpp` and `PlayerView.cpp` in both trees and build cleanly; physical
+    controller haptics/adaptive triggers were not felt on hardware.
+  - Upgraded Doom 3 retained menus and On-Screen Keyboard (17 generated
+    documents, inspected visually in 1280x720 captures on both OpenGL and
+    Vulkan): `SYSTEM` exposes all five tabs (`VIDEO`, `LIGHTING`,
+    `POST-PROCESSING`, `EXPERIMENTAL`, `AUDIO`) covering renderer, window mode,
+    screen size, refresh, FPS cap, VSync, render scale, brightness, AA,
+    shadow maps, point shadows, shadow filter (Hard/PCF/PCSS/Vogel PCF),
+    shadow resolution, character self-shadows, specular, bump, anisotropy, AO
+    (Off/SSAO/HBAO/GTAO), bloom, motion blur, DoF, HDR output/peak/paper white,
+    stereo 3D, adaptive shadow budget, ray tracing, MD5 refinement, volumetrics,
+    SSR, SSGI, dynamic resolution, GPU skinning, and full audio mix (Master/Music/Voice,
+    Reverse, EAX Reverb, HRTF, Speakers, Original Game Sound); `GAME OPTIONS`
+    adds `GAMEPLAY` (Player Name, FOV, Player Shadow, HUD/Gun/Reload/Switch/Decals,
+    View Kick, Screen Shake, Dialogue Subtitles) and `FILES & STORAGE`
+    (screenshot format/naming/clipboard/notice/sound plus the UserStorage Phase 2
+    `storageModal` with live paths, cache size, Clear Cache and seven folder
+    buttons); `CONTROLS` adds `MOUSE` and `CONTROLLER` tabs alongside all 43
+    bindings; `LOAD GAME` and `SAVE GAME` add `Open Folder` buttons gated on
+    `*.canOpenFolder`; and `guis/menu/keyboard.rui` presents in Doom 3's
+    slate/cyan vector design when editing `game_name` with `ui_onScreenKeyboard 2`,
+    reporting `ON_SCREEN_KEYBOARD shown=1` and typing characters into the field
+    on both OpenGL and Vulkan.
+  - Not covered in this pass: physical controller hardware (rumble, adaptive
+    triggers, OSK navigation from a physical pad), interactive native folder
+    picker clicks (`SDL_ShowOpenFolderDialog`), 21:9/tall aspect checks of the
+    new menu tabs, listening to Doom 3 EAX reverb on speakers against dhewm3,
+    and Resurrection of Evil maps (still no full RoE install on this machine).
 
 ## Open items
 
@@ -1224,32 +1295,23 @@ and with what counts as done.
    known-missing list in `src/renderer/Image_load.cpp`
    (`PREY_RETAIL_IMAGE_ALIASES`), which came with the openPREY layer.
 4. **Startup warnings still to clear** (Procedure 1 in `AGENTS.md`): the
-   engine's chat window and menu background precache four Quake 4 menu images;
-   the retained HUD looks for a Quake 4 HUD document; the engine asks for a
-   `guisounds` shader and string `#str_107240`, which Doom 3 does not have;
-   the stock menus reference the removed `s_driver` cvar; the engine and the
-   game both declare `r_showSkel`. A `mars_city1` load currently logs about 25 distinct warnings,
-   some of them the retail content's own. The Quake 4 menu images are
-   warned about again at every level load: 62 times each in the campaign
-   run. That run's other warnings are triaged under "Verified"; most are
-   the retail data's own, and openQ4's "Loading non pre-cached … decl"
-   lists the decls Doom 3's map scripts reach at run time.
-   Since the `dd7c826e5` sync a Vulkan start-up warns that the
-   frame vertex ring overflowed (three times after `dd7c826e5`; twice after
-   `7001a61a5` as frame slots 0 and 1 auto-grow from 16 MiB to 32 MiB to
-   64 MiB on the first two startup frames, then zero overflows thereafter) and
-   skips one draw each time: upstream's `489b6878c` starts each frame slot's
-   ring at 16 MiB instead of 96 MiB and grows it after an overflow, and the
-   first start-up frame needs about 17 MiB. The level then draws normally. The
-   ring should grow before it skips a draw; that belongs upstream.
-5. **The retained interface has fifteen Doom 3 documents.** The start-up
-   screen, the title, the
-   single-player pause, the message box, the death screen's choices, the
-   level loading screens' furniture, the in-game multiplayer menu, and the
-   Load Game, Save Game,
-   Controls, Game Options, System, Credits, Game Browser and Create Server
-   pages, with the Mods and Multiplayer Settings panels in the title, are
-   built to the
+   remaining warnings on a stock map load are retail content issues (`guisounds`
+   entity typo in retail maps, `s_driver` in stock `guis/mainmenu.gui`, retail
+   missing/misnamed assets) plus openQ4's "Loading non pre-cached … decl"
+   notices for map-script decls loaded on demand. Cleared on 2026-12-14:
+   `ChatWindow.cpp`'s missing Quake 4 menu images (`screen`, `tooltip_edge`,
+   `tooltip_mid`), the `r_showSkel` CVar range mismatch, missing `#str_107240` /
+   `#str_104350` string warnings, and Vulkan's startup `frame vertex ring
+   overflow` on large-BAR GPUs (48 MiB initial ring under `OPEND3`).
+5. **The retained interface has seventeen Doom 3 documents.** The start-up
+   screen, the system check, the on-screen keyboard (`guis/menu/keyboard.rui`),
+   the title, the single-player pause, the message box, the death screen's
+   choices, the level loading screens' furniture, the in-game multiplayer menu,
+   and the Load Game, Save Game, Controls (bindings + Mouse + Controller), Game
+   Options (Gameplay + Files & Storage + UserStorage Phase 2 modal), System
+   (Video, Lighting, Post-Processing, Experimental, Audio), Credits, Game
+   Browser and Create Server pages, with the Mods and Multiplayer Settings
+   panels in the title, are built to the
    [visual design specification](ui-visual-design.md) and present with
    `ui_retained 1` ([retained Doom 3 menus](ui/retained-menus.md)), the
    default, which launches and the generated launch configurations now pin
@@ -1264,7 +1326,7 @@ and with what counts as done.
    scripts rather than rebuilt for Doom 3: renderer qualification and capture
    runs on maps (GFX-02), the PBR laboratory, performance (GFX-03), Linux,
    macOS and Android lanes (PLAT-01 to PLAT-03), and multiplayer, bot and VR
-   runtime smokes. 21 scripts are pending, each on a named defect or roadmap
+   runtime smokes. 18 scripts are pending, each on a named defect or roadmap
    item. The packager, installer and release verifiers still name Quake 4
    and Prey layers (`content_pack_release_tests.py` fails on them) and have
    not been run; of the release tooling only the documentation side has
@@ -1362,13 +1424,14 @@ and with what counts as done.
     - Inert without game support, beyond gate D9: controller aim assist (the
       engine reads `in_aimAssistSlow`, `in_aimAssistYaw` and
       `in_aimAssistPitch`, which only upstream's game sets); VR hands, weapon
-      and body; engine-side bans (the ban list is always empty); and
-      `InCinematic`, which always answers no, so the background-save and
-      retained-save guards never refuse during a cinematic, and Android's
-      touch controls stay up.
-    - Settings with no menu: no controller setting, video capture, HDR
-      output, stereo 3D, VR, touch or experimental preview appears on
-      openD3's pages, so each is reachable only as a CVar.
+      and body; and engine-side bans (the ban list is always empty).
+      `Doom3Game_InCinematic()` now reads the live `g_inCinematicState` CVar
+      synced by both `src/game` and `src/d3xp` (2026-12-14).
+    - Settings with no menu: VR, touch and video capture still have no Doom 3
+      menu rows (SYSTEM, GAME OPTIONS and CONTROLS now expose renderer, display,
+      shadow/lighting, post-processing, HDR, stereo 3D, experimental previews,
+      audio mix, FOV/comfort, Files & Storage, mouse and controller settings;
+      2026-12-14).
     - Demos: there are no network or multi-view demo commands (gate D9), and
       no demo library or playback GUI in `baseod3`. The retail render demos
       play (see "Verified"). `timeDemoQuit` of a render demo that stops at
@@ -1387,12 +1450,9 @@ and with what counts as done.
       - `reloadModels` and `reloadGuis` can miss a changed pack member;
       - `ArenaCampaign.cpp` still tests upstream's `game_sp` and `game_mp`
         (the Arena ladder loads only with a campaign file).
-14. **Controllers past the button layouts** (2026-11-29; the layouts are
-    under "Verified").
-    - Quake 4's context actions are still offered (`KeyInput.cpp`, PAD-06):
-      with the scores held in a match RB runs `buymenu`, and D-pad up
-      becomes voice chat when two buttons show the scores (none of openD3's
-      layouts does that). Doom 3 has neither.
+14. **Controllers past the button layouts** (2026-11-29; updated 2026-12-14).
+    - Quake 4's `buymenu` and `_voicechat` context actions were removed under
+      `OPEND3` in `KeyInput.cpp` (2026-12-14, MENU-09).
     - Doom 3's View button is the PDA (`_impulse19`), a toggle that opens
       on the press. Holding it for the campaign context actions (A quick
       save, X quick load) therefore opens the PDA as well, and an open PDA
@@ -1400,22 +1460,22 @@ and with what counts as done.
       button was held. Found by `controller_runtime.py`, whose layout
       scenario presses View a fourth time to close it.
 
-15. **Defects the test pass found** (2026-11-29, QA-02). Each keeps a test
-    pending ([Testing openD3](testing.md)):
-    - The Game Browser (`ServerScan.cpp`) filters on Quake 4's game types
-      ("DM", "Arena CTF" and so on, where id's list is Deathmatch, Tourney,
-      Team DM, Last Man, CTF) and labels them with 16 Quake 4 string ids that
-      no Doom 3 or openD3 table defines, so a game-type filter hides every
-      Doom 3 deathmatch server and a Team DM server shows a raw `#str_` id.
-    - The material parser (from openPREY) treats `fragmentPrograms` as
-      varying and adds Prey's `scopeView`, `spiritWalk`, `shuttleView`,
-      `parm12` and `distance` registers; the runtime self-test
-      (`R_MaterialConstantRegistersSelfTest`, from openQ4) expects
-      `fragmentPrograms` folded to a constant, as id's Doom 3 does.
+15. **Defects the test pass found** (2026-11-29, QA-02; updated 2026-12-14).
+    Remaining pending defect ([Testing openD3](testing.md)):
     - The Android host requires a `pak1.pk4` openD3 does not ship and calls
       `openD3Activity.headsetBuild()`, which upstream's Quest change added
-      and the renamed activity lacks; the OpenGL ES module calls two ARB
-      helpers that only `draw_arb2.cpp`, which it excludes, defines.
+      and the renamed activity lacks (`android_build.py` stays pending).
+    - Fixed on 2026-12-14 (all three tests promoted to passing in `checks`):
+      - `ServerScan.cpp` (`OPEND3`) now filters and labels Doom 3's five game
+        types (`Deathmatch`, `Tourney`, `Team DM`, `Last Man`, `CTF`) with
+        localized strings across all 12 tables and maps `si_captureLimit` /
+        `si_fragLimit` (`server_browser_contract.py` passes).
+      - `R_MaterialConstantRegistersSelfTest` in `Material.cpp` now matches
+        `ParseTerm`'s varying registers (`material_constant_registers_contract.py`
+        and live `rendererPBRMaterialSelfTest` pass).
+      - `gles_Backend.cpp` now provides the `R_ARBProgramUsesInteractionInputs`
+        and `R_LoadARBProgramsForStartup` stubs
+        (`renderer_gles_symbol_closure.py` passes).
     - Fixed in the same pass: the uncompiled GLEW mirror
       (`src/external/glew/glew.c`) kept upstream's loader names, the Turkish
       and Ukrainian string tables lacked ten strings the `d8aacfccc` merge

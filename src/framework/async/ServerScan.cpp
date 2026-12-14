@@ -135,6 +135,14 @@ static idStr ServerBrowserEndpoint( const netadr_t &adr ) {
 // control time; every other public type GTF_FRAGLIMIT): the label and the
 // serverinfo key the browser's details name it by.
 static void ServerBrowserMatchLimit( const char *type, const char *&label, const char *&key ) {
+#if defined( OPEND3 )
+	label = "#str_107660";
+	key = "si_fragLimit";
+	if ( !idStr::Icmp( type, "CTF" ) ) {
+		label = "#str_107661";
+		key = "si_captureLimit";
+	}
+#else
 	static const char *capture[] = { "CTF", "One Flag CTF", "Arena CTF", "Arena One Flag CTF" };
 	static const char *rounds[] = { "Clan Arena", "Freeze Tag", "Red Rover" };
 	label = "#str_107660";
@@ -155,14 +163,20 @@ static void ServerBrowserMatchLimit( const char *type, const char *&label, const
 		label = "#str_122008";
 		key = "si_controlTime";
 	}
+#endif
 }
 
 static const char *ServerBrowserGameType( const char *type ) {
+#if defined( OPEND3 )
+	static const char *tokens[] = { "Deathmatch", "DM", "Tourney", "Team DM", "Last Man", "CTF" };
+	static const char *labels[] = { "#str_107679", "#str_107679", "#str_107676", "#str_107677", "#str_235100", "#str_107678" };
+#else
 	static const char *tokens[] = { "DM", "Tourney", "Team DM", "CTF", "Arena CTF", "DeadZone",
 		"Duel", "Clan Arena", "Freeze Tag", "Red Rover", "One Flag CTF", "Arena One Flag CTF" };
 	static const char *labels[] = { "#str_107679", "#str_107676", "#str_107677", "#str_107678",
 		"#str_107681", "#str_42860", "#str_41300", "#str_41301", "#str_41302", "#str_41303",
 		"#str_107680", "#str_107682" };
+#endif
 	for ( int i = 0; i < static_cast<int>( sizeof( tokens ) / sizeof( tokens[0] ) ); ++i ) {
 		if ( !idStr::Icmp( type, tokens[i] ) ) {
 			return common->GetLanguageDict()->GetString( labels[i] );
@@ -172,6 +186,13 @@ static const char *ServerBrowserGameType( const char *type ) {
 }
 
 const char* l_gameTypes[] = {
+#if defined( OPEND3 )
+	"Deathmatch",
+	"Tourney",
+	"Team DM",
+	"Last Man",
+	"CTF",
+#else
 	"DM",
 	"Tourney",
 	"Team DM",
@@ -184,6 +205,7 @@ const char* l_gameTypes[] = {
 	"Red Rover",
 	"One Flag CTF",
 	"Arena One Flag CTF",
+#endif
 	NULL
 };
 

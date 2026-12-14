@@ -24,13 +24,14 @@ artwork, and the retained HUD falls back to the stock one without a warning.
 | Single-player pause: SAVE GAME, LOAD GAME, QUIT CURRENT GAME, RETURN TO GAME, EXIT | `guis/menu/pause.rui` | 9.10 |
 | Quit-current-game dialog | in `pause.rui` | 6.10 |
 | Engine message boxes with one or two buttons, and wait boxes | `guis/menu/msgbox.rui` | 9.9 |
-| Load Game page: plate, bridge and flair, the list, the level shot and its details, LOAD GAME and DELETE, the delete dialog | `guis/menu/loadgame.rui` | 6.5 to 6.9, 9.5 |
-| Save Game page: the list, the name field, SAVE GAME, the overwrite and refusal dialogs | `guis/menu/savegame.rui` | 6.5 to 6.9, 9.5 |
+| Load Game page: plate, bridge and flair, the list, the level shot and its details, LOAD GAME, DELETE and Open Folder (`load.canOpenFolder`), the delete dialog | `guis/menu/loadgame.rui` | 6.5 to 6.9, 9.5 |
+| Save Game page: the list, the name field, SAVE GAME, Open Folder (`save.canOpenFolder`), the overwrite and refusal dialogs | `guis/menu/savegame.rui` | 6.5 to 6.9, 9.5 |
 | OPTIONS' sub-list: CONTROLS, GAME OPTIONS, SYSTEM, DEFAULTS | in `title.rui` and `pause.rui` | 6.4, 9.3 |
 | RESET ALL DEFAULTS dialog: the question, YES and CANCEL | in `title.rui` and `pause.rui` | 6.10, 9.3 |
-| CONTROLS page: four category tabs, 43 bindings, the apply bar | `guis/menu/settings/controls.rui` | 6.6, 6.7, 6.9, 9.3 |
-| GAME OPTIONS page: the stock page's ten rows, the apply bar | `guis/menu/settings/game.rui` | 6.6, 6.7, 6.9, 9.3 |
-| SYSTEM page: video and audio group boxes, the status line, the apply bar, the keep-or-revert and discard dialogs | `guis/menu/settings/system.rui` | 6.6, 6.7, 6.9, 6.10, 9.3 |
+| CONTROLS page: four binding tabs (43 bindings), MOUSE tab, CONTROLLER tab, the apply bar | `guis/menu/settings/controls.rui` | 6.6, 6.7, 6.9, 9.3 |
+| GAME OPTIONS page: GAMEPLAY tab (player name, FOV, player shadow, stock toggles, view kick, screen shake, subtitles) and FILES & STORAGE tab (screenshot format/naming/clipboard/notice/sound and the UserStorage Phase 2 `storageModal` with folder pickers, cache clear and folder shortcuts), the apply bar | `guis/menu/settings/game.rui` | 6.6, 6.7, 6.9, 9.3 |
+| SYSTEM page: five tabs (VIDEO, LIGHTING, POST-PROCESSING, EXPERIMENTAL, AUDIO), the status line, the apply bar, the keep-or-revert and discard dialogs | `guis/menu/settings/system.rui` | 6.6, 6.7, 6.9, 6.10, 9.3 |
+| On-Screen Keyboard: Doom 3 slate/cyan 44-key vector keyboard with Shift, layer switcher, Space, caret arrows, Delete, Done and conditional console row (`ui_onScreenKeyboard`) | `guis/menu/keyboard.rui` | PAD-05, MENU-01 |
 
 | Mods: the stock Mods page's plate, list, LOAD MOD and CANCEL | in `title.rui` | 6.5 to 6.9, 9.5 |
 | Credits: letterbox bars, the logo, the name and role pairs, BACK TO MENU, the copyright | `guis/menu/credits.rui` | 8.6, 9.7 |

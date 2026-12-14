@@ -9281,6 +9281,7 @@ void idSessionLocal::HandleRetainedSessionRequest( idUserInterface *gui, const c
 					PublishRetainedControls( loaded );
 				} else {
 					loaded->SetStateString( "game.name", cvarSystem->GetCVarString( "ui_name" ) );
+					Session_PublishRetainedStorage( loaded, true );
 					loaded->StateChanged( now );
 				}
 				retainedHandoffUntil = now + RETAINED_PAGE_HANDOFF_MSEC;

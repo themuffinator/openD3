@@ -37,7 +37,11 @@ idChatWindow::idChatWindow(idDeviceContext *context, idUserInterfaceLocal *owner
     // Keep the registered edit control's text/IME/cursor and GUI command path.
     const char *definition =
         "oq4_chat { rect 0,0,640,480 text \"gui::chattext\" maxchars 128 "
+#if defined( OPEND3 )
+        "font \"fonts/bank\" textscale 0.25 textspacing -1 textstyle 1 "
+#else
         "font \"fonts/lowpixel\" textscale 0.25 textspacing -1 textstyle 1 "
+#endif
         "forecolor 1,1,1,1 hovercolor 1,1,1,1 nocursor 1 noclip 1 "
         "onEnter { set \"cmd\" \"chatmessage\"; } onESC { set \"cmd\" \"close\"; } }";
     idParser parser(definition, idStr::Length(definition), "<openD3 chat>",
@@ -45,9 +49,17 @@ idChatWindow::idChatWindow(idDeviceContext *context, idUserInterfaceLocal *owner
     Parse(&parser);
     noEvents = !input;
     if (!input) { flags &= ~WIN_CANFOCUS; }
+#if defined( OPEND3 )
+    // Doom 3 does not ship Quake 4's tooltip/screen menu chrome textures;
+    // Draw() renders a matching Doom 3 slate/cyan vector plate instead.
+    frameEdge = NULL;
+    frameMid = NULL;
+    screen = NULL;
+#else
     frameEdge = declManager->FindMaterial("gfx/guis/mainmenu/tooltip_edge");
     frameMid = declManager->FindMaterial("gfx/guis/mainmenu/tooltip_mid");
     screen = declManager->FindMaterial("gfx/guis/mainmenu/screen");
+#endif
 }
 
 idChatWindow::~idChatWindow() {
@@ -468,6 +480,10 @@ void idChatWindow::Draw(int time, float x, float y) {
             dc->PopClipRect();
             band += bandHeight;
         }
+    } else {
+        dc->DrawFilledRect(left, top, width, height, idVec4(0.08f, 0.14f, 0.18f, opacity));
+        dc->DrawFilledRect(left, top, width, 1.0f, idVec4(0.55f, 0.65f, 0.75f, opacity));
+        dc->DrawFilledRect(left, bottom - 1.0f, width, 1.0f, idVec4(0.55f, 0.65f, 0.75f, opacity));
     }
     const std::size_t first = chatHistory.First(rows, visibleRows);
     for (int i = 0; i < count; ++i) {

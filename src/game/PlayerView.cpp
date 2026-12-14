@@ -264,6 +264,15 @@ void idPlayerView::DamageImpulse( idVec3 localKickDir, const idDict *damageDef )
 		}
 	}
 
+	if ( player != NULL && player->entityNumber == gameLocal.localClientNum && sys != NULL ) {
+		const float kickAmp = damageDef->GetFloat( "kick_amplitude", "1" );
+		const float strength = idMath::ClampFloat( 0.25f, 1.0f, 0.35f + kickAmp * 0.35f );
+		const float direction = idMath::ClampFloat( -1.0f, 1.0f, -localKickDir.y );
+		const int durationMsec = idMath::ClampInt( 80, 220, static_cast<int>( kickTime > 0.0f ? kickTime * 0.6f : 120.0f ) );
+		sys->ControllerDirectionalPulse( strength, direction, durationMsec );
+		sys->ControllerRumblePulse( strength * 0.85f, strength * 0.55f, durationMsec );
+	}
+
 	//
 	// screen blob
 	//
@@ -374,6 +383,7 @@ void idPlayerView::CalculateShake() {
 	idVec3	origin, matrix;
 
 	float shakeVolume = gameSoundWorld->CurrentShakeAmplitudeForPosition( gameLocal.time, player->firstPersonViewOrigin );
+	shakeVolume *= idMath::ClampFloat( 0.0f, 1.0f, g_screenShake.GetFloat() );
 	//
 	// shakeVolume should somehow be molded into an angle here
 	// it should be thought of as being in the range 0.0 -> 1.0, although
@@ -409,7 +419,7 @@ idAngles idPlayerView::AngleOffset() const {
 	if ( gameLocal.time < kickFinishTime ) {
 		float offset = kickFinishTime - gameLocal.time;
 
-		ang = kickAngles * offset * offset * g_kickAmplitude.GetFloat();
+		ang = kickAngles * offset * offset * g_kickAmplitude.GetFloat() * idMath::ClampFloat( 0.0f, 1.0f, g_viewKick.GetFloat() );
 
 		for ( int i = 0 ; i < 3 ; i++ ) {
 			if ( ang[i] > 70.0f ) {

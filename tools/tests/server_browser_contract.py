@@ -268,8 +268,8 @@ struct idAsyncClient {
 MAIN = r'''
 static networkServer_t server(const char *host,int ping,const char *name,int clients=0){
     networkServer_t s{};s.adr={host,PORT_SERVER,NA_IP};s.ping=ping;s.clients=clients;s.OSMask=0;
-    s.serverInfo.Set("si_name",name);s.serverInfo.Set("si_map","mp/q4dm1");
-    s.serverInfo.Set("si_gameType","DM");s.serverInfo.Set("si_maxPlayers","4");
+    s.serverInfo.Set("si_name",name);s.serverInfo.Set("si_map","game/mp/d3dm1");
+    s.serverInfo.Set("si_gameType","Deathmatch");s.serverInfo.Set("si_maxPlayers","4");
     s.serverInfo.Set("fs_game","baseod3");return s;
 }
 int main(){
@@ -339,8 +339,8 @@ int main(){
      scan.ToggleFilter(idServerScan::BROWSER_FILTER_PASSWORD);assert(gui_filter_password.GetInteger()==0&&count()==2);
      scan[1].serverInfo.Set("si_usePass","0");
      const int before=scan.GetRevision();
-     scan.StepGameTypeFilter(-1);assert(scan.GetGameTypeFilter()==12&&count()==0&&scan.GetRevision()>before);
-     assert(!std::strcmp(idServerScan::GameTypeFilterName(12),"#str_107682"));
+     scan.StepGameTypeFilter(-1);assert(scan.GetGameTypeFilter()==5&&count()==0&&scan.GetRevision()>before);
+     assert(!std::strcmp(idServerScan::GameTypeFilterName(5),"#str_107678"));
      scan.StepGameTypeFilter(1);assert(scan.GetGameTypeFilter()==0&&!*idServerScan::GameTypeFilterName(0)&&count()==2);
      scan.StepGameTypeFilter(1);assert(scan.GetGameTypeFilter()==1&&!std::strcmp(idServerScan::GameTypeFilterName(1),"#str_107679")&&count()==2);
      gui_filter_gameType.SetString("99");assert(!*idServerScan::GameTypeFilterName(99));
@@ -359,8 +359,8 @@ int main(){
     scan[0].serverInfo.Set("fs_game","custom");scan.UpdateFilterByMod(1);assert(gui.State().GetInt("browser_count")==1);
     scan.UpdateFilterByMod(1);assert(gui.State().GetInt("browser_count")==1);
     scan.UpdateFilterByMod(1);assert(gui.State().GetInt("browser_count")==2);
-    gui_filter_gameType.SetString("7");scan.ApplyFilter();assert(gui.State().GetInt("browser_count")==0);
-    scan[0].serverInfo.Set("si_gameType","Duel");scan.ApplyFilter();assert(gui.State().GetInt("browser_count")==1);
+    gui_filter_gameType.SetString("4");scan.ApplyFilter();assert(gui.State().GetInt("browser_count")==0);
+    scan[0].serverInfo.Set("si_gameType","Last Man");scan.ApplyFilter();assert(gui.State().GetInt("browser_count")==1);
     scan[1].serverInfo.Set("si_gameType","unrecognized");scan.ApplyFilter();assert(gui.State().GetInt("browser_count")==1);
     gui_filter_gameType.SetString("0");scan.ApplyFilter();scan.ResetSorting();
     gui.SetStateInt("serverList_sel_0",0);scan.GUIUpdateSelected();assert(scan.GetSelectedAddress(address)&&address==original);
@@ -457,20 +457,20 @@ int main(){
      dm.serverInfo.Set("si_autobalance","0");dm.serverInfo.Set("si_pure","1");dm.serverInfo.Set("si_spectators","0");
      assert(d.InfoResponse(dm)==0);
      auto flags=server("10.5.0.2",9,"Flags",0);flags.challenge=d.GetChallenge();
-     flags.serverInfo.Set("si_gameType","One Flag CTF");flags.serverInfo.Set("si_captureLimit","7");assert(d.InfoResponse(flags)==1);
-     auto rounds=server("10.5.0.3",9,"Rounds",0);rounds.challenge=d.GetChallenge();
-     rounds.serverInfo.Set("si_gameType","Clan Arena");rounds.serverInfo.Set("si_roundLimit","9");assert(d.InfoResponse(rounds)==2);
-     auto zone=server("10.5.0.4",9,"Zone",0);zone.challenge=d.GetChallenge();
-     zone.serverInfo.Set("si_gameType","DeadZone");zone.serverInfo.Set("si_controlTime","120");assert(d.InfoResponse(zone)==3);
+     flags.serverInfo.Set("si_gameType","CTF");flags.serverInfo.Set("si_captureLimit","7");assert(d.InfoResponse(flags)==1);
+     auto lms=server("10.5.0.3",9,"Survivor",0);lms.challenge=d.GetChallenge();
+     lms.serverInfo.Set("si_gameType","Last Man");lms.serverInfo.Set("si_fragLimit","5");assert(d.InfoResponse(lms)==2);
+     auto tdm=server("10.5.0.4",9,"Squads",0);tdm.challenge=d.GetChallenge();
+     tdm.serverInfo.Set("si_gameType","Team DM");tdm.serverInfo.Set("si_fragLimit","50");assert(d.InfoResponse(tdm)==3);
      idStr address;idStrList players,settings;
      assert(d.GetServerDetails(0,address,players,settings)&&address==idStr("10.5.0.1:28004"));
      assert(players.Num()==2&&players[0]==idStr("Grunt")&&players[1]==idStr("Kane X"));
-     assert(settings.Num()==7&&settings[0]==idStr("Map: mp/q4dm1")&&settings[1]==idStr("Time Limit: 15")&&settings[2]==idStr("Frag Limit: 25")&&
+     assert(settings.Num()==7&&settings[0]==idStr("Map: game/mp/d3dm1")&&settings[1]==idStr("Time Limit: 15")&&settings[2]==idStr("Frag Limit: 25")&&
             settings[3]==idStr("Team Damage: Yes")&&settings[4]==idStr("Auto Balance Teams: No")&&settings[5]==idStr("Pure: Yes")&&
             settings[6]==idStr("Allow Spectators: No"));
      assert(d.GetServerDetails(1,address,players,settings)&&settings[2]==idStr("Capture Limit: 7")&&players.Num()==0);
-     assert(d.GetServerDetails(2,address,players,settings)&&settings[2]==idStr("Round Limit: 9"));
-     assert(d.GetServerDetails(3,address,players,settings)&&settings[2]==idStr("Control Time: 120"));
+     assert(d.GetServerDetails(2,address,players,settings)&&settings[2]==idStr("Frag Limit: 5"));
+     assert(d.GetServerDetails(3,address,players,settings)&&settings[2]==idStr("Frag Limit: 50"));
      assert(!d.GetServerDetails(4,address,players,settings)&&!d.GetServerDetails(-1,address,players,settings));
      idList<int> order;d.VisibleServers(order);assert(order.Num()==4);
      int dmRow=-1,flagsRow=-1;for(int i=0;i<order.Num();++i){if(order[i]==0)dmRow=i;if(order[i]==1)flagsRow=i;}
@@ -522,8 +522,9 @@ def main() -> None:
     response = function_body(client, "void idAsyncClient::ProcessInfoResponseMessage(")
     if not response.index("if ( msg.IsReadOverflowed() )") < response.index("serverList.InfoResponse( serverInfo )"):
         raise AssertionError("Truncated infoResponse reaches the visible browser")
-    # Every new display lookup must exist in each shipped language table.
-    labels = set(re.findall(r'"(#str_\d+)"', scan))
+    # Every active OPEND3 display lookup must exist in each shipped language table.
+    active_scan = re.sub(r"#if\s+defined\(\s*OPEND3\s*\)(.*?)#else.*?#endif", r"\1", scan, flags=re.S)
+    labels = set(re.findall(r'"(#str_\d+)"', active_scan))
     for language in ("english", "german", "french", "italian", "spanish", "polish", "russian",
                      "brazilian", "czech", "hungarian", "turkish", "ukrainian"):
         tables = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in (ROOT / "content/baseod3/pak0/strings").glob(language + "_*.lang"))
@@ -537,7 +538,7 @@ def main() -> None:
     temporary.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="server-browser-", dir=temporary) as directory:
         source, binary = Path(directory) / "browser.cpp", Path(directory) / "browser.exe"
-        source.write_text(support + header + scan + PACKET_SUPPORT + response + MAIN, encoding="utf-8")
+        source.write_text("#define OPEND3 1\n" + support + header + scan + PACKET_SUPPORT + response + MAIN, encoding="utf-8")
         subprocess.run([compiler, "-std=c++17", "-Wall", "-Wextra", str(source), "-o", str(binary)], check=True)
         subprocess.run([str(binary)], check=True)
     print("server_browser_contract: PASS (production scan, rows, selection, filters, favorites, loopback favorites, player search, read view, "

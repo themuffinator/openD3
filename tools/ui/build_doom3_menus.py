@@ -29,6 +29,7 @@ from doom3_menu_kit import (
 from doom3_menu_credits import credits_document, mods_panel
 from doom3_menu_death import death_document
 from doom3_menu_init import initialization_document
+from doom3_menu_keyboard import keyboard_document
 from doom3_menu_loading import loading_document
 from doom3_menu_mpmenu import multiplayer_menu_document
 from doom3_menu_multiplayer import create_server_document, join_game_document, mp_settings_panel
@@ -56,6 +57,7 @@ OUTPUTS = {
     "restartmenu": PAK0 / "guis" / "menu" / "restartmenu.rui",
     "loading": PAK0 / "guis" / "loading" / "loading.rui",
     "initialization": PAK0 / "guis" / "loading" / "initialization.rui",
+    "keyboard": PAK0 / "guis" / "menu" / "keyboard.rui",
     "mp_escape": PAK0 / "guis" / "menu" / "mp_escape.rui",
 }
 
@@ -640,7 +642,8 @@ def main() -> int:
                  "credits": credits_document(), "joingame": join_game_document(),
                  "createserver": create_server_document(), "restartmenu": death_document(),
                  "loading": loading_document(), "mp_escape": multiplayer_menu_document(),
-                 "initialization": initialization_document(), "presetcheck": preset_check_document()}
+                 "initialization": initialization_document(), "keyboard": keyboard_document(),
+                 "presetcheck": preset_check_document()}
     stale = []
     for name, document in documents.items():
         output = OUTPUTS[name]

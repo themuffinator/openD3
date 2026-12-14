@@ -92,11 +92,33 @@ static rvSoundShaderEditLocal localSoundShaderEdit;
 rvSoundShaderEdit* soundShaderEdit = &localSoundShaderEdit;
 
 static bool SND_IsMusicSamplePath( const idToken &token ) {
+#if defined( OPEND3 )
+	// Doom 3 keeps its score across sound/musical/, sound/ed/music/,
+	// sound/xian/music/, and level cutscene music tracks under sound/ed/
+	// named music_* or *_music(.ogg/.wav) / *_music_loop(.ogg/.wav).
+	if ( token.IcmpPrefixPath( "sound/musical/" ) == 0 ||
+			token.IcmpPrefixPath( "sound/ambience/musical/" ) == 0 ||
+			token.IcmpPrefixPath( "sound/music/" ) == 0 ||
+			token.IcmpPrefixPath( "sound/ed/music/" ) == 0 ||
+			token.IcmpPrefixPath( "sound/xian/music/" ) == 0 ) {
+		return true;
+	}
+	if ( token.IcmpPrefixPath( "sound/ed/" ) == 0 ) {
+		idStr baseName;
+		token.ExtractFileBase( baseName );
+		if ( baseName.IcmpPrefix( "music_" ) == 0 ||
+				baseName.Find( "_music", false ) >= 0 ) {
+			return true;
+		}
+	}
+	return false;
+#else
 	// retail keeps its score under sound/musical/; the Awakening expansion
 	// keeps its own under sound/music/
 	return token.IcmpPrefixPath( "sound/musical/" ) == 0 ||
 		token.IcmpPrefixPath( "sound/ambience/musical/" ) == 0 ||
 		token.IcmpPrefixPath( "sound/music/" ) == 0;
+#endif
 }
 
 static bool ParseSoundClassToken( idToken& token, int& soundClass )

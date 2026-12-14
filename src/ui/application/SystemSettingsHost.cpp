@@ -330,7 +330,7 @@ const std::vector<SystemSettingDescriptor>& SystemSettingsHost::Catalog() {
 		Number("r_shadowMapPointSize", 128, 2048),
 		Number("r_shadowMapFilterTaps", 1, 13, "", SystemSettingImmediate, {1,5,9,13}),
 		Number("r_shadowMapPointFilterTaps", 1, 13, "", SystemSettingImmediate, {1,5,9,13}),
-		Number("r_shadowMapFilterMode", 0, 2), Number("r_shadowMapPointFilterMode", 0, 1),
+		Number("r_shadowMapFilterMode", 0, 3), Number("r_shadowMapPointFilterMode", 0, 2),
 		Number("r_shadowMapAtlasSize", 2048, 16384), Boolean("r_shadowMapPointLights"), Boolean("r_hdrSceneTarget"),
 		Number("r_ssaoSamples", 4, 32), Number("r_bloomMipCount", 1, 5), Number("r_motionBlurSamples", 1, 16),
 		Boolean("r_shadowMapCSM"), Number("r_shadowMapCascadeCount", 1, 4), Boolean("r_shadowMapProjectedCSM"),
