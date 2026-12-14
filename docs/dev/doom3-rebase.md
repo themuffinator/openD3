@@ -1305,17 +1305,33 @@ run a map.
   Ban List, and `QA-04` polish):**
   - Retained Doom 3 pull-down console (`guis/console.rui`, `MENU-08`, 20th
     generated Doom 3 retained document): created `tools/ui/doom3_menu_console.py`
-    generating `content/baseod3/pak0/guis/console.rui` in Doom 3's UAC
-    obsidian-slate and cyan palette using Doom 3's shipped fonts (`an`, `bank`,
-    `english`), added localized `#str_233604` (`CONSOLE`) across all 12
-    `*_opend3.lang` tables, tuned `Con_RetainedColour` (`C_COLOR_CONSOLE` =
-    `0xCBE6F5`) under `OPEND3` in `src/framework/Console.cpp`, adapted
+    generating `content/baseod3/pak0/guis/console.rui` following upstream
+    openQ4's retained console structure (keeping
+    `src/framework/ConsolePresentation.h` unchanged: 44-row `16 dp` scrollable
+    log, `30 dp` header band with `CONSOLE` title and version, slim
+    hover-expanding scrollbars, unread-lines chip, `32 dp` chamfered edit trough
+    with trailing on-screen keyboard toggle, docked 8-row autocomplete card with
+    metadata footer, and 4-row top-leading notify stack) in Doom 3's visual
+    identity (`docs/dev/ui-visual-design.md` sections 4, 5, 6 and 10.15):
+    obsidian-slate glass body with subtle `plate.sheen`, `45°` bottom-left
+    chamfer, Doom 3 glowing `plate.outline` (`#99CCFF`) hairline rail +
+    `console.rule` (`#00FFFF`) inner accent + `chrome.glow` falloff, 2:1
+    condensed fixed-cell `bigchars-small` (`8 x 16 dp` log/completions and
+    `9 x 18 dp` input, wired in `src/ui/RetainedUI.cpp` sharing
+    `fonts/bigchars.ttf` under `OPEND3`), `english`/`bank`/`an` chrome
+    typography, cyan `]` prompt, baseline-bar insert / solid-block overstrike
+    cursor, `well.select` (`#4C8580`) selection bands, `#00FFFF` match
+    highlights, `#99CCCC` default values, and `#FFBF66` (`text.data`) modified
+    values. Tuned `Con_RetainedColour` (`C_COLOR_CONSOLE` = `0x00FFFF`) under
+    `OPEND3` and fixed `idConsoleLocal::Print` to terminate colour escapes in
+    `printHistory` with `S_COLOR_DEFAULT` so `RebuildBufferFromHistory()` never
+    bleeds `^1` warning red across subsequent lines on rewrap, adapted
     `tools/tests/console_presentation_contract.py` to Doom 3's
     `doom3_menu_console` and `doom3_menu_keyboard` generators, and promoted it
     to passing in `opend3_validate.py` (`401` checks, `16` pending). Verified
     live on both OpenGL and Vulkan at 1280x720 over the main menu and
-    `game/alphalabs1` with active autocomplete popups, cyan match highlights,
-    modified-CVar amber values, and metadata footers.
+    `game/alphalabs1` with autocomplete popups, baseline cursor, scrolled state,
+    and notify lines.
   - Stamped, versioned, checksummed cross-build savegames (`GAME-02`, open item
     2): implemented clean original GPLv3 stamped v5 headers (`OQ4S`,
     `OPEND3_SAVEGAME_PORTABLE_VERSION` = 5, `BUILD_NUMBER`, source hash/count,

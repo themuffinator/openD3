@@ -80,9 +80,16 @@ is limited to what the [rebase record](../doom3-rebase.md#verified) covers. See
   pointer where they are drawn; they had answered a whole expansion to the
   left.
 - Add the Doom 3 retained pull-down console (`guis/console.rui`, expanding the
-  generated Doom 3 retained suite to 20 documents) with autocomplete popups,
-  metadata footers, Doom 3 UAC cyan/slate styling and `console_presentation_contract.py`
-  promoted to passing (`401` checks, `16` pending).
+  generated Doom 3 retained suite to 20 documents), following upstream openQ4's
+  retained console structure (header band, 44-row `16 dp` scrollable log, slim
+  scrollbars, unread-lines chip, chamfered edit trough with trailing OSK toggle,
+  docked 8-row autocomplete card with metadata footer, and compact notify stack)
+  in Doom 3's visual identity (dark obsidian-slate glass body with glowing
+  `#99CCFF`/`#00FFFF` hairline rail, 2:1 condensed fixed-cell `bigchars-small`
+  log and input cells, `english`/`bank`/`an` chrome typography, cyan `]` prompt,
+  baseline-bar/block cursor, `well.select` and `#FFBF66` modified-CVar accents),
+  fix console history replay colour bleed on rewrap, and promote
+  `console_presentation_contract.py` to passing (`401` checks, `16` pending).
 - Write stamped, versioned, cross-build `OQ4S`/`OQ4F` savegame payloads across
   both `src/game/` and `src/d3xp/` (`GAME-02`) alongside `Session.cpp`'s `OQ4I`
   CRC-32 trailer, preserving legacy unstamped savegame restore fallback.

@@ -5320,6 +5320,12 @@ void idConsoleLocal::Print( const char *txt ) {
 		printHistory.ReAllocate( CON_HISTORY_RESERVE, true );
 	}
 	printHistory.Append( txt );
+	// Each Print() call starts in C_COLOR_CONSOLE; terminate colour escapes in
+	// printHistory so RebuildBufferFromHistory() never bleeds a warning's ^1
+	// across subsequent lines on rewrap.
+	if ( strchr( txt, C_COLOR_ESCAPE ) != NULL ) {
+		printHistory.Append( S_COLOR_DEFAULT );
+	}
 	if ( printHistory.Length() > CON_HISTORY_MAX_CHARS + CON_HISTORY_TRIM_SLACK ) {
 		const int drop = printHistory.Length() - CON_HISTORY_MAX_CHARS;
 		memmove( &printHistory[0], &printHistory[drop], CON_HISTORY_MAX_CHARS + 1 );
@@ -5361,7 +5367,7 @@ text; black, which cannot show on the panel, is a dark grey.
 static int Con_RetainedColour( int index ) {
 	if ( index == idStr::ColorIndex( C_COLOR_CONSOLE ) ) {
 #if defined( OPEND3 )
-		return 0xCBE6F5;
+		return 0x00FFFF;
 #else
 		return 0xDCD6C4;
 #endif
@@ -5722,7 +5728,11 @@ void idConsoleLocal::PublishRetainedRuns( const char *prefix, const std::string 
 	offsets.push_back( utf8.size() );
 	for ( int j = 0; j < oq4console::RETAINED_SEGMENTS; ++j ) {
 		std::string run;
+#if defined( OPEND3 )
+		int colour = 0x00FFFF;
+#else
 		int colour = 0xDCD6C4;
+#endif
 		if ( j < runs && static_cast<size_t>( starts[j] ) < offsets.size() ) {
 			const int end = j + 1 < runs ? starts[j + 1] : count;
 			const size_t from = offsets[starts[j]];

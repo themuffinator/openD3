@@ -1076,12 +1076,19 @@ public:
 		return {font->ascender*scale, font->descender*scale, font->fontHeight*scale, x ? x->height*scale : size*.5f};
 	}
 	opend3::ui::Glyph GetGlyph(const std::string& family, int size, std::uint32_t codepoint) override {
+#if defined( OPEND3 )
+		// Visual design section 10.15: BigChars small cells draw the square
+		// bigchars sheet condensed 2:1 horizontally (8 x 16 u).
+		const float scaleX = (family == "bigchars-small") ? 0.5f : 1.0f;
+#else
+		const float scaleX = 1.0f;
+#endif
 		const std::string key = FontFamily(family);
 		if (key == "strogg") codepoint = RuneScalar(codepoint);
 		const auto found = scalableFaces.find(key);
 		renderFontGlyph_t scaled;
 		if (found != scalableFaces.end() && renderSystem->GetRetainedFontGlyph(found->second.c_str(),size,codepoint,scaled))
-			return {scaled.advance,scaled.left,scaled.top,scaled.width,scaled.height,
+			return {scaled.advance*scaleX,scaled.left*scaleX,scaled.top,scaled.width*scaleX,scaled.height,
 				scaled.u0,scaled.v0,scaled.u1,scaled.v1,scaled.image};
 		ReportFontFallback();
 		const fontInfo_t* font = Font(family);
@@ -1091,8 +1098,8 @@ public:
 		if (!glyph) glyph = R_GlyphForCodePoint(font,'?',&material);
 		if (!glyph) return {};
 		const float scale = size / font->pointSize;
-		return {glyph->horiAdvance*scale, glyph->horiBearingX*scale, -glyph->horiBearingY*scale,
-			glyph->width*scale, glyph->height*scale, glyph->s,glyph->t,glyph->s2,glyph->t2,
+		return {glyph->horiAdvance*scale*scaleX, glyph->horiBearingX*scale*scaleX, -glyph->horiBearingY*scale,
+			glyph->width*scale*scaleX, glyph->height*scale, glyph->s,glyph->t,glyph->s2,glyph->t2,
 			material ? material->GetName() : ""};
 	}
 	// A fatal error in startup tears everything down before the renderer module
@@ -1653,7 +1660,9 @@ private:
 	static std::string FontFamily(const std::string& family) {
 #if defined( OPEND3 )
 		// Doom 3's faces (fonts/<face>.ttf): the default face is "english";
-		// anything else a document names draws in it.
+		// "bigchars-small" draws BigChars in its 2:1 condensed small cells
+		// (section 10.15). Anything else a document names draws in "english".
+		if (family == "bigchars-small") return "bigchars";
 		static const char* const faces[] = {"bank","an","micro","bigchars"};
 		for (const char* face : faces) if (family == face) return face;
 		return "english";

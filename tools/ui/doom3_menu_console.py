@@ -1,13 +1,29 @@
 #!/usr/bin/env python3
 """openD3's retained Doom 3 pull-down console (guis/console.rui, roadmap MENU-08).
 
-The console keeps its own model and input (src/framework/Console.cpp):
-scrollback, edit line, history, autocomplete and text selection. This document
-presents them in Doom 3's UAC obsidian-slate and cyan palette using the shipped
-Doom 3 fonts (``an``, ``bank`` and ``english``). Each frame the console is down
-it publishes what shows as state and reads back the laid-out boxes
-(UI_RetainedNodeRect) and text carets (UI_RetainedTextCarets), keeping mouse
-hit-testing and selection aligned with the rendered glyphs at every resolution.
+Follows upstream openQ4's retained console structure (44-row 16 dp scrollable
+log, 30 dp header band with title and version, slim hover-expanding scrollbars,
+unread-lines chip, 32 dp chamfered edit trough with trailing on-screen keyboard
+key, docked 8-row autocomplete card with metadata footer, and 4-row top-leading
+notify stack — keeping ``src/framework/ConsolePresentation.h`` unchanged from
+upstream) rendered in Doom 3's visual identity (``docs/dev/ui-visual-design.md``
+sections 4, 5, 6 and 10.15):
+
+  * Palette & chrome: deep UAC dark slate-black glass body grounded in
+    `plate.shade` / `plate.page` with subtle `plate.sheen`, 45-degree bottom-left
+    chamfer, Doom 3 glowing `plate.outline` (#99CCFF) hairline rail with crisp
+    `console.rule` (#00FFFF) accent and `chrome.glow` (#80B2CC) falloff,
+    `rule.title` dividers, and `well.select` (#4C8580) selection highlights.
+  * Typography: Doom 3's shipped faces throughout — 2:1 condensed fixed-cell
+    `bigchars-small` (`fonts/bigchars.ttf` at 8 x 16 dp in log/completions and
+    9 x 18 dp in the edit line), `english` for the `CONSOLE` header title,
+    `bank` for the version line, unread count and completion badge, and `an`
+    for the compact metadata description footer.
+  * Classic Doom 3 terminal cues: `#00FFFF` (`console.text`) default log text
+    and cyan `]` square-bracket prompt, `#FFFFFF` (`console.input`) typed line,
+    horizontal baseline-bar insert / solid-block overstrike cursor, `#00FFFF`
+    matched completion substring, `#99CCCC` (`text.value`) default CVar values,
+    and `#FFBF66` (`text.data`) modified CVar values.
 
 ``tools/tests/console_presentation_contract.py`` pins the slot counts and
 metrics here to ``src/framework/ConsolePresentation.h`` and ``Console.cpp``.
@@ -16,54 +32,73 @@ metrics here to ``src/framework/ConsolePresentation.h`` and ``Console.cpp``.
 from __future__ import annotations
 
 from doom3_menu_kit import (
-    FACE_AN, FACE_BANK, FACE_DEFAULT, NO_POINTER, Document, absolute, colour, font, group, keyword, label, length,
-    number, path, rgb, solid, stroke, token, vector,
+    FACE_AN, FACE_BANK, FACE_DEFAULT, NO_POINTER, U, Document, absolute, colour, font, group, hairline, keyword, label,
+    length, linear, number, path, rgb, solid, stroke, token, vector,
 )
 from doom3_menu_pages import PLACEHOLDER
 
 # Figures pinned to src/framework/ConsolePresentation.h and Console.cpp by
-# tools/tests/console_presentation_contract.py.
-ROWS = 44                 # log rows: fills a full-height console at 720 dp
+# tools/tests/console_presentation_contract.py (identical to upstream openQ4).
+ROWS = 44                 # log rows: a full-height console at 720 dp
 SEGMENTS = 4              # coloured runs per row; trailing text shares the last run
 NOTIFY_ROWS = 4           # Console.cpp NUM_CON_TIMES
 COMPLETION_ROWS = 8       # Console.cpp CON_COMPLETION_MAX_VISIBLE
-ROW_H = 16.0              # dp: one log row
-LOG_FONT = 13.0
-INPUT_FONT = 14.0
-HEADER_H = 30.0           # dp: title band
-FIELD_H = 32.0            # dp: edit-line input field
-FIELD_GAP = 8.0           # dp: vertical margin above and below the field
+ROW_H = 16.0              # dp: one log row (8 x 16 dp condensed BigChars small cells)
+LOG_FONT = 16.0           # dp: bigchars-small -> exact 8 x 16 dp fixed-cell pitch
+INPUT_FONT = 18.0         # dp: bigchars-small -> exact 9 x 18 dp fixed-cell pitch
+COMP_FONT = 16.0          # dp: bigchars-small -> exact 8 x 16 dp inside 20 dp rows
+HEADER_H = 30.0           # dp: top title & version band
+FIELD_H = 32.0            # dp: chamfered edit-line trough
+FIELD_GAP = 8.0           # dp: vertical breathing room under and over the edit trough
 FOOTER_H = FIELD_H + 2 * FIELD_GAP
-SIDE = 20.0               # dp: horizontal inset from safe-area edges
+SIDE = 20.0               # dp: horizontal content inset
 SCROLL_W = 10.0           # dp: scrollbar lane along the log's trailing edge
 COMP_ROW_H = 20.0         # dp: one autocomplete row
 COMP_PAD = 4.0            # dp: autocomplete card inset above and below rows
 COMP_FOOTER_H = 22.0      # dp: autocomplete card metadata footer bar
-COMP_DEFAULT_X = SIDE + 22.0  # dp: default left anchor aligned with edit text start
-CUT = 12.0                # dp: 45-degree UAC chamfer cut at the leading foot
+COMP_DEFAULT_X = SIDE + 22.0  # dp: default left anchor aligned to edit text start
+CUT = 12.0                # dp: panel's 45-degree chamfer cut at its leading foot
 RULER = 100.0             # dp: ruler box side for pixel-to-dp conversion
 
-TITLE = "#str_233604"     # CONSOLE
+FACE_SMALL = "bigchars-small"  # fonts/bigchars.ttf condensed 2:1 (section 10.15)
+TITLE = "#str_233604"          # CONSOLE
 
-# Doom 3 UAC obsidian-slate + cyan console palette (derived from doom3_menu_kit TOKENS).
-BODY_TOP = [0.02, 0.035, 0.052, 0.95]
-BODY_BOTTOM = [0.035, 0.06, 0.088, 0.92]
-RAIL = token("plate.outline", 0.85)       # #99CCFF crisp UAC rail
-RIM = token("chrome.glow", 0.34)          # #80B2CC soft drop glow under the rail
+# Doom 3 visual identity tokens (docs/dev/ui-visual-design.md sections 4 & 10.15).
+BODY_TOP = rgb("#03080E", 0.95)          # deep obsidian slate over plate.shade
+BODY_BOTTOM = rgb("#081520", 0.92)       # subtle Doom 3 steel-blue depth near rail
+SHEEN_START = token("plate.sheen", 0.05) # faint Doom 3 glass corner sheen
+SHEEN_END = token("plate.sheen", 0.0)
+RAIL_LINE = token("plate.outline", 0.92) # #99CCFF Doom 3 menu outline hairline
+RAIL_CYAN = [0.0, 1.0, 1.0, 0.90]        # #00FFFF console.rule inner accent
+RIM_GLOW = token("chrome.glow", 0.28)    # #80B2CC downward rail glow
 RIM_CLEAR = token("chrome.glow", 0.0)
-ACCENT = token("text.action")             # #99FFFF luminous UAC cyan
-ACCENT_DATA = token("text.data")          # #FFBF66 warm UAC amber (hits & modified CVars)
-VALUE = token("text.value")               # #99CCCC cool teal-cyan (defaults & counts)
-TEXT_TITLE = token("text.action", 0.82)
-TEXT_TERTIARY = token("text.value", 0.72)
-TEXT_META = rgb("#B4D4E6", 0.94)
-INSET = rgb("#060C12", 0.94)
-COMP_BACKING = rgb("#070F18", 0.98)
-COMP_FOOTER_BG = rgb("#04090F", 0.98)
-SELECTION = rgb("#4C98B8", 0.45)
-RULE = token("plate.outline", 0.14)
+
+CONSOLE_CYAN = [0.0, 1.0, 1.0, 1.0]      # console.text / prompt / match highlight
+CONSOLE_INPUT = token("text.active")     # #FFFFFF typed input line
+CONSOLE_GHOST = [1.0, 1.0, 1.0, 0.36]    # ghost completion hint
+TEXT_TITLE = token("text.action", 0.90)  # #99FFFF CONSOLE header title
+TEXT_VERSION = token("text.value", 0.85) # #99CCCC version in Bank Gothic
+RULE_TITLE = token("rule.title", 0.24)   # #99CCFF header & footer hairline
+
+INSET_FILL = rgb("#030910", 0.92)        # dark glass edit trough fill
+INSET_FRAME = token("plate.outline")     # #99CCFF edit trough outline
+SELECTION = token("well.select", 0.58)   # #4C8580 Doom 3 list/text selection
+HOVER_BAND = token("chrome.fill", 0.22)  # #738CB2 subtle Doom 3 row hover
+
+POPUP_BACK = rgb("#03070C", 0.98)        # opaque dark Doom 3 card backing
+POPUP_FOOTER = rgb("#06111B", 0.98)      # subtle steel-tinted footer band
+POPUP_BORDER = token("plate.outline", 0.78)
+POPUP_TEXT = [1.0, 1.0, 1.0, 0.94]
+POPUP_VALUE = token("text.value", 0.88)  # #99CCCC default CVar values
+POPUP_MODIFIED = token("text.data")      # #FFBF66 modified user CVar values
+POPUP_META = token("text.value", 0.92)   # #99CCCC description text
+POPUP_COUNT = token("text.action", 0.88) # #99FFFF count badge
+
+SCROLL_GUTTER = [1.0, 1.0, 1.0, 0.17]    # section 6.7 scroll bar gutter
+SCROLL_THUMB = token("text.action", 0.85)
+NOTIFY_BACK = rgb("#03080E", 0.64)
 CLEAR = [0.0, 0.0, 0.0, 0.0]
-DEFAULT_LOG_COLOUR = 0xCBE6F5
+DEFAULT_LOG_COLOUR = 0x00FFFF
 
 
 def _state(name: str) -> dict:
@@ -87,9 +122,9 @@ def _packed_colour(state: str, alpha: float) -> list:
     return [_op("/", red, 255), _op("/", green, 255), _op("/", blue, 255), alpha]
 
 
-def _console_face(face: str, size_dp: float, line_dp: float, tint: list[float], align: str = "left") -> dict:
+def _face(family: str, size_dp: float, line_dp: float, tint: list[float], align: str = "left") -> dict:
     return {
-        "font-family": font(face),
+        "font-family": font(family),
         "font-size": length(size_dp),
         "line-height": length(line_dp),
         "color": colour(tint),
@@ -126,18 +161,18 @@ def _segments(doc: Document, prefix: str, state: str, size: float, line: float) 
         _declare(doc, f"{state}s{j}", "string", "")
         _declare(doc, f"{state}c{j}", "number", DEFAULT_LOG_COLOUR)
         run = _bound_text(doc, ident, f"{state}s{j}", {
-            **_console_face(FACE_AN, size, line, [1, 1, 1, 0.92]),
+            **_face(FACE_SMALL, size, line, CONSOLE_CYAN),
             "display": keyword("block"),
             "flex-shrink": number(0),
             **NO_POINTER,
         })
-        doc.bind(f"{ident}.color", ident, "color", _packed_colour(f"{state}c{j}", 0.94))
+        doc.bind(f"{ident}.color", ident, "color", _packed_colour(f"{state}c{j}", 0.96))
         runs.append(run)
     return runs
 
 
 def _log_rows(doc: Document) -> dict:
-    """ROWS log lines rising from the bottom (row 0 = newest visible line)."""
+    """ROWS log lines rising from the foot up (row 0 = newest visible line)."""
     _declare(doc, "con.scroll", "number", 0)
     rows = []
     for i in range(ROWS):
@@ -169,9 +204,10 @@ def _log_rows(doc: Document) -> dict:
         **NO_POINTER,
     }, rows)
     doc.bind("con-rows.bottom", "con-rows", "bottom", _op("-", 0, _state("con.scroll")))
+    # Measures carets in the exact condensed BigChars log font for click/drag hit-testing.
     measure = label("con-measure", PLACEHOLDER, {
         **absolute(left=0, top=0, width=1, height=ROW_H),
-        **_console_face(FACE_AN, LOG_FONT, ROW_H, CLEAR),
+        **_face(FACE_SMALL, LOG_FONT, ROW_H, CLEAR),
         "opacity": number(0),
         **NO_POINTER,
     })
@@ -183,7 +219,7 @@ def _log_rows(doc: Document) -> dict:
 
 
 def _scrollbar(doc: Document, ident: str, prefix: str, props: dict) -> dict:
-    """Thin cyan scrollbar that expands smoothly on pointer hover."""
+    """Slim hover-expanding scrollbar styled with Doom 3 section 6.7 gutter & cyan thumb."""
     for key, initial in (("top", 0), ("size", 100), ("hover", 0)):
         _declare(doc, f"{prefix}{key}", "number", initial)
     _declare(doc, f"{prefix}shown", "boolean", False)
@@ -191,7 +227,7 @@ def _scrollbar(doc: Document, ident: str, prefix: str, props: dict) -> dict:
     track = group(f"{ident}-track", {
         **absolute(right=0, top=0, width=2),
         "height": length(100, "%"),
-        "background-color": colour(token("plate.outline", 0.12)),
+        "background-color": colour(SCROLL_GUTTER),
         **NO_POINTER,
     })
     doc.bind(f"{ident}-track.width", f"{ident}-track", "width", _op("+", 2, _op("*", hover, 3)))
@@ -199,36 +235,37 @@ def _scrollbar(doc: Document, ident: str, prefix: str, props: dict) -> dict:
         **absolute(right=0, width=2),
         "top": length(0, "%"),
         "height": length(100, "%"),
-        "background-color": colour(RAIL),
-        "opacity": number(0.68),
+        "background-color": colour(SCROLL_THUMB),
+        "opacity": number(0.65),
         **NO_POINTER,
     })
     doc.bind(f"{ident}-thumb.top", f"{ident}-thumb", "top", _state(f"{prefix}top"))
     doc.bind(f"{ident}-thumb.height", f"{ident}-thumb", "height", _state(f"{prefix}size"))
     doc.bind(f"{ident}-thumb.width", f"{ident}-thumb", "width", _op("+", 2, _op("*", hover, 3)))
-    doc.bind(f"{ident}-thumb.opacity", f"{ident}-thumb", "opacity", _op("+", 0.68, _op("*", hover, 0.3)))
+    doc.bind(f"{ident}-thumb.opacity", f"{ident}-thumb", "opacity", _op("+", 0.65, _op("*", hover, 0.35)))
     node = group(ident, {**props, "display": keyword("none"), **NO_POINTER}, [track, thumb])
     doc.bind(f"{ident}.display", ident, "display", _shown(_state(f"{prefix}shown")))
     return node
 
 
 def _below_chip(doc: Document) -> dict:
-    """Unread-lines indicator chip at the log's trailing foot when scrolled back."""
+    """Scrolled-back unread-lines chip at the log's trailing foot in Doom 3 glass chrome."""
     _declare(doc, "con.below", "number", 0)
     chevron = vector("con-below-arrow", {**absolute(left=8, top=7, width=8, height=6), **NO_POINTER}, [
-        path("chevron", [(0, 0), (4, 5), (8, 0)], closed=False, stroke=stroke(solid(ACCENT), 1.5, minimum=1)),
+        path("chevron", [(0, 0), (4, 5), (8, 0)], closed=False,
+             stroke=stroke(solid(token("text.action", 0.95)), 1.5, minimum=1)),
     ])
     count = label("con-below-count", PLACEHOLDER, {
-        **absolute(left=22, top=0, height=20),
-        **_console_face(FACE_BANK, 12.0, 20.0, token("text.action", 0.92)),
+        **absolute(left=21, top=0, height=20),
+        **_face(FACE_BANK, 12.5, 20.0, token("text.action", 0.95)),
         **NO_POINTER,
     })
     doc.bind("con-below-count.text", "con-below-count", "text", _op("numberText", _state("con.below")))
     chip = group("con-below", {
         **absolute(right=SIDE + SCROLL_W + 6, bottom=FOOTER_H + 8, width=68, height=20),
-        "background-color": colour(COMP_BACKING),
+        "background-color": colour(rgb("#03080E", 0.90)),
         "border-width": length(1),
-        "border-color": colour(token("plate.outline", 0.65)),
+        "border-color": colour(token("plate.outline", 0.68)),
         "display": keyword("none"),
         **NO_POINTER,
     }, [chevron, count])
@@ -237,7 +274,7 @@ def _below_chip(doc: Document) -> dict:
 
 
 def _keyboard_key(doc: Document) -> dict:
-    """On-screen keyboard toggle button docked at the edit field's trailing end."""
+    """On-screen keyboard toggle at the edit field's trailing end in Doom 3 cyan chrome."""
     lit = _state("con.keys")
     tint = token("text.action")
     parts = [path("body", [(1, 3), (19, 3), (19, 14), (1, 14)], stroke=stroke(solid(tint), 1.5, minimum=1))]
@@ -252,10 +289,10 @@ def _keyboard_key(doc: Document) -> dict:
         **NO_POINTER,
     }, parts)
     doc.bind("con-keys-glyph.opacity", "con-keys-glyph", "opacity",
-             _op("select", lit, 1, _op("select", _state("con.keysHot"), 0.85, 0.5)))
+             _op("select", lit, 1.0, _op("select", _state("con.keysHot"), 0.88, 0.50)))
     band = group("con-keys-lit", {
         **absolute(left=4, top=FIELD_H - 5, width=24, height=2),
-        "background-color": colour(ACCENT),
+        "background-color": colour(CONSOLE_CYAN),
         "display": keyword("none"),
         **NO_POINTER,
     })
@@ -264,14 +301,14 @@ def _keyboard_key(doc: Document) -> dict:
 
 
 def _edit_line(doc: Document) -> dict:
-    """Command input field: chamfered trough, cyan prompt, selection, caret, ghost hint and OSK toggle."""
+    """Chamfered Doom 3 glass edit trough: cyan `]` prompt, white condensed BigChars, D3 cursor & OSK key."""
     for name in ("con.inBefore", "con.inSel", "con.inAfter", "con.inGhost"):
         _declare(doc, name, "string", "")
     for name, initial in (("con.caretStart", False), ("con.caretEnd", True), ("con.caretOn", True), ("con.overstrike", False),
                           ("con.focusInput", True), ("con.keys", False), ("con.keysHot", False)):
         _declare(doc, name, "boolean", initial)
     entry = {
-        **_console_face(FACE_AN, INPUT_FONT, FIELD_H, [1, 1, 1, 0.96]),
+        **_face(FACE_SMALL, INPUT_FONT, FIELD_H, CONSOLE_INPUT),
         "display": keyword("block"),
         "flex-shrink": number(0),
         **NO_POINTER,
@@ -279,19 +316,24 @@ def _edit_line(doc: Document) -> dict:
     before = _bound_text(doc, "con-in-before", "con.inBefore", entry)
     selected = _bound_text(doc, "con-in-sel", "con.inSel", {**entry, "background-color": colour(SELECTION)})
     after = _bound_text(doc, "con-in-after", "con.inAfter", entry)
-    ghost = _bound_text(doc, "con-in-ghost", "con.inGhost", {**entry, "color": colour(token("text.value", 0.42))})
-    advance = round(0.62 * INPUT_FONT, 3)
+    ghost = _bound_text(doc, "con-in-ghost", "con.inGhost", {**entry, "color": colour(CONSOLE_GHOST)})
+    cell_w = INPUT_FONT * 0.5  # 9.0 dp for 18 dp bigchars-small
+    # Baseline of 18 dp bigchars-small centered in 32 dp field sits at ~22.75 dp.
+    baseline_top = 22.0
+    block_top = 8.5
     carets = []
+    # Classic Doom 3 cyan cursor: horizontal baseline bar when inserting, solid block when overstriking.
     for ident, state in (("con-caret-a", "con.caretStart"), ("con-caret-b", "con.caretEnd")):
         bar = group(f"{ident}-bar", {
-            **absolute(left=0, top=(FIELD_H - 18) / 2, width=2, height=18),
-            "background-color": colour(ACCENT),
+            **absolute(left=0, top=baseline_top, width=cell_w, height=2.5),
+            "background-color": colour(CONSOLE_CYAN),
+            "opacity": number(1.0),
             **NO_POINTER,
         })
         overstrike = _state("con.overstrike")
-        doc.bind(f"{ident}-bar.width", f"{ident}-bar", "width", _op("select", overstrike, advance, 2))
-        doc.bind(f"{ident}-bar.height", f"{ident}-bar", "height", _op("select", overstrike, 2, 18))
-        doc.bind(f"{ident}-bar.top", f"{ident}-bar", "top", _op("select", overstrike, (FIELD_H + 18) / 2 - 2, (FIELD_H - 18) / 2))
+        doc.bind(f"{ident}-bar.height", f"{ident}-bar", "height", _op("select", overstrike, 15.0, 2.5))
+        doc.bind(f"{ident}-bar.top", f"{ident}-bar", "top", _op("select", overstrike, block_top, baseline_top))
+        doc.bind(f"{ident}-bar.opacity", f"{ident}-bar", "opacity", _op("select", overstrike, 0.65, 1.0))
         at = group(ident, {
             "position": keyword("relative"),
             "display": keyword("none"),
@@ -309,37 +351,45 @@ def _edit_line(doc: Document) -> dict:
     })
     measure = label("con-in-measure", PLACEHOLDER, {
         **absolute(left=0, top=0, width=1, height=FIELD_H),
-        **_console_face(FACE_AN, INPUT_FONT, FIELD_H, CLEAR),
+        **_face(FACE_SMALL, INPUT_FONT, FIELD_H, CLEAR),
         "opacity": number(0),
         **NO_POINTER,
     })
     view = group("con-in-view", {
-        **absolute(left=30, right=44, top=0, height=FIELD_H),
+        **absolute(left=26, right=44, top=0, height=FIELD_H),
         "overflow": keyword("hidden"),
         **NO_POINTER,
     }, [line, measure])
     focus = _state("con.focusInput")
+    trough_pts = [
+        (0, 0), ({"fraction": 1, "dp": -6}, 0), ({"fraction": 1}, 6),
+        ({"fraction": 1}, {"fraction": 1}), (6, {"fraction": 1}), (0, {"fraction": 1, "dp": -6}),
+    ]
+    frame_pts = [
+        (0.5, 0.5), ({"fraction": 1, "dp": -6}, 0.5), ({"fraction": 1, "dp": -0.5}, 6),
+        ({"fraction": 1, "dp": -0.5}, {"fraction": 1, "dp": -0.5}), (6, {"fraction": 1, "dp": -0.5}),
+        (0.5, {"fraction": 1, "dp": -6}),
+    ]
     trough = vector("con-field-trough", {
         **absolute(left=0, top=0),
         "width": length(100, "%"),
         "height": length(100, "%"),
         **NO_POINTER,
-    }, [path("fill", [(0, 0), ({"fraction": 1, "dp": -6}, 0), ({"fraction": 1}, 6),
-                      ({"fraction": 1}, {"fraction": 1}), (6, {"fraction": 1}),
-                      (0, {"fraction": 1, "dp": -6})], fill=solid(INSET))])
+    }, [path("fill", trough_pts, fill=solid(INSET_FILL))])
     frame = vector("con-field-frame", {
         **absolute(left=0, top=0),
         "width": length(100, "%"),
         "height": length(100, "%"),
         "opacity": number(0.85),
         **NO_POINTER,
-    }, [path("frame", [(0.5, 0.5), ({"fraction": 1, "dp": -6}, 0.5), ({"fraction": 1, "dp": -0.5}, 6),
-                       ({"fraction": 1, "dp": -0.5}, {"fraction": 1, "dp": -0.5}),
-                       (6, {"fraction": 1, "dp": -0.5}), (0.5, {"fraction": 1, "dp": -6})],
-             stroke=stroke(solid(token("plate.outline")), 1, minimum=1))])
+    }, [path("frame", frame_pts, stroke=stroke(solid(INSET_FRAME), 1.0, minimum=1))])
     doc.bind("con-field-frame.opacity", "con-field-frame", "opacity", _op("select", focus, 0.85, 0.28))
-    prompt = vector("con-prompt", {**absolute(left=11, top=(FIELD_H - 12) / 2, width=8, height=12), **NO_POINTER}, [
-        path("chevron", [(1, 1), (7, 6), (1, 11)], closed=False, stroke=stroke(solid(ACCENT), 2, minimum=1)),
+    # Doom 3's signature cyan `]` square-bracket prompt matched to 9 x 18 dp BigChars metrics.
+    prompt = vector("con-prompt", {**absolute(left=10, top=7, width=10, height=18), **NO_POINTER}, [
+        path("bracket", [
+            (2.0, 2.0), (7.5, 2.0), (7.5, 16.0), (2.0, 16.0),
+            (2.0, 14.0), (5.5, 14.0), (5.5, 4.0), (2.0, 4.0),
+        ], fill=solid(CONSOLE_CYAN)),
     ])
     keys = _keyboard_key(doc)
     return group("con-field", {
@@ -349,7 +399,7 @@ def _edit_line(doc: Document) -> dict:
 
 
 def _completion(doc: Document) -> dict:
-    """Autocomplete popup over the edit line: COMPLETION_ROWS matches + metadata footer."""
+    """Autocomplete card over the edit line in Doom 3 UAC glass/cyan chrome."""
     for name, initial in (("con.compX", COMP_DEFAULT_X), ("con.compW", 240), ("con.compH", 0),
                           ("con.compSel", -1), ("con.compHover", -1)):
         _declare(doc, name, "number", initial)
@@ -358,12 +408,12 @@ def _completion(doc: Document) -> dict:
     for name in ("con.compMeta", "con.compCount"):
         _declare(doc, name, "string", "")
     run_base = {
-        **_console_face(FACE_AN, LOG_FONT, COMP_ROW_H, [1, 1, 1, 0.92]),
+        **_face(FACE_SMALL, COMP_FONT, COMP_ROW_H, POPUP_TEXT),
         "display": keyword("block"),
         "flex-shrink": number(0),
         **NO_POINTER,
     }
-    hit_style = {**run_base, "color": colour(ACCENT)}
+    hit_style = {**run_base, "color": colour(CONSOLE_CYAN)}
     rows = []
     for i in range(COMPLETION_ROWS):
         ident, state = f"con-comp-row-{i}", f"con.cm{i}"
@@ -371,17 +421,15 @@ def _completion(doc: Document) -> dict:
             _declare(doc, f"{state}{suffix}", "string", "")
         _declare(doc, f"{state}m", "boolean", False)
         hover = group(f"{ident}-hover", {
-            **absolute(left=0, top=0, height=COMP_ROW_H),
-            "width": length(100, "%"),
-            "background-color": colour(token("plate.outline", 0.12)),
+            **absolute(left=1, right=1, top=0, height=COMP_ROW_H),
+            "background-color": colour(HOVER_BAND),
             "display": keyword("none"),
             **NO_POINTER,
         })
         doc.bind(f"{ident}-hover.display", f"{ident}-hover", "display",
                  _shown(_op("&&", _op("==", _state("con.compHover"), i), _op("!=", _state("con.compSel"), i))))
         band = group(f"{ident}-sel", {
-            **absolute(left=0, top=0, height=COMP_ROW_H),
-            "width": length(100, "%"),
+            **absolute(left=1, right=1, top=0, height=COMP_ROW_H),
             "background-color": colour(SELECTION),
             "display": keyword("none"),
             **NO_POINTER,
@@ -396,12 +444,12 @@ def _completion(doc: Document) -> dict:
         })
         value = _bound_text(doc, f"{ident}-value", f"{state}v", {
             **absolute(right=14, top=0, height=COMP_ROW_H),
-            **_console_face(FACE_AN, LOG_FONT, COMP_ROW_H, token("text.value", 0.85), "right"),
+            **_face(FACE_SMALL, COMP_FONT, COMP_ROW_H, POPUP_VALUE, "right"),
             **NO_POINTER,
         })
         modified = _state(f"{state}m")
         doc.bind(f"{ident}-value.color", f"{ident}-value", "color",
-                 [_op("select", modified, c, v) for c, v in zip(ACCENT_DATA, token("text.value", 0.85))])
+                 [_op("select", modified, c, v) for c, v in zip(POPUP_MODIFIED, POPUP_VALUE)])
         rows.append(group(ident, {
             **absolute(left=0, top=COMP_PAD + i * COMP_ROW_H, height=COMP_ROW_H),
             "width": length(100, "%"),
@@ -411,39 +459,42 @@ def _completion(doc: Document) -> dict:
         **absolute(left=0, top=0),
         "width": length(100, "%"),
         "height": length(100, "%"),
-        "background-color": colour(COMP_BACKING),
+        "background-color": colour(POPUP_BACK),
         "border-width": length(1),
-        "border-color": colour(RAIL),
+        "border-color": colour(POPUP_BORDER),
         "box-sizing": keyword("border-box"),
         **NO_POINTER,
     })
-    marker = vector("con-comp-marker", {**absolute(right=0, top=0, width=8, height=8), **NO_POINTER}, [
-        path("marker", [(0, 0), (8, 0), (8, 8)], fill=solid(token("text.action", 0.9))),
-    ])
+    # Subtle Doom 3 UAC top cyan accent rail instead of Quake 4's orange corner triangle.
+    accent = group("con-comp-accent", {
+        **absolute(left=1, right=1, top=1, height=2),
+        "background-color": colour(token("text.action", 0.55)),
+        **NO_POINTER,
+    })
     bar = _scrollbar(doc, "con-comp-scroll", "con.cs", {
         **absolute(right=4, top=COMP_PAD + 2, bottom=COMP_PAD + 2, width=5),
     })
     doc.bind("con-comp-scroll.bottom", "con-comp-scroll", "bottom",
              _op("select", _state("con.compFooter"), COMP_FOOTER_H + COMP_PAD + 2, COMP_PAD + 2))
     footer_rule = group("con-comp-footer-rule", {
-        **absolute(left=1, right=1, top=0, height=1),
-        "background-color": colour(RULE),
+        **absolute(left=0, right=0, top=0, height=1),
+        "background-color": colour(RULE_TITLE),
         **NO_POINTER,
     })
     footer_meta = _bound_text(doc, "con-comp-meta", "con.compMeta", {
         **absolute(left=10, right=74, top=1, height=COMP_FOOTER_H - 1),
-        **_console_face(FACE_AN, 11.5, COMP_FOOTER_H - 1, TEXT_META),
+        **_face(FACE_AN, 12.5, COMP_FOOTER_H - 1, POPUP_META),
         "overflow": keyword("hidden"),
         **NO_POINTER,
     })
     footer_count = _bound_text(doc, "con-comp-count", "con.compCount", {
         **absolute(right=10, top=1, height=COMP_FOOTER_H - 1),
-        **_console_face(FACE_BANK, 11.0, COMP_FOOTER_H - 1, token("text.value", 0.85), "right"),
+        **_face(FACE_BANK, 11.5, COMP_FOOTER_H - 1, POPUP_COUNT, "right"),
         **NO_POINTER,
     })
     footer = group("con-comp-footer", {
         **absolute(left=1, right=1, bottom=1, height=COMP_FOOTER_H),
-        "background-color": colour(COMP_FOOTER_BG),
+        "background-color": colour(POPUP_FOOTER),
         "display": keyword("none"),
         **NO_POINTER,
     }, [footer_rule, footer_meta, footer_count])
@@ -453,7 +504,7 @@ def _completion(doc: Document) -> dict:
         "display": keyword("none"),
         "overflow": keyword("hidden"),
         **NO_POINTER,
-    }, [backing, marker, *rows, bar, footer])
+    }, [backing, accent, *rows, bar, footer])
     doc.bind("con-comp.left", "con-comp", "left", _state("con.compX"))
     doc.bind("con-comp.width", "con-comp", "width", _state("con.compW"))
     doc.bind("con-comp.height", "con-comp", "height", _state("con.compH"))
@@ -462,45 +513,71 @@ def _completion(doc: Document) -> dict:
 
 
 def _panel(doc: Document) -> dict:
-    """The dropped console panel: con.panelH dp tall, positioned at con.top."""
+    """Dropped Doom 3 UAC glass panel: chamfered foot, glowing cyan/steel hairline rail & header."""
     _declare(doc, "con.panelH", "number", 360)
     _declare(doc, "con.top", "number", 0)
     _declare(doc, "con.version", "string", "")
     far = 1400.0
-    body = [(-far, -far), ({"fraction": 1, "dp": far}, -far), ({"fraction": 1, "dp": far}, {"fraction": 1}),
-            (CUT, {"fraction": 1}), (0, {"fraction": 1, "dp": -CUT}), (-far, {"fraction": 1, "dp": -CUT})]
-    rail = [({"fraction": 1, "dp": far}, {"fraction": 1, "dp": -0.5}), (CUT, {"fraction": 1, "dp": -0.5}),
-            (0, {"fraction": 1, "dp": -CUT}), (-far, {"fraction": 1, "dp": -CUT})]
-    rim = [({"fraction": 1, "dp": far}, {"fraction": 1}), (CUT, {"fraction": 1}), (CUT + 18, {"fraction": 1, "dp": 18}),
-           ({"fraction": 1, "dp": far}, {"fraction": 1, "dp": 18})]
+    body = [
+        (-far, -far), ({"fraction": 1, "dp": far}, -far),
+        ({"fraction": 1, "dp": far}, {"fraction": 1}),
+        (CUT, {"fraction": 1}), (0, {"fraction": 1, "dp": -CUT}),
+        (-far, {"fraction": 1, "dp": -CUT}),
+    ]
+    sheen = [
+        (0, 0), (420, 0), (260, {"fraction": 1}), (CUT, {"fraction": 1}),
+        (0, {"fraction": 1, "dp": -CUT}),
+    ]
+    rail = [
+        ({"fraction": 1, "dp": far}, {"fraction": 1, "dp": -0.75}),
+        (CUT, {"fraction": 1, "dp": -0.75}),
+        (0, {"fraction": 1, "dp": -CUT}),
+        (-far, {"fraction": 1, "dp": -CUT}),
+    ]
+    cyan_rule = [
+        ({"fraction": 1, "dp": far}, {"fraction": 1, "dp": -2.25}),
+        (CUT + 1.0, {"fraction": 1, "dp": -2.25}),
+        (1.0, {"fraction": 1, "dp": -CUT - 1.0}),
+        (-far, {"fraction": 1, "dp": -CUT - 1.0}),
+    ]
+    rim = [
+        ({"fraction": 1, "dp": far}, {"fraction": 1}),
+        (CUT, {"fraction": 1}),
+        (CUT + 16, {"fraction": 1, "dp": 16}),
+        ({"fraction": 1, "dp": far}, {"fraction": 1, "dp": 16}),
+    ]
     backing = vector("con-backing", {
         **absolute(left=0, top=0),
         "width": length(100, "%"),
         "height": length(100, "%"),
         **NO_POINTER,
     }, [
-        path("glow", rim, fill={"type": "linear", "from": [0, {"fraction": 1}], "to": [0, {"fraction": 1, "dp": 18}],
-                                "stops": [{"at": 0, "color": colour(RIM)}, {"at": 1, "color": colour(RIM_CLEAR)}]}),
-        path("fill", body, fill={"type": "linear", "from": [0, 0], "to": [0, {"fraction": 1}],
-                                 "stops": [{"at": 0, "color": colour(BODY_TOP)}, {"at": 1, "color": colour(BODY_BOTTOM)}]}),
-        path("rail", rail, closed=False, stroke=stroke(solid(RAIL), 1.5, minimum=1)),
+        path("glow", rim, fill=linear((0, {"fraction": 1}), (0, {"fraction": 1, "dp": 16}),
+                                      [(0, RIM_GLOW), (1, RIM_CLEAR)])),
+        path("fill", body, fill=linear((0, 0), (0, {"fraction": 1}),
+                                       [(0, BODY_TOP), (1, BODY_BOTTOM)])),
+        path("sheen", sheen, fill=linear((0, 0), (360, 260),
+                                         [(0, SHEEN_START), (1, SHEEN_END)])),
+        *hairline("rail", rail, "#99CCFF", closed=False, alpha=0.85),
+        path("rule", cyan_rule, closed=False, stroke=stroke(solid(RAIL_CYAN), 1.5, minimum=1)),
+    ])
+    # Doom 3 UAC vertical accent pip left of the CONSOLE title (in place of Q4's corner triangle).
+    marker = vector("con-title-marker", {**absolute(left=SIDE - 10, top=8, width=4, height=14), **NO_POINTER}, [
+        path("pip", [(0, 2), (2, 0), (4, 0), (4, 14), (0, 14)], fill=solid(CONSOLE_CYAN)),
     ])
     title = label("con-title", TITLE, {
-        **absolute(left=SIDE, top=5, height=22),
-        **_console_face(FACE_DEFAULT, 16.0, 22.0, TEXT_TITLE),
+        **absolute(left=SIDE, top=5, height=20),
+        **_face(FACE_DEFAULT, 14.5, 20.0, TEXT_TITLE),
         **NO_POINTER,
     })
-    marker = vector("con-title-marker", {**absolute(left=SIDE - 12, top=11, width=7, height=7), **NO_POINTER}, [
-        path("marker", [(0, 0), (7, 0), (7, 7)], fill=solid(token("text.action", 0.9))),
-    ])
     version = _bound_text(doc, "con-version", "con.version", {
-        **absolute(right=SIDE, top=7, height=20),
-        **_console_face(FACE_BANK, 12.0, 20.0, TEXT_TERTIARY, "right"),
+        **absolute(right=SIDE, top=6, height=20),
+        **_face(FACE_BANK, 12.5, 20.0, TEXT_VERSION, "right"),
         **NO_POINTER,
     })
     rule = group("con-rule", {
         **absolute(left=SIDE, right=SIDE, top=HEADER_H, height=1),
-        "background-color": colour(RULE),
+        "background-color": colour(RULE_TITLE),
         **NO_POINTER,
     })
     bar = _scrollbar(doc, "con-scroll", "con.ls", {
@@ -519,18 +596,20 @@ def _panel(doc: Document) -> dict:
 
 
 def _notify(doc: Document) -> dict:
-    """Transient console notify lines at the view's top while the panel is closed."""
+    """Compact top-leading notify lines while the console is closed (con_noPrint 0)."""
     rows = []
     for i in range(NOTIFY_ROWS):
         ident, state = f"con-note-{i}", f"con.n{i}"
         _declare(doc, f"{state}on", "boolean", False)
-        row = _flex_row(ident, _segments(doc, ident, state, LOG_FONT, 18), {
+        row = _flex_row(ident, _segments(doc, ident, state, LOG_FONT, 18.0), {
             "position": keyword("relative"),
             "display": keyword("none"),
             "height": length(18),
-            "padding-left": length(6),
-            "padding-right": length(6),
-            "background-color": colour(rgb("#050B11", 0.65)),
+            "padding-left": length(7),
+            "padding-right": length(7),
+            "background-color": colour(NOTIFY_BACK),
+            "border-left-width": length(2),
+            "border-left-color": colour(token("plate.outline", 0.72)),
             "margin-bottom": length(2),
             **NO_POINTER,
         })
@@ -546,7 +625,7 @@ def _notify(doc: Document) -> dict:
 
 
 def console_document() -> dict:
-    """Build guis/console.rui in Doom 3's UAC slate/cyan design."""
+    """Build guis/console.rui following openQ4's structure with Doom 3's visual identity."""
     doc = Document("opend3.console")
     _declare(doc, "con.open", "boolean", False)
     ruler = group("con-ruler", {**absolute(left=0, top=0, width=RULER, height=RULER), **NO_POINTER})
@@ -554,9 +633,9 @@ def console_document() -> dict:
         **absolute(left=0, top=0),
         "width": length(100, "%"),
         "height": length(100, "%"),
-        "font-family": font(FACE_AN),
+        "font-family": font(FACE_SMALL),
         "font-size": length(LOG_FONT),
-        "color": colour([1, 1, 1, 0.92]),
+        "color": colour(CONSOLE_CYAN),
         **NO_POINTER,
     }, [ruler, _notify(doc), _panel(doc)])
     return doc.build(root)
