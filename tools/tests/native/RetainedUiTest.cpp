@@ -1350,6 +1350,28 @@ static void CheckAntialiasToggle(TestHost& host) {
 	Check(runtime.Statistics().vectorPathsCompiled==1 && soft(),"turning antialiasing back on recompiles the square with soft edges");
 	Check(host.errors==errors,"toggling antialiasing logs nothing");
 }
+// Vectors whose conservative screen extent lies outside the active viewport or
+// scissor are neither compiled nor submitted until they intersect the view.
+static void CheckOffscreenVectorCulling(TestHost& host) {
+	const int errors=host.errors;
+	const char* source=R"json({"format":"retained-ui","version":1,"id":"offscreen-vector-cull",
+	 "root":{"id":"root","type":"group","properties":{"width":{"type":"length","unit":"dp","value":700},"height":{"type":"length","unit":"dp","value":200}},"children":[
+	 {"id":"near","type":"vector","properties":{"position":{"type":"keyword","value":"absolute"},"left":{"type":"length","unit":"dp","value":10},"top":{"type":"length","unit":"dp","value":10},"width":{"type":"length","unit":"dp","value":40},"height":{"type":"length","unit":"dp","value":40}},
+	 "paths":[{"id":"a","antialias":false,"commands":[{"id":"m","op":"move","points":[[0,0]]},{"id":"l1","op":"line","points":[[40,0]]},{"id":"l2","op":"line","points":[[40,40]]},{"id":"l3","op":"line","points":[[0,40]]},{"id":"z","op":"close"}],"fill":{"type":"solid","color":{"type":"color","value":[1,0,0,1]}}}]},
+	 {"id":"far","type":"vector","properties":{"position":{"type":"keyword","value":"absolute"},"left":{"type":"length","unit":"dp","value":500},"top":{"type":"length","unit":"dp","value":10},"width":{"type":"length","unit":"dp","value":40},"height":{"type":"length","unit":"dp","value":40}},
+	 "paths":[{"id":"b","antialias":false,"commands":[{"id":"m","op":"move","points":[[0,0]]},{"id":"l1","op":"line","points":[[40,0]]},{"id":"l2","op":"line","points":[[40,40]]},{"id":"l3","op":"line","points":[[0,40]]},{"id":"z","op":"close"}],"fill":{"type":"solid","color":{"type":"color","value":[0,0,1,1]}}}]}]}})json";
+	Runtime runtime(host); std::vector<Diagnostic> diagnostics;
+	Check(runtime.LoadDocument(source,"offscreen-vector-cull.rui",diagnostics),"load offscreen vector culling fixture");
+	host.ClearSamples();
+	Check(runtime.Frame({200,200,1,1},0),"render narrow viewport where only the near vector is visible");
+	Check(runtime.Statistics().vectorPathsCompiled==1 && runtime.Statistics().drawCalls==1,
+		"offscreen vector is culled before compilation and draw submission");
+	host.ClearSamples();
+	Check(runtime.Frame({600,200,1,1},.1),"widen viewport so the far vector enters view");
+	Check(runtime.Statistics().vectorPathsCompiled==1 && runtime.Statistics().drawCalls==2,
+		"entering vector compiles and draws once viewport includes its extent");
+	Check(host.errors==errors,"offscreen vector culling logs nothing");
+}
 static void CheckDecorativeTransforms(TestHost& host) {
 	const char* source=R"json({"format":"retained-ui","version":1,"id":"decorative-transforms",
 	 "root":{"id":"root","type":"group","children":[
@@ -2821,6 +2843,7 @@ int main(int argc, char** argv) {
 	CheckMenuFadeReplay(host);
 	CheckVectorFadeReplay(host);
 	CheckAntialiasToggle(host);
+	CheckOffscreenVectorCulling(host);
 	CheckCoverageRaster();
 	CheckHiddenPresentation(host);
 	CheckCompoundPlateCache(host);

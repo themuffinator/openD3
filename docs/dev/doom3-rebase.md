@@ -1497,19 +1497,30 @@ run a map.
   - **Retained UI, startup VRAM & localization**: implemented zero-copy
     `Node::Paths()` symbol sharing, generator-side timeline deduplication,
     automatic symbol interning, and compact JSON across all 21 `.rui` documents
-    (total `.rui` size reduced from 15.43 MB to 8.20 MB, -46.9%); tuned
-    `initialization.rui` (`smooth=False` on background/glow/grid/cells, fire
-    and planet disc subdivision), cutting live Vulkan startup submission from
-    564k–607k vertices/frame (~38.85 MiB) to 232k–235k vertices/frame (~15.0
-    MiB, -61.3%), eliminating all startup `frame vertex ring overflow`
-    auto-grows (saving 96 MiB of device-local VRAM); added the UAC Mission
-    Status & Playtime telemetry card on `pause.rui` (verified on OpenGL and
-    Vulkan); fixed `demos.rui` bridge clearance, `createserver.rui` scrollbar
-    gutter, `joingame.rui` status/notice strip and active sort bar,
-    `presetcheck.rui` modal prompt placement and `#str_232020`/`#str_232021`
-    printf format mismatch across all 12 language tables, `system.rui`
-    `Enhanced` (`#str_232028`) step and window-mode predicate, and synchronized
-    all 12 `*_opend3.lang` tables to 2,017 identical keys (0 missing, 0 extra).
+    (total `.rui` size reduced from 15.43 MB to 7.91 MB, -48.7%;
+    `initialization.rui` down to 301 KB with 12 timelines); redesigned
+    `initialization.rui`'s stray hexagons in `tools/ui/doom3_menu_init.py`
+    into a restrained, well-spaced diagonal stream of translucent anti-aliased
+    hex glass plates plus three subtle Mars terminator facets (replacing 85
+    overlapping multi-smeared wireframe prisms and horizontal streaks), grouped
+    blinking cells into 5 core + 2 offscreen flank groups, merged core backdrop
+    clouds/gaps/strips into one draw call, replaced the stroked honeycomb with
+    disjoint filled hollow-hex lattice strips (with portrait-only caps), and
+    added retained-vector viewport/scissor culling (`VectorElement.cpp`),
+    shared indexed vertices for non-AA solid fills, and an exact polar radial
+    disc mesh (`Vector.cpp`), cutting live Vulkan startup submission from
+    564k–607k vertices/frame (~38.85 MiB) to 105.6k–106.3k vertices/frame at
+    1280×720 (-82.5%, 68–77 draws, 5–8 layers) and 177.9k–178.6k at 2560×1440
+    with zero `frame vertex ring overflow` auto-grows and zero validation
+    errors (also verified visually on OpenGL 16:9, 21:9, and 9:16 portrait);
+    added the UAC Mission Status & Playtime telemetry card on `pause.rui`
+    (verified on OpenGL and Vulkan); fixed `demos.rui` bridge clearance,
+    `createserver.rui` scrollbar gutter, `joingame.rui` status/notice strip and
+    active sort bar, `presetcheck.rui` modal prompt placement and
+    `#str_232020`/`#str_232021` printf format mismatch across all 12 language
+    tables, `system.rui` `Enhanced` (`#str_232028`) step and window-mode
+    predicate, and synchronized all 12 `*_opend3.lang` tables to 2,017
+    identical keys (0 missing, 0 extra).
   - **Live & automated verification**: 404/404 `checks` profile checks pass
     (400/404 on the full parallel run plus the 4 fixed contract checks
     `release_tooling_safety.py`, `pure_expanded_loadscreen_contract.py`,
@@ -1599,7 +1610,8 @@ and with what counts as done.
    `StartPlayingRenderDemo` `guis/loading/generic.gui` warnings, stock menu
    `Unknown cvar 's_driver'` warnings on Windows/macOS, and Vulkan's startup
    `frame vertex ring overflow` auto-grows (`initialization.rui` vertices
-   reduced -61.3%, staying well inside the 48 MiB initial ring).
+   reduced -82.5% to 105.6k–106.3k/frame at 720p, staying well inside the
+   48 MiB initial ring).
 5. **The retained interface has twenty-one Doom 3 documents.** The start-up
    screen, the system check, the pull-down console (`guis/console.rui`), the
    on-screen keyboard (`guis/menu/keyboard.rui`),

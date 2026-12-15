@@ -27,13 +27,11 @@ the picture's own measures (fitted against the installed picture):
                  soft teal lines over near-black cells, as the picture's
     cells        cells and small clusters of that grid that light and fade at
                  random, drawn on the grid's own lines
-    loose hexes  the picture's hexagonal prisms that float off the grid in
-                 a stream from the planet's lower trailing side up and out of
-                 the band: translucent teal faces under thin cyan outlines,
-                 a back face and the edges between, the outline smeared once
-                 or more and a few long soft horizontal streaks, leaning
-                 alike and pulsing in groups; large pale ones lie across the
-                 planet
+    loose hexes  restrained translucent hexagonal glass plates that drift off
+                 the grid from the planet's lower trailing limb toward the
+                 upper trailing edge, with a soft parallax shadow face and a
+                 crisp cyan rim, pulsing gently in three groups; three wide,
+                 quiet flat-topped facets softly frame Mars's terminator
     letterbox    the black bars and their cyan rules
     id mark      the one bitmap: the mark's block cropped from the installed
                  picture (a logo is a bitmap exception, section 6)
@@ -104,8 +102,10 @@ FIELD_W = 1800.0             # u: wide enough for a 32:9 view, centred on the ca
 FIELD_LEFT, FIELD_RIGHT = 320 - FIELD_W / 2, 320 + FIELD_W / 2
 FIELD_TOP, FIELD_BOTTOM = REACH_TOP - 12, REACH_BOTTOM + 12
 
-# The stream of loose hexes: from the planet's lower trailing side up and out.
-STREAM = ((372, 392), (430, 330), (500, 262), (565, 190), (625, 118), (690, 50), (760, -20))
+# Core 16:9 horizontal reach (canvas u): artwork strictly outside this span is
+# split into flank nodes so the renderer culls it on 4:3 and 16:9 views while
+# keeping full 21:9 and 32:9 coverage.
+CORE_LEFT, CORE_RIGHT = -110.0, 750.0
 
 
 # -------------------------------------------------------------------- geometry
@@ -189,11 +189,11 @@ def piece(ident: str, paths: list, pad: float = 2.0, bounds: tuple | None = None
     return vector(ident, place(x0, y0, x1 - x0, y1 - y0, **more), paths)
 
 
-def placed(ident: str, symbol: str, bounds: tuple, dx: float = 0.0, **more) -> dict:
+def placed(ident: str, symbol: str, bounds: tuple, dx: float = 0.0, dy: float = 0.0, **more) -> dict:
     """A vector node drawing the symbol `symbol`, made for `bounds` (canvas u),
-    moved `dx` u along."""
+    moved `(dx, dy)` u along."""
     x0, y0, x1, y1 = bounds
-    return {"id": ident, "type": "vector", "properties": place(x0 + dx, y0, x1 - x0, y1 - y0, **more), "symbol": symbol}
+    return {"id": ident, "type": "vector", "properties": place(x0 + dx, y0 + dy, x1 - x0, y1 - y0, **more), "symbol": symbol}
 
 
 def place(x: float, y: float, w: float, h: float, **more) -> dict:
@@ -214,12 +214,12 @@ def cell_centre(column: int, row: int) -> tuple:
     return (GRID_X + CELL_W * (column + (0.5 if row % 2 else 0.0)), GRID_Y + ROW_H * row)
 
 
-def corners(column: int, row: int) -> list:
+def corners(column: int, row: int, side: float = SIDE) -> list:
     """A cell's corners clockwise from its top: top, upper trailing, lower
     trailing, bottom, lower leading, upper leading."""
     x, y = cell_centre(column, row)
-    h = CELL_W / 2
-    return [(x, y - SIDE), (x + h, y - SIDE / 2), (x + h, y + SIDE / 2), (x, y + SIDE), (x - h, y + SIDE / 2), (x - h, y - SIDE / 2)]
+    h = math.sqrt(3) * side / 2
+    return [(x, y - side), (x + h, y - side / 2), (x + h, y + side / 2), (x, y + side), (x - h, y + side / 2), (x - h, y - side / 2)]
 
 
 def neighbours(column: int, row: int) -> list:
@@ -275,26 +275,41 @@ def blink(rng: random.Random, period: int, peak: float) -> list:
 def space(rng: random.Random) -> list:
     """The band's dark teal: glowing clouds where the picture is lighter
     (left of the planet, along the stream, top trailing), darker gaps
-    between, and lighter horizontal strips."""
-    nodes = []
+    between, and lighter horizontal strips. Core clouds, gaps and strips
+    merge into one static vector node (25 paths >= MergedGeometryPaths -> one
+    draw call), while far ultrawide flanks sit in their own nodes so 4:3 and
+    16:9 views cull them completely."""
     clouds = [  # (x, y, reach, alpha): light
         (10, 200, 125, 0.75), (70, 125, 85, 0.35), (-60, 300, 110, 0.35), (610, 112, 95, 0.55), (540, 205, 95, 0.40),
         (470, 290, 105, 0.42), (410, 365, 80, 0.30), (680, 150, 110, 0.30), (330, 60, 120, 0.22), (140, 440, 120, 0.25),
         (-230, 170, 160, 0.40), (-420, 300, 170, 0.35), (-560, 140, 130, 0.30), (840, 260, 170, 0.38), (1010, 140, 150, 0.32),
         (1150, 320, 140, 0.30), (520, 460, 120, 0.22), (560, 10, 130, 0.25),
     ]
+    gaps = [(40, 330, 85, 0.60), (585, 262, 80, 0.7), (470, 125, 55, 0.5), (640, 330, 75, 0.6), (-150, 90, 110, 0.45), (520, 380, 60, 0.45),
+            (930, 300, 120, 0.40), (-330, 360, 120, 0.40)]
+    left_paths, right_paths, core_paths = [], [], []
     for index, (x, y, reach, alpha) in enumerate(clouds):
         x, y = x + rng.uniform(-6, 6), y + rng.uniform(-6, 6)
         box = [(x - reach, y - reach), (x + reach, y - reach), (x + reach, y + reach), (x - reach, y + reach)]
         paint = glow((x, y), reach, [(0, rgb(CLOUD, alpha * 0.5)), (0.45, rgb(CLOUD, alpha * 0.28)), (1, rgb(CLOUD, 0))])
         # Outer box boundary already fades to alpha 0, so per-pixel AA slicing is invisible.
-        nodes.append(piece(f"init-cloud-{index}", [poly_path("cloud", [box], fill=paint, smooth=False)], pad=0))
-    gaps = [(40, 330, 85, 0.60), (585, 262, 80, 0.7), (470, 125, 55, 0.5), (640, 330, 75, 0.6), (-150, 90, 110, 0.45), (520, 380, 60, 0.45),
-            (930, 300, 120, 0.40), (-330, 360, 120, 0.40)]
+        path = poly_path(f"c{index}", [box], fill=paint, smooth=False)
+        if x + reach < CORE_LEFT:
+            left_paths.append(path)
+        elif x - reach > CORE_RIGHT:
+            right_paths.append(path)
+        else:
+            core_paths.append(path)
     for index, (x, y, reach, alpha) in enumerate(gaps):
         box = [(x - reach, y - reach), (x + reach, y - reach), (x + reach, y + reach), (x - reach, y + reach)]
         paint = glow((x, y), reach, [(0, [0, 0, 0, alpha]), (0.5, [0, 0, 0, alpha * 0.6]), (1, [0, 0, 0, 0])])
-        nodes.append(piece(f"init-gap-{index}", [poly_path("gap", [box], fill=paint, smooth=False)], pad=0))
+        path = poly_path(f"g{index}", [box], fill=paint, smooth=False)
+        if x + reach < CORE_LEFT:
+            left_paths.append(path)
+        elif x - reach > CORE_RIGHT:
+            right_paths.append(path)
+        else:
+            core_paths.append(path)
 
     def strip(ident: str, top: float, bottom: float, alpha: float, tint: str = "#5A7480") -> dict:
         edge = min(5.0, (bottom - top) * 0.4)
@@ -313,9 +328,14 @@ def space(rng: random.Random) -> list:
         stops.append((1, rgb("#7FD0E4", 0)))
         return poly_path(ident, [shape], fill=ramp((FIELD_LEFT, 0), (FIELD_RIGHT, 0), stops), blend="additive", smooth=False)
 
-    nodes.append(piece("init-strips", [strip("s0", 91, 108, 0.16), strip("s1", 245, 252, 0.10), strip("s2", 363, 401, 0.11),
-                                       strip("s3", 176, 205, 0.06, CLOUD)],
-                       bounds=(FIELD_LEFT, 80, FIELD_RIGHT, 410)))
+    core_paths += [strip("s0", 91, 108, 0.16), strip("s1", 245, 252, 0.10), strip("s2", 363, 401, 0.11),
+                   strip("s3", 176, 205, 0.06, CLOUD)]
+    nodes = []
+    if left_paths:
+        nodes.append(piece("init-space-left", left_paths, pad=0))
+    if right_paths:
+        nodes.append(piece("init-space-right", right_paths, pad=0))
+    nodes.append(piece("init-space-core", core_paths, pad=0))
     # The picture's thin light lines run across everything, the planet too.
     glints = piece("init-glints", [glint("g0", 83, 0.10), glint("g1", 253, 0.16), glint("g2", 270, 0.12), glint("g3", 374, 0.12),
                                    glint("g4", 162, 0.08)], bounds=(FIELD_LEFT, 78, FIELD_RIGHT, 380))
@@ -332,11 +352,11 @@ def stars(doc: Document, rng: random.Random) -> list:
     still: a twinkle would put the whole tile through a composition layer
     every frame."""
     by_paint: dict = {}
-    for _index in range(330):
+    star_tiers = (("#E8A060", 0.40), ("#E8A060", 0.40), ("#E8A060", 0.72), ("#E8A060", 0.72), ("#F0D4A8", 0.92))
+    for _index in range(220):
         x, y = rng.uniform(FIELD_LEFT, FIELD_LEFT + STAR_TILE), rng.uniform(FIELD_TOP, FIELD_BOTTOM)
         size = rng.choice((0.7, 0.8, 0.9, 0.9, 1.1, 1.4))
-        tint = rng.choice(("#E8A060", "#F0D4A8", "#E8A060"))
-        alpha = rng.choice((0.35, 0.35, 0.6, 0.6, 0.95))
+        tint, alpha = rng.choice(star_tiers)
         by_paint.setdefault((tint, alpha), []).append([(x, y), (x + size, y), (x + size, y + size), (x, y + size)])
     bounds = (FIELD_LEFT, FIELD_TOP, FIELD_LEFT + STAR_TILE, FIELD_BOTTOM)
     paths = [poly_path(f"s{n}", shapes, fill=flat(rgb(tint, alpha)), smooth=False) for n, ((tint, alpha), shapes) in enumerate(sorted(by_paint.items()))]
@@ -471,73 +491,139 @@ def fire(doc: Document) -> list:
 
 
 def honeycomb(doc: Document) -> list:
-    """The fine grid. Each cell draws its two upper edges and its trailing
-    side; its other three belong to its neighbours, so every edge of the
-    honeycomb is drawn once and neighbours share it. Each line is 1.4 u of
-    added light, near the picture's soft line (about 2 u across, peaking
-    near #0E474F over black), and lightens the planet as the picture's
-    does. It is drawn without anti-aliasing: start-up keeps no raster
-    cache, and the grid's coverage would be some 400,000 vertices a frame
-    (a wider glow under it cost 100,000 vertices and 0.2 s of the first
-    frame, so there is none).
-    The grid is drawn in strips four columns wide (one vector's
-    coverage has a budget), and as every strip is the same, one strip is a
-    symbol the others draw."""
+    """The fine grid. Each strip is authored directly as a single filled
+    lattice polygon: the strip's outer zigzag perimeter (CW) with every cell's
+    inner hexagon (radius SIDE - width / sqrt(3), CCW) punched out as a hole.
+    Neighbouring cells share the exact 1.4 u web with exact 120-degree miter
+    junctions and zero self-intersections, cutting tessellation from ~121k
+    vertices and ~600 ms down to ~10k vertices and a few milliseconds while
+    qualifying as a localMesh symbol. Split vertically into the landscape band
+    (rows 3..25) and portrait-only top/bottom caps (rows -4..2 and 26..32,
+    sharing one cap symbol); offscreen strips and portrait caps are culled
+    against the active viewport/scissor."""
     columns, rows = grid_range()
     first = columns[0]
-    lines = []
-    for column in range(first, first + 4):
-        for row in rows:
-            top, upper_trail, lower_trail, _bottom, _lower_lead, upper_lead = corners(column, row)
-            lines.append([upper_lead, top, upper_trail, lower_trail])
-    x0 = cell_centre(first, 0)[0] - CELL_W / 2 - 1.5
-    bounds = (x0, GRID_Y + ROW_H * rows[0] - SIDE - 1.5, x0 + 4.5 * CELL_W + 3, GRID_Y + ROW_H * rows[-1] + SIDE + 1.5)
-    core = poly_path("cells", lines, stroke_paint=flat(rgb(LINE, 0.3)), width=1.4, closed=False, blend="additive", smooth=False)
-    nodes = [piece("init-honeycomb-0", [core], bounds=bounds, doc=doc, symbol="init-honeycomb")]
-    count = math.ceil(len(columns) / 4)
-    nodes += [placed(f"init-honeycomb-{index}", "init-honeycomb", bounds, dx=4 * CELL_W * index) for index in range(1, count)]
+    strip_cols = 6
+    line_w = 1.4
+    inner_side = SIDE - line_w / math.sqrt(3)
+
+    def strip_lattice(col_start: int, row_slice: list) -> tuple:
+        # Cancel all internal shared cell edges (CW directed); what remains is
+        # the exact single outer perimeter loop of this strip.
+        directed = {}
+        holes = []
+        pt_key = lambda p: (round(p[0], 3), round(p[1], 3))
+        for column in range(col_start, col_start + strip_cols):
+            for row in row_slice:
+                outer = corners(column, row, SIDE)
+                for k in range(6):
+                    a, b = outer[k], outer[(k + 1) % 6]
+                    ka, kb = pt_key(a), pt_key(b)
+                    if (kb, ka) in directed:
+                        del directed[(kb, ka)]
+                    else:
+                        directed[(ka, kb)] = (a, b)
+                # Inner hole in opposite (CCW) winding.
+                holes.append(corners(column, row, inner_side)[::-1])
+        next_edge = {ka: (kb, a, b) for (ka, kb), (a, b) in directed.items()}
+        start = next(iter(next_edge))
+        perimeter = []
+        cur = start
+        while True:
+            nxt, a, _b = next_edge[cur]
+            perimeter.append(a)
+            cur = nxt
+            if cur == start:
+                break
+        if len(perimeter) != len(directed):
+            raise ValueError(f"honeycomb strip perimeter split ({len(perimeter)} != {len(directed)})")
+        x0 = cell_centre(col_start, 0)[0] - CELL_W / 2 - 1.5
+        bounds = (x0, GRID_Y + ROW_H * row_slice[0] - SIDE - 1.5, x0 + (strip_cols + 0.5) * CELL_W + 3, GRID_Y + ROW_H * row_slice[-1] + SIDE + 1.5)
+        return [perimeter, *holes], bounds
+
+    rows_mid = [r for r in rows if 3 <= r <= 25]
+    rows_top = [r for r in rows if r < 3]
+    rows_bot = [r for r in rows if r > 25]
+    mid_polys, mid_bounds = strip_lattice(first, rows_mid)
+    mid_core = poly_path("cells", mid_polys, fill=flat(rgb(LINE, 0.3)), blend="additive", smooth=False)
+    nodes = [piece("init-honeycomb-0", [mid_core], bounds=mid_bounds, doc=doc, symbol="init-honeycomb")]
+    count = math.ceil(len(columns) / strip_cols)
+    nodes += [placed(f"init-honeycomb-{index}", "init-honeycomb", mid_bounds, dx=strip_cols * CELL_W * index) for index in range(1, count)]
+    # Portrait top/bottom extensions (active only when opening > 330 u, where
+    # view width <= 640 u): rows_top (-4..2) and rows_bot (26..32) share the
+    # same 7-row parity, so one symbol serves both caps.
+    cap_first = int((-80 - GRID_X) / CELL_W) - 1
+    cap_count = math.ceil((int((720 - GRID_X) / CELL_W) + 2 - cap_first) / strip_cols)
+    cap_polys, cap_bounds = strip_lattice(cap_first, rows_top)
+    cap_core = poly_path("cells", cap_polys, fill=flat(rgb(LINE, 0.3)), blend="additive", smooth=False)
+    nodes.append(piece("init-honeycomb-top-0", [cap_core], bounds=cap_bounds, doc=doc, symbol="init-honeycomb-cap"))
+    nodes += [placed(f"init-honeycomb-top-{index}", "init-honeycomb-cap", cap_bounds, dx=strip_cols * CELL_W * index)
+              for index in range(1, cap_count)]
+    cap_dy = (rows_bot[0] - rows_top[0]) * ROW_H
+    nodes += [placed(f"init-honeycomb-bot-{index}", "init-honeycomb-cap", cap_bounds, dx=strip_cols * CELL_W * index, dy=cap_dy)
+              for index in range(cap_count)]
     return nodes
 
 
 def lit_cells(doc: Document, rng: random.Random) -> list:
     """Cells of the fine grid that light and fade, alone or a few together:
     each lights its cells' faces and the edges round them, which are the
-    grid's own lines. Each has a period and a moment of its own and is dark
-    most of the time."""
+    grid's own lines. Clusters are grouped into five staggered core groups
+    (plus two offscreen ultrawide flank groups culled on 4:3/16:9) so at
+    most one or two blinking composition layers open at any instant."""
     columns, rows = grid_range()
-    candidates = [(c, r) for c in columns for r in rows
-                  if abs(cell_centre(c, r)[0] - 320) < 760 and REACH_TOP + 12 < cell_centre(c, r)[1] < REACH_BOTTOM - 12]
-    nodes = []
-    for index, (column, row) in enumerate(rng.sample(candidates, 44)):
-        cells = {(column, row)}
-        for _grow in range(rng.choice((0, 0, 0, 1, 2, 2, 3, 5))):
-            cells.add(rng.choice(neighbours(*rng.choice(sorted(cells)))))
-        counts: dict = {}
-        for cell in cells:
-            ring = corners(*cell)
-            for k in range(6):
-                key = edge_key(ring[k], ring[(k + 1) % 6])
-                counts[key] = counts.get(key, 0) + 1
-        outline = [list(key) for key, count in counts.items() if count == 1]
-        inner = [list(key) for key, count in counts.items() if count > 1]
-        ident = f"init-cell-{index}"
+    core_bands = [(-105, 95), (95, 315), (315, 525), (525, 745)]
+    flank_left = [(c, r) for c in columns for r in rows
+                  if -740 < cell_centre(c, r)[0] < CORE_LEFT - 24 and BAND_TOP + 16 < cell_centre(c, r)[1] < BAND_BOTTOM - 16]
+    flank_right = [(c, r) for c in columns for r in rows
+                   if CORE_RIGHT + 24 < cell_centre(c, r)[0] < 1380 and BAND_TOP + 16 < cell_centre(c, r)[1] < BAND_BOTTOM - 16]
+    band_pools = [
+        [(c, r) for c in columns for r in rows
+         if lo <= cell_centre(c, r)[0] < hi and BAND_TOP + 16 < cell_centre(c, r)[1] < BAND_BOTTOM - 16]
+        for lo, hi in core_bands
+    ]
+
+    def build_group(ident: str, seeds: list, period: int, peak: float) -> dict:
+        faces, outline, inner = [], [], []
+        for column, row in seeds:
+            cells = {(column, row)}
+            for _grow in range(rng.choice((0, 0, 1, 1, 2))):
+                cells.add(rng.choice(neighbours(*rng.choice(sorted(cells)))))
+            counts: dict = {}
+            for cell in cells:
+                ring = corners(*cell)
+                for k in range(6):
+                    key = edge_key(ring[k], ring[(k + 1) % 6])
+                    counts[key] = counts.get(key, 0) + 1
+            faces.extend(corners(*cell) for cell in sorted(cells))
+            outline.extend(list(key) for key, count in counts.items() if count == 1)
+            inner.extend(list(key) for key, count in counts.items() if count > 1)
         # Matches honeycomb and loose_hexes (smooth=False): start-up keeps no
-        # raster cache, so non-AA avoids ~8k coverage verts per blinking cluster.
-        paths = [poly_path("face", [corners(*cell) for cell in sorted(cells)], fill=flat(rgb(LIT, 0.13)), blend="additive", smooth=False),
-                 poly_path("edge", outline, stroke_paint=flat(rgb(LIT, 0.55)), width=0.9, closed=False, blend="additive", smooth=False)]
+        # raster cache, so non-AA avoids coverage overhead per blinking cluster.
+        paths = [poly_path("face", faces, fill=flat(rgb(LIT, 0.13)), blend="additive", smooth=False),
+                 poly_path("edge", outline, stroke_paint=flat(rgb(LIT, 0.50)), width=0.9, closed=False, blend="additive", smooth=False)]
         if inner:
-            paths.append(poly_path("inner", inner, stroke_paint=flat(rgb(LIT, 0.22)), width=0.8, closed=False, blend="additive", smooth=False))
-        nodes.append(piece(ident, paths, opacity=number(0)))
-        period = rng.randint(4200, 11000)
-        doc.timeline(f"{ident}.blink", period, [track(ident, "opacity", blink(rng, period, round(rng.uniform(0.45, 1.0), 3)))],
-                     iterations=0)
+            paths.append(poly_path("inner", inner, stroke_paint=flat(rgb(LIT, 0.20)), width=0.8, closed=False, blend="additive", smooth=False))
+        doc.timeline(f"{ident}.blink", period, [track(ident, "opacity", blink(rng, period, peak))], iterations=0)
+        return piece(ident, paths, opacity=number(0))
+
+    nodes = []
+    # Five staggered core groups: each picks 3 non-adjacent horizontal bands so
+    # simultaneous flashes stay far apart across the screen.
+    core_periods = (5400, 6700, 7900, 9100, 10400)
+    for index, period in enumerate(core_periods):
+        chosen_bands = [(index + offset) % len(band_pools) for offset in (0, 1, 2)]
+        seeds = [rng.choice(band_pools[b]) for b in chosen_bands]
+        nodes.append(build_group(f"init-cells-{index}", seeds, period, round(rng.uniform(0.55, 0.90), 3)))
+    # Two ultrawide flank groups (culled on 4:3 and 16:9).
+    nodes.append(build_group("init-cells-flank-l", rng.sample(flank_left, 4), 7100, 0.72))
+    nodes.append(build_group("init-cells-flank-r", rng.sample(flank_right, 4), 8300, 0.72))
     return nodes
 
 
-def plate(rng: random.Random, cx: float, cy: float, side: float, depth: tuple, tilt: tuple) -> list:
-    """A hexagonal plate in depth: its front face, the back face `depth`
-    behind it, and the edges between, projected flat. `tilt` is (yaw,
-    pitch, roll) in degrees."""
+def plate(cx: float, cy: float, side: float, depth: tuple, tilt: tuple) -> tuple:
+    """A tilted hexagonal glass plate and its subtly offset depth shadow face,
+    projected flat. `tilt` is (yaw, pitch, roll) in degrees."""
     yaw, pitch, roll = (math.radians(a) for a in tilt)
     face = []
     for k in range(6):
@@ -547,113 +633,100 @@ def plate(rng: random.Random, cx: float, cy: float, side: float, depth: tuple, t
         y, z = y * math.cos(pitch) - z * math.sin(pitch), y * math.sin(pitch) + z * math.cos(pitch)
         face.append((round(cx + x, 2), round(cy + y, 2)))
     back = [(round(x + depth[0], 2), round(y + depth[1], 2)) for x, y in face]
-    sides = [[face[k], back[k]] for k in range(6)]
-    return [face, back, sides]
+    return face, back
 
 
 def loose_hexes(doc: Document, rng: random.Random) -> list:
-    """The loose hexes: translucent plates that float off the grid. Most
-    stream from the planet's lower trailing side up and out of the band;
-    a few float over the leading side and very large faint ones lie over
-    the planet. Each is tilted in depth and added in light, so where they
-    overlap they glow; each pulses on its own period."""
-    nodes = []
+    """The loose hexes: restrained, well-spaced translucent holographic glass
+    plates drifting off the grid from Mars's lower trailing limb toward the
+    upper trailing edge, plus three wide, whisper-soft flat-topped facets
+    framing the planet's terminator and quiet flank accents for 16:9,
+    ultrawide and portrait openings."""
+    # Curated placements: (x, y, side, weight, group_key, tilt)
+    # Kept intentionally spaced so additive edges never stack into a noisy blob,
+    # and kept clear of the id mark at x=[507..606], y=[336..451].
+    stream_dir = (0.74, -0.67)
+    specs = [
+        # Right-side rising drift: lower-right emergence (4 plates, clear of Mars's crimson limb)
+        (422, 342, 20, 0.85, 0, (28, -9, 5)),
+        (458, 298, 25, 0.88, 1, (31, -8, 4)),
+        (486, 276, 17, 0.85, 2, (26, -11, 7)),
+        (462, 230, 14, 0.60, 0, (24, -7, 2)),
+        # Mid-corridor bridge (leaving deliberate dark breathing room)
+        (542, 214, 20, 0.85, 2, (30, -9, 5)),
+        (518, 152, 15, 0.60, 1, (25, -8, 3)),
+        # Upper-right ascending drift (5 plates)
+        (594, 158, 24, 0.88, 0, (32, -10, 6)),
+        (626, 132, 18, 0.85, 2, (28, -8, 4)),
+        (670, 172, 17, 0.60, 1, (26, -9, 3)),
+        (566, 98, 16, 0.60, 1, (29, -7, 5)),
+        (706, 114, 21, 0.60, 0, (27, -8, 4)),
+        # Quiet left-side counterpoint (4 plates left of Mars in 16:9)
+        (-52, 168, 21, 0.60, 2, (24, -6, 3)),
+        (-8, 268, 16, 0.60, 0, (22, -7, 2)),
+        (30, 118, 18, 0.60, 1, (25, -6, 4)),
+        (-74, 318, 15, 0.60, 1, (21, -5, 2)),
+        # Three quiet flat-topped glass facets softly framing Mars's terminator
+        (272, 148, 50, 0.72, "still", (8, -2, 0)),
+        (206, 304, 46, 0.72, "still", (6, 2, 0)),
+        (334, 204, 42, 0.72, "still", (10, -2, 0)),
+        # Far ultrawide flanks (strictly outside CORE_LEFT..CORE_RIGHT -> culled on 4:3/16:9)
+        (-190, 195, 21, 0.60, "flank-l", (25, -7, 3)),
+        (-290, 280, 18, 0.60, "flank-l", (23, -6, 2)),
+        (-395, 155, 22, 0.60, "flank-l", (26, -8, 4)),
+        (-490, 245, 17, 0.60, "flank-l", (22, -6, 2)),
+        (820, 215, 22, 0.60, "flank-r", (29, -8, 4)),
+        (910, 145, 19, 0.60, "flank-r", (27, -7, 3)),
+        (1010, 265, 23, 0.60, "flank-r", (30, -9, 5)),
+        (1110, 175, 18, 0.60, "flank-r", (25, -7, 3)),
+        # Portrait vertical margins (strictly outside BAND_TOP..BAND_BOTTOM -> culled on landscape)
+        (372, 26, 18, 0.60, "cap-t", (26, -7, 4)),
+        (515, 34, 16, 0.60, "cap-t", (28, -8, 3)),
+        (145, 452, 19, 0.60, "cap-b", (24, -6, 3)),
+        (465, 456, 17, 0.60, "cap-b", (27, -7, 4)),
+    ]
 
-    def along(t: float) -> tuple:
-        """A point and direction on the stream, t from 0 to 1."""
-        span = t * (len(STREAM) - 1)
-        i = min(int(span), len(STREAM) - 2)
-        f = span - i
-        (ax, ay), (bx, by) = STREAM[i], STREAM[i + 1]
-        length_ = math.hypot(bx - ax, by - ay)
-        return (ax + (bx - ax) * f, ay + (by - ay) * f), ((bx - ax) / length_, (by - ay) / length_)
-
-    placed = []
-    for _n in range(58):
-        t = rng.random()
-        (x, y), (dx, dy) = along(t)
-        spread = rng.gauss(0, 56)
-        x, y = x - dy * spread, y + dx * spread
-        side = rng.uniform(19, 34) * (1.15 if 0.15 < t < 0.6 else 1.0)
-        placed.append((x, y, side, (dx, dy), rng.uniform(0.55, 1.0)))
-    for x, y, side in ((40, 112, 24), (100, 96, 18), (160, 104, 21), (-20, 160, 27), (10, 236, 19), (-70, 255, 22), (215, 90, 16),
-                       (-160, 120, 25), (-300, 210, 21), (-470, 150, 23), (850, 230, 26), (960, 160, 21), (1080, 280, 25), (40, 450, 21),
-                       (575, 475, 22), (300, 15, 20), (470, 0, 18), (590, 100, 30), (628, 150, 25), (556, 128, 21), (650, 92, 27)):
-        placed.append((x, y, side, (0.74, -0.67), rng.uniform(0.45, 0.8)))
-    # The large pale plates across the planet, as the picture has them.
-    for x, y, side in ((258, 178, 62), (196, 285, 56), (318, 318, 58), (150, 150, 50), (360, 190, 48), (282, 96, 44)):
-        placed.append((x, y, side, (0.74, -0.67), 0.75))
-
-    # A node whose opacity moves is drawn through a composition layer of its
-    # own, and start-up keeps no raster cache, so the plates pulse in six
-    # groups (four along the stream, two elsewhere) whose members are mixed
-    # through one another; the large ones across the planet are still.
-    # Paths are many shapes of one paint: a group's plates are merged by
-    # part and by weight (three steps), so a group is a few dozen paths.
-    # Everything draws as triangles, hard-edged like the grid: start-up keeps
-    # no raster cache, and anti-aliased outlines cost some 150,000 vertices
-    # a frame.
     shapes: dict = {}
 
     def add(group_key, part: str, level: float, polys: list) -> None:
         shapes.setdefault(group_key, {}).setdefault((part, level), []).extend(polys)
 
-    def grown(shape: list, by: float, cx: float, cy: float) -> list:
-        return [(round(cx + (px - cx) * by, 2), round(cy + (py - cy) * by, 2)) for px, py in shape]
+    for x, y, side, weight, group_key, tilt in specs:
+        large = group_key == "still"
+        depth = (stream_dir[0] * side * 0.24, stream_dir[1] * side * 0.24)
+        face, back = plate(x, y, side, depth, tilt)
+        # Quantize into two clean opacity tiers (0.60 quiet, 0.88 hero) to keep
+        # path/draw count lean while preserving visual depth hierarchy.
+        level = 0.72 if large else (0.88 if weight >= 0.75 else 0.60)
+        if large:
+            add(group_key, "face-large", level, [face])
+        else:
+            add(group_key, "back", level, [back])
+            add(group_key, "face", level, [face])
 
-    for index, (x, y, side, (dx, dy), weight) in enumerate(placed):
-        large = side > 40
-        depth = (dx * side * rng.uniform(0.2, 0.4), dy * side * rng.uniform(0.2, 0.4)) if not large else (5.0, -4.0)
-        # The stream's plates lean alike, as the picture's do.
-        tilt = (rng.gauss(36, 8), rng.gauss(-12, 9), rng.gauss(4, 5)) if not large else (rng.uniform(0, 20), 0, rng.uniform(-6, 6))
-        face, back, sides = plate(rng, x, y, side, depth, tilt)
-        level = max(0.5, round(weight * 4) / 4)
-        group_key = "still" if large else rng.randrange(4) if index < 58 else 4 + rng.randrange(2)
-        add(group_key, "halo", level, [grown(face, 1.45, x, y)])
-        add(group_key, "back", level, [back])
-        add(group_key, "sides", level, sides)
-        add(group_key, "face-large" if large else "face", level, [face])
-        # The smear: the outline again, a few u down and back, as the
-        # picture's plates are doubled.
-        for copy in range(1 if large else rng.choice((1, 2, 2, 3))):
-            step = (copy + 1) * rng.uniform(2.5, 4.5)
-            add(group_key, "smear", level, [[(round(px - dx * step, 2), round(py - dy * step, 2)) for px, py in face]])
-        # A streak: a thin horizontal smear through some plates.
-        if not large and rng.random() < 0.35:
-            reach, lift = side * rng.uniform(2.5, 5.5), rng.uniform(-0.4, 0.4) * side
-            add(group_key, "streak-soft", level, [[(x - reach, y + lift - 2), (x + reach * 0.5, y + lift - 2), (x + reach * 0.5, y + lift + 2),
-                                                   (x - reach, y + lift + 2)]])
-            add(group_key, "streak", level, [[(x - reach * 0.8, y + lift - 0.5), (x + reach * 0.4, y + lift - 0.5), (x + reach * 0.4, y + lift + 0.5),
-                                              (x - reach * 0.8, y + lift + 0.5)]])
+    nodes = []
+    periods = (5800, 7600, 9200)
     for key, parts in sorted(shapes.items(), key=lambda item: str(item[0])):
         paths = []
         for (part, level), polys in sorted(parts.items()):
             a = lambda alpha: round(alpha * level, 3)
             name = f"{part}-{int(level * 100)}"
-            if part == "halo":
-                paths.append(poly_path(name, polys, fill=flat(rgb(PLATE, a(0.025))), blend="additive", smooth=False))
-            elif part == "back":
-                paths += [poly_path(f"{name}-fill", polys, fill=flat(rgb(PLATE, a(0.07))), blend="additive", smooth=False),
-                          poly_path(f"{name}-edge", polys, stroke_paint=flat(rgb(LIT, a(0.14))), width=1.2, blend="additive", smooth=False)]
-            elif part == "sides":
-                paths.append(poly_path(name, polys, stroke_paint=flat(rgb(LIT, a(0.12))), width=0.9, closed=False, blend="additive", smooth=False))
-            elif part.startswith("face"):
-                large = part == "face-large"
-                paths += [poly_path(f"{name}-fill", polys, fill=flat(rgb(PLATE, a(0.1 if large else 0.11))), blend="additive", smooth=False),
-                          poly_path(f"{name}-edge", polys, stroke_paint=flat(rgb(LIT, a(0.5 if large else 0.32))), width=1.0, blend="additive", smooth=False)]
-            elif part == "smear":
-                paths.append(poly_path(name, polys, stroke_paint=flat(rgb(LIT, a(0.1))), width=1.2, blend="additive", smooth=False))
-            elif part == "streak-soft":
-                paths.append(poly_path(name, polys, fill=flat(rgb(LIT, a(0.05))), blend="additive", smooth=False))
+            if part == "back":
+                # Soft offset parallax shadow fill only (no noisy double-wireframe edges).
+                paths.append(poly_path(name, polys, fill=flat(rgb(PLATE, a(0.042))), blend="additive", smooth=False))
+            elif part == "face-large":
+                paths += [poly_path(f"{name}-fill", polys, fill=flat(rgb(PLATE, a(0.045))), blend="additive", smooth=False),
+                          poly_path(f"{name}-edge", polys, stroke_paint=flat(rgb(LIT, a(0.17))), width=0.85, blend="additive", smooth=True)]
             else:
-                paths.append(poly_path(name, polys, fill=flat(rgb(LIT, a(0.14))), blend="additive", smooth=False))
+                paths += [poly_path(f"{name}-fill", polys, fill=flat(rgb(PLATE, a(0.085))), blend="additive", smooth=False),
+                          poly_path(f"{name}-edge", polys, stroke_paint=flat(rgb(LIT, a(0.26))), width=0.9, blend="additive", smooth=True)]
         ident = f"init-hexes-{key}"
-        if key == "still":
+        if isinstance(key, str):
             nodes.append(piece(ident, paths))
             continue
         nodes.append(piece(ident, paths, opacity=number(1)))
-        period = (5300, 3700, 6900, 4500, 6100, 3900)[key]
-        doc.timeline(f"{ident}.pulse", period, [track(ident, "opacity", pulse(rng, 0.45, 1.0, period, 3))], iterations=0)
+        period = periods[key]
+        doc.timeline(f"{ident}.pulse", period, [track(ident, "opacity", pulse(rng, 0.62, 1.0, period, 2))], iterations=0)
     return nodes
 
 
@@ -675,7 +748,8 @@ def rules() -> list:
             line = [(0, U * 7.6), (w, U * 7.6), (w, U * 9), (0, U * 9)]
             props = {**absolute(left=0, bottom=0, height=U * 9)}
         shape = lambda name, points, fill: {"id": name, "commands": [{"id": f"p{i}", "op": "line" if i else "move", "points": [list(p)]}
-                                                                    for i, p in enumerate(points)] + [{"id": "close", "op": "close"}], "fill": fill}
+                                                                    for i, p in enumerate(points)] + [{"id": "close", "op": "close"}],
+                                            "fill": fill, "antialias": False}
         return vector(ident, {**props, "width": length(100, "%"), **NO_POINTER},
                       [shape("glow", fade, paint), shape("rule", line, flat(rgb(RULE)))])
 

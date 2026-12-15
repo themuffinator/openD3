@@ -553,11 +553,16 @@ Since 2026-12-15, `tools/ui/doom3_menu_kit.py` deduplicates identical state
 timelines, automatically interns repeated vector path lists into document
 `symbols` (drawn zero-copy through `Node::Paths()` in `src/ui/retained/`), and
 emits compact JSON, reducing the 21 generated `.rui` documents from 15.43 MB to
-8.20 MB (-46.9%). `initialization.rui` also disables per-edge AA on its
-backdrop clouds, stars, honeycomb strips and blinking cells and tunes its fire
-and planet disc subdivision, cutting Vulkan startup submission from 564k–607k
-to 232k–235k vertices/frame (-61.3%) so startup fits inside the initial 48 MiB
-frame vertex ring with zero auto-grows.
+7.91 MB (-48.7%). `initialization.rui` pairs a cleaned-up, restrained layout of
+translucent anti-aliased loose hex glass plates (30 total / 18 on 16:9, pulsing
+in 3 groups, plus 3 quiet Mars terminator facets) with grouped blinking cells
+(5 core + 2 offscreen flank groups), a single merged core backdrop node, a
+disjoint filled hollow-hex honeycomb lattice with portrait-only caps, and
+retained-vector viewport/scissor culling, indexed solid fills, and compact
+polar radial glows (`VectorElement.cpp`, `Vector.cpp`), cutting Vulkan startup
+submission from 564k–607k to 105.6k–106.3k vertices/frame at 1280×720 (-82.5%,
+68–77 draws, 5–8 layers) and 177.9k–178.6k at 2560×1440 with zero frame vertex
+ring auto-grows.
 
 ## The generator
 
@@ -1135,12 +1140,18 @@ every platform but Windows.
   only the selected save's date and time. The list's sort and filter verbs
   have no controls. More than 64 saves page through NEWER SAVES and OLDER
   SAVES rows, which were not exercised.
-- **Start-up screen.** The document is 612 KB after symbol interning and
-  compact JSON (down from 1.1 MB). Start-up keeps no raster cache (upstream's
-  choice), so `initialization.rui` draws its clouds, stars, honeycomb and
-  blinking cells hard-edged (`smooth=False`), keeping live Vulkan startup
-  submission at ~232k–235k vertices/frame (down from 564k–607k) with zero
-  frame vertex ring overflows. The fires are Doom 3's lava and ember textures on the
+- **Start-up screen.** The document is 301 KB (12 timelines) after the
+  loose-hex cleanup, grouped blinking cells, disjoint hollow-hex honeycomb
+  lattice, symbol interning and compact JSON (down from 1.1 MB). Start-up keeps
+  no raster cache (upstream's choice), so `initialization.rui` keeps its
+  anti-aliased strokes on the planet rim and the restrained floating glass hex
+  outlines while rendering its clouds (via compact polar radial discs), stars,
+  filled hollow-hex honeycomb lattice, rules and blinking cells hard-edged
+  (`smooth=False`) with offscreen ultrawide flanks and portrait caps culled
+  against the active viewport/scissor, keeping live Vulkan startup submission
+  at 105.6k–106.3k vertices/frame at 1280×720 (68–77 draws, 5–8 layers) and
+  177.9k–178.6k at 2560×1440 (down from 564k–607k) with zero frame vertex ring
+  overflows. The fires are Doom 3's lava and ember textures on the
   globe, not the picture's ring and clump: where they burn is decided by
   the masks and the turn, and the textures are magnified, so the fires are
   softer than the picture's sharp flecks. The shade mask assumes the

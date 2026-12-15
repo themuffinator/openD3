@@ -247,6 +247,74 @@ public:
 		}
 		return Premultiply(source.stops.back().colour);
 	}
+	bool EmitContainedRadialDisc(VectorPoint low, VectorPoint high, VectorMesh& output, const VectorOptions& options) const {
+		if (source.type != PaintType::Radial || source.stops.back().colour.a != 0) return false;
+		const double radius = std::sqrt(length2);
+		const VectorPoint center = options.transform.Apply(from);
+		const VectorPoint ax = options.transform.Apply({from.x + radius, from.y}) - center;
+		const VectorPoint ay = options.transform.Apply({from.x, from.y + radius}) - center;
+		const double ex = std::hypot(ax.x, ay.x), ey = std::hypot(ax.y, ay.y);
+		if (!Finite(center) || !std::isfinite(ex) || !std::isfinite(ey) || ex <= 1e-6 || ey <= 1e-6) return false;
+		if (center.x - ex < low.x - 1e-4 || center.x + ex > high.x + 1e-4 ||
+			center.y - ey < low.y - 1e-4 || center.y + ey > high.y + 1e-4) return false;
+		// Choose the smallest sector count whose chord sagitta keeps colour
+		// interpolation within 1/255 across every stop interval; fall back to
+		// CurvedRectangle for sharp ring transitions that would need >64 sectors.
+		double maxWeightedSlope = 0;
+		for (size_t s = 1; s < source.stops.size(); ++s) {
+			const auto c0 = Premultiply(source.stops[s-1].colour), c1 = Premultiply(source.stops[s].colour);
+			const double span = source.stops[s].at - source.stops[s-1].at;
+			const double delta = std::max({std::abs(c1.r-c0.r), std::abs(c1.g-c0.g), std::abs(c1.b-c0.b), std::abs(c1.a-c0.a)});
+			maxWeightedSlope = std::max(maxWeightedSlope, source.stops[s].at * (delta / span));
+		}
+		int sectors = 24;
+		constexpr double pi = 3.14159265358979323846;
+		while (sectors <= 64 && maxWeightedSlope * (1.0 - std::cos(pi / sectors)) > 1.0 / 255.0) sectors += 12;
+		if (sectors > 64) return false;
+		const size_t rings = source.stops.size() - 1;
+		const size_t totalVertices = 1 + rings * static_cast<size_t>(sectors);
+		Require(output.vertices.size() + totalVertices <= options.maximumVertices, "paint subdivision exceeds output vertex budget");
+		const int base = static_cast<int>(output.vertices.size());
+		output.vertices.reserve(output.vertices.size() + totalVertices);
+		output.indices.reserve(output.indices.size() + static_cast<size_t>(sectors) * (1 + 2 * (rings - 1)) * 3);
+		const auto c0 = Premultiply(source.stops.front().colour);
+		output.vertices.push_back({center.x, center.y, c0.r, c0.g, c0.b, c0.a});
+		double cosTab[64], sinTab[64];
+		for (int j = 0; j < sectors; ++j) {
+			const double angle = (2.0 * pi * j) / sectors;
+			cosTab[j] = std::cos(angle);
+			sinTab[j] = std::sin(angle);
+		}
+		for (size_t s = 1; s < source.stops.size(); ++s) {
+			const double r = source.stops[s].at;
+			const auto cs = Premultiply(source.stops[s].colour);
+			for (int j = 0; j < sectors; ++j) {
+				const double x = center.x + (ax.x * cosTab[j] + ay.x * sinTab[j]) * r;
+				const double y = center.y + (ax.y * cosTab[j] + ay.y * sinTab[j]) * r;
+				output.vertices.push_back({x, y, cs.r, cs.g, cs.b, cs.a});
+			}
+		}
+		const bool flip = ax.x * ay.y - ax.y * ay.x < 0;
+		auto emitTri = [&](int a, int b, int c) {
+			if (flip) output.indices.insert(output.indices.end(), {a, c, b});
+			else output.indices.insert(output.indices.end(), {a, b, c});
+		};
+		const int ring0 = base + 1;
+		for (int j = 0; j < sectors; ++j) {
+			const int next = (j + 1) % sectors;
+			emitTri(base, ring0 + j, ring0 + next);
+		}
+		for (size_t k = 1; k < rings; ++k) {
+			const int inner = base + 1 + static_cast<int>((k - 1) * sectors);
+			const int outer = base + 1 + static_cast<int>(k * sectors);
+			for (int j = 0; j < sectors; ++j) {
+				const int next = (j + 1) % sectors;
+				emitTri(inner + j, outer + j, outer + next);
+				emitTri(inner + j, outer + next, inner + next);
+			}
+		}
+		return true;
+	}
 	void Shape(const std::vector<VectorPoint>& shape, VectorMesh& output, const VectorOptions& options, double coverage = 1) const {
 		if (CurvedGradient()) {
 			// Coverage rectangles can span the entire aperture. Subdivide in
@@ -521,6 +589,32 @@ private:
 };
 
 void Fill(const Contours& contours, FillRule rule, const VectorPaint& paint, const VectorOptions& options, VectorMesh& output) {
+	// Single axis-aligned rectangle with a non-AA curved gradient (radial glow,
+	// diamond, conic): route straight to CurvedRectangle so it emits shared
+	// 4-vertex quads without tessellator overhead or diagonal triangle splits.
+	if (!options.antialias && contours.size() == 1 && contours[0].points.size() == 4 &&
+		(paint.type == PaintType::Radial || paint.type == PaintType::Diamond || paint.type == PaintType::Conic)) {
+		VectorPoint p[4];
+		bool validRect = true;
+		for (int i = 0; i < 4; ++i) {
+			p[i] = options.transform.Apply(contours[0].points[i]);
+			Require(Finite(p[i]) && std::abs(p[i].x) <= 1000000 && std::abs(p[i].y) <= 1000000,"output path coordinate exceeds supported range");
+		}
+		const bool horizFirst = p[0].y == p[1].y && p[1].x == p[2].x && p[2].y == p[3].y && p[3].x == p[0].x;
+		const bool vertFirst = p[0].x == p[1].x && p[1].y == p[2].y && p[2].x == p[3].x && p[3].y == p[0].y;
+		if (horizFirst || vertFirst) {
+			const VectorPoint low{std::min({p[0].x,p[1].x,p[2].x,p[3].x}), std::min({p[0].y,p[1].y,p[2].y,p[3].y})};
+			const VectorPoint high{std::max({p[0].x,p[1].x,p[2].x,p[3].x}), std::max({p[0].y,p[1].y,p[2].y,p[3].y})};
+			if (high.x > low.x && high.y > low.y) {
+				Paint evaluator(paint,options);
+				if (evaluator.EmitContainedRadialDisc(low, high, output, options)) return;
+				evaluator.Shape({low, {high.x, low.y}, high, {low.x, high.y}}, output, options);
+				return;
+			}
+			validRect = false;
+		}
+		if (!validRect) return;
+	}
 	AllocationBudget budget;
 	TESSalloc allocator{};
 	allocator.memalloc = Allocate; allocator.memrealloc = Reallocate; allocator.memfree = Deallocate; allocator.userData = &budget;
@@ -558,6 +652,36 @@ void Fill(const Contours& contours, FillRule rule, const VectorPaint& paint, con
 			}
 		}
 		coverage.Emit(evaluator,output); return;
+	}
+	// Solid non-AA fills/strokes share the tessellator's indexed vertex pool
+	// instead of duplicating 3 vertices per triangle.
+	if (paint.type == PaintType::Solid) {
+		const auto colour = evaluator.Colour({});
+		std::vector<int> remap(static_cast<size_t>(vertexCount), -1);
+		size_t neededVertices = 0;
+		for (int i = 0; i < elementCount; ++i) {
+			const int i0 = indices[i*3], i1 = indices[i*3+1], i2 = indices[i*3+2];
+			Require(i0 >= 0 && i0 < vertexCount && i1 >= 0 && i1 < vertexCount && i2 >= 0 && i2 < vertexCount,
+				"invalid polygon output index");
+			const VectorPoint a{points[i0*2],points[i0*2+1]}, b{points[i1*2],points[i1*2+1]}, c{points[i2*2],points[i2*2+1]};
+			if (std::abs((b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x)) < 2e-12) continue;
+			for (const int idx : {i0, i1, i2}) if (remap[idx] < 0) remap[idx] = static_cast<int>(neededVertices++);
+		}
+		if (!neededVertices) return;
+		Require(output.vertices.size()+neededVertices <= options.maximumVertices,"paint subdivision exceeds output vertex budget");
+		const int base = static_cast<int>(output.vertices.size());
+		output.vertices.resize(output.vertices.size()+neededVertices);
+		for (int v = 0; v < vertexCount; ++v) if (remap[v] >= 0) {
+			output.vertices[base+remap[v]] = {points[v*2],points[v*2+1],colour.r,colour.g,colour.b,colour.a};
+		}
+		output.indices.reserve(output.indices.size()+static_cast<size_t>(elementCount)*3);
+		for (int i = 0; i < elementCount; ++i) {
+			const int i0 = indices[i*3], i1 = indices[i*3+1], i2 = indices[i*3+2];
+			const VectorPoint a{points[i0*2],points[i0*2+1]}, b{points[i1*2],points[i1*2+1]}, c{points[i2*2],points[i2*2+1]};
+			if (std::abs((b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x)) < 2e-12) continue;
+			output.indices.insert(output.indices.end(),{base+remap[i0],base+remap[i1],base+remap[i2]});
+		}
+		return;
 	}
 	std::vector<VectorPoint> triangle(3);
 	for (int i = 0; i < elementCount; ++i) {

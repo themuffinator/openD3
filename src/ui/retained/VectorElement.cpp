@@ -314,6 +314,22 @@ void VectorGeometry::Render(Rml::Element& element, bool inheritOpacity) {
 	for (double value : {options.transform.a,options.transform.b,options.transform.c,options.transform.d,options.transform.tx,options.transform.ty}) {
 		if (!std::isfinite(value)) { host->Log(true,"Vector "+element.GetId()+": non-finite output transform"); return; }
 	}
+	VectorPixelBounds bounds{0,0,viewport.x,viewport.y};
+	if (state.scissor_region.Valid()) {
+		bounds.left = std::clamp(state.scissor_region.Left(),0,viewport.x);
+		bounds.top = std::clamp(state.scissor_region.Top(),0,viewport.y);
+		bounds.right = std::clamp(state.scissor_region.Right(),bounds.left,viewport.x);
+		bounds.bottom = std::clamp(state.scissor_region.Bottom(),bounds.top,viewport.y);
+	}
+	if (bounds.left == bounds.right || bounds.top == bounds.bottom) return;
+	// Skip vectors whose entire conservative output extent lies outside the
+	// viewport or active scissor clip (e.g. offscreen ultrawide backdrop tiles).
+	double outputExtent[4];
+	if (!deferred && inheritOpacity && ArtworkExtent(options,outputExtent) &&
+		(outputExtent[2] <= bounds.left || outputExtent[0] >= bounds.right ||
+		 outputExtent[3] <= bounds.top || outputExtent[1] >= bounds.bottom)) {
+		return;
+	}
 	// Faint/soft artwork authored without pixel coverage has no screen-space
 	// edges to rebuild. Compile it in local pixels and let the render manager
 	// transform the cached triangles. Keep analytic masks and strokes (whose
@@ -349,14 +365,6 @@ void VectorGeometry::Render(Rml::Element& element, bool inheritOpacity) {
 		const double integer=std::round(*translation);
 		if (std::abs(*translation-integer)<1.0/1024) *translation=integer;
 	}
-	VectorPixelBounds bounds{0,0,viewport.x,viewport.y};
-	if (state.scissor_region.Valid()) {
-		bounds.left = std::clamp(state.scissor_region.Left(),0,viewport.x);
-		bounds.top = std::clamp(state.scissor_region.Top(),0,viewport.y);
-		bounds.right = std::clamp(state.scissor_region.Right(),bounds.left,viewport.x);
-		bounds.bottom = std::clamp(state.scissor_region.Bottom(),bounds.top,viewport.y);
-	}
-	if (bounds.left == bounds.right || bounds.top == bounds.bottom) return;
 	// Only moving masks need this path: stationary masks keep their completed
 	// layer/coverage caches. Admission submits no pixels on failure.
 	if (!inheritOpacity && linearMasks && paths.size()==1 && valid &&

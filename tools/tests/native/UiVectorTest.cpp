@@ -357,6 +357,22 @@ int main(int argc, char** argv) {
 			Check(Near(SampleAlpha(mesh,point.x,point.y),expected,.035),"radial, diamond and conic paints interpolate without coverage seams");
 		}
 	}
+	// Non-AA solid fills share the tessellator's indexed vertices instead of emitting 3 per triangle.
+	path = Rectangle(); path.fill.type = PaintType::Solid; path.fill.colour = {0.2,0.7,0.9,0.5};
+	build(path);
+	Check(mesh.vertices.size() == 4 && mesh.indices.size() == 6,"non-AA solid fill reuses shared indexed vertices");
+	// A non-AA radial glow whose transparent outer ring fits inside its rectangle
+	// emits a compact polar disc within 1/255 of the analytic radial ramp.
+	path = Rectangle(); path.fill.type = PaintType::Radial;
+	path.fill.from = P(50,40); path.fill.to = P(85,40);
+	path.fill.stops = {{0,{0.1,0.5,0.7,0.5}},{0.45,{0.1,0.5,0.7,0.28}},{1,{0.1,0.5,0.7,0}}};
+	build(path);
+	Check(mesh.vertices.size() <= 128,"contained non-AA radial glow uses compact polar disc mesh");
+	for (const auto point : {VectorPoint{50.381,40.619},VectorPoint{60.381,45.619},VectorPoint{70.381,54.619},VectorPoint{5.381,5.619}}) {
+		const double t = std::min(1.0,std::hypot(point.x-50,point.y-40)/35.0);
+		const double expected = t <= 0.45 ? 0.5 + (0.28-0.5)*(t/0.45) : 0.28*(1.0-(t-0.45)/0.55);
+		Check(Near(SampleAlpha(mesh,point.x,point.y),expected,.006),"contained radial disc matches analytic alpha within 1/255");
+	}
 	const auto previousVertices = mesh.vertices.size();
 	options.maximumVertices = 3;
 	Check(!TessellatePath(path,options,mesh,error) && !error.empty() && mesh.vertices.size() == previousVertices,"budget failure retains previous complete mesh");
