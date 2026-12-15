@@ -2057,26 +2057,7 @@ if build_games
   endforeach
   game_sources = files(game_absolute_paths)
 
-  savegame_compat_header = custom_target(
-    'opend3_savegame_compat_generated',
-    output: 'opend3_savegame_compat_generated.h',
-    command: [
-      py,
-      meson.project_source_root() / 'tools' / 'build' / 'generate_savegame_compat_header.py',
-      '--project-root',
-      meson.project_source_root(),
-      '--game-stage-root',
-      game_stage_root,
-      '--header-out',
-      '@OUTPUT@',
-    ],
-    depend_files: files(engine_source_paths) + game_sources + files(dedicated_engine_source_paths) + files(
-      'tools/build/generate_savegame_compat_header.py',
-    ),
-    install: false,
-  )
-  game_sources += [savegame_compat_header, generated_version_header]
-
+  game_d3xp_raw_files = []
   if build_game_d3xp
     game_d3xp_source_discovery = run_command(
       py,
@@ -2096,6 +2077,29 @@ if build_games
     foreach rel_path : game_d3xp_source_paths
       game_d3xp_absolute_paths += [game_stage_root / rel_path]
     endforeach
+    game_d3xp_raw_files = files(game_d3xp_absolute_paths)
+  endif
+
+  savegame_compat_header = custom_target(
+    'opend3_savegame_compat_generated',
+    output: 'opend3_savegame_compat_generated.h',
+    command: [
+      py,
+      meson.project_source_root() / 'tools' / 'build' / 'generate_savegame_compat_header.py',
+      '--project-root',
+      meson.project_source_root(),
+      '--game-stage-root',
+      game_stage_root,
+      '--header-out',
+      '@OUTPUT@',
+    ],
+    depend_files: files(engine_source_paths) + game_sources + game_d3xp_raw_files + files(dedicated_engine_source_paths) + files(
+      'tools/build/generate_savegame_compat_header.py',
+    ),
+    install: false,
+  )
+  game_sources += [savegame_compat_header, generated_version_header]
+  if build_game_d3xp
     game_d3xp_sources = files(game_d3xp_absolute_paths) + [savegame_compat_header, generated_version_header]
   endif
   if build_engine

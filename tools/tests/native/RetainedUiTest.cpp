@@ -615,8 +615,9 @@ static void CheckSpeedStreak(TestHost& host) {
 		Check(shared.Load(symbols(R"json({"id":"one","type":"vector","symbol":"dash"},{"id":"two","type":"vector","symbol":"dash"})json"),found) &&
 			found.empty(),"a document with shared symbols loads");
 		const auto* one = shared.Model().FindNode("one"); const auto* two = shared.Model().FindNode("two");
-		Check(one && two && one->paths.size() == 1 && two->paths.size() == 1 && one->paths[0].id == "line" && two->paths[0].id == "line",
-			"each node draws the symbol's paths");
+		Check(one && two && one->Paths().size() == 1 && two->Paths().size() == 1 &&
+			&one->Paths() == &two->Paths() && one->Paths()[0].id == "line" && two->Paths()[0].id == "line",
+			"each node draws the symbol's paths without copying");
 		for (const char* bad : {R"json({"id":"one","type":"vector","symbol":"dot"})json",
 			R"json({"id":"one","type":"vector","symbol":"dash","paths":[]})json", R"json({"id":"one","type":"group","symbol":"dash"})json"}) {
 			Document refused; found.clear();

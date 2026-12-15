@@ -973,6 +973,7 @@ public:
 	// Prove an individual literal/folded register independently of the optional
 	// whole-material cache and of unrelated animated material parameters.
 	bool GetConstantRegisterValue( int registerIndex, float &value ) const;
+	bool UsesDistance() const { return usesDistance; }
 
 	bool				SuppressInSubview() const { return suppressInSubview; };
 	bool				IsPortalSky() const { return portalSky; };
@@ -1124,6 +1125,7 @@ private:
 	// per-surface interaction and shadow-receiver chain scans early-out without
 	// walking every stage; register conditions are still evaluated when set.
 	bool				hasCustomGLSLLightingStage;
+	bool				usesDistance;				// parse-time: an expression references parm12 / distance
 	int					refCount;
 	bool				readsHighQualityHint;		// the parse resolved a non-forced quality hint
 	bool				parsedIgnoringHighQuality;	// image_ignoreHighQuality as that parse read it

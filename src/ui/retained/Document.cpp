@@ -1622,7 +1622,6 @@ private:
 			const auto found = symbols.find(value["symbol"].asString());
 			Require(found != symbols.end(),value["symbol"],path+"/symbol","Unknown symbol '"+value["symbol"].asString()+"'");
 			result.sharedPaths = found->second;
-			result.paths = *found->second;
 		} else if (result.type == "vector") {
 			const auto& paths = value["paths"];
 			Require(paths.isArray(),paths,path+"/paths","Vector node requires a path array");

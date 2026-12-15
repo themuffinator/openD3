@@ -898,6 +898,9 @@ void idRestoreGame::CreateObjects( void ) {
 	idTypeInfo *type;
 
 	ReadInt( num );
+	if ( num < 0 || num > ( 1 << 20 ) ) {
+		Error( "idRestoreGame::CreateObjects: invalid object count %d", num );
+	}
 
 	// create all the objects
 	objects.SetNum( num + 1 );
@@ -1041,7 +1044,7 @@ void idRestoreGame::Error( const char *fmt, ... ) {
 	char	text[ 1024 ];
 
 	va_start( argptr, fmt );
-	vsprintf( text, fmt, argptr );
+	idStr::vsnPrintf( text, sizeof( text ), fmt, argptr );
 	va_end( argptr );
 
 	Abandon();

@@ -679,6 +679,21 @@ const char *idKeyInput::GetBinding( int keynum ) {
 	return keys[ keynum ].binding;
 }
 
+static bool Key_IsControllerKey( int keynum ) {
+	const char *keyCode = idKeyInput::KeyNumToString( keynum, false );
+	return idStr::Icmpn( keyCode, "JOY", 3 ) == 0 || idStr::Icmpn( keyCode, "AUX", 3 ) == 0;
+}
+
+static bool BindingsEquivalent( const char *a, const char *b );
+
+static idCVar in_joystickContextActions( "in_joystickContextActions", "1", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_BOOL,
+	"controller buttons take the vote, match and quick save commands while a vote is open or the scoreboard or objectives button is held" );
+
+#if defined( OPEND3 )
+static int key_deferredContextTapKey = -1;
+static bool key_deferredContextTapConsumed = false;
+#endif
+
 /*
 ===================
 idKeyInput::GetUsercmdAction
@@ -692,16 +707,45 @@ int idKeyInput::GetUsercmdAction( int keynum ) {
 	// openD3 (PAD-06): a context action takes the button's place
 	const char *context = ContextBinding( keynum );
 	if ( context != NULL ) {
+#if defined( OPEND3 )
+		key_deferredContextTapConsumed = true;
+#endif
 		return usercmdGen->CommandStringUsercmdData( context );
 	}
+
+#if defined( OPEND3 )
+	// In single-player Doom 3, View/Back (_impulse19) toggles the PDA AND acts
+	// as the hold modifier for campaign context actions (A quick save, X quick
+	// load). Defer _impulse19 until release so holding View + pressing A/X
+	// never pops the PDA open and locks the view.
+	if ( in_joystickContextActions.GetBool() && !idAsyncNetwork::IsActive() &&
+			Key_IsControllerKey( keynum ) && keys[ keynum ].usercmdAction != 0 &&
+			BindingsEquivalent( keys[ keynum ].binding.c_str(), "_impulse19" ) ) {
+		key_deferredContextTapKey = keynum;
+		key_deferredContextTapConsumed = false;
+		return 0;
+	}
+#endif
 
 	return keys[ keynum ].usercmdAction;
 }
 
-static bool Key_IsControllerKey( int keynum ) {
-	const char *keyCode = idKeyInput::KeyNumToString( keynum, false );
-	return idStr::Icmpn( keyCode, "JOY", 3 ) == 0 || idStr::Icmpn( keyCode, "AUX", 3 ) == 0;
+#if defined( OPEND3 )
+int idKeyInput::ConsumeDeferredContextTapAction( int keynum ) {
+	if ( keynum != key_deferredContextTapKey ) {
+		return 0;
+	}
+	const bool shouldTrigger = !key_deferredContextTapConsumed && Key_IsValidKeyNum( keynum );
+	key_deferredContextTapKey = -1;
+	key_deferredContextTapConsumed = false;
+	return shouldTrigger ? keys[ keynum ].usercmdAction : 0;
 }
+
+void idKeyInput::ClearDeferredContextTap( void ) {
+	key_deferredContextTapKey = -1;
+	key_deferredContextTapConsumed = false;
+}
+#endif
 
 static bool Key_IsMouseKey( int keynum ) {
 	return keynum >= K_MOUSE1 && keynum <= K_MWHEELUP;
@@ -731,8 +775,6 @@ static bool Key_IsMouseKey( int keynum ) {
 ==============================================================
 */
 
-static idCVar in_joystickContextActions( "in_joystickContextActions", "1", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_BOOL,
-	"controller buttons take the vote, match and quick save commands while a vote is open or the scoreboard or objectives button is held" );
 // The game sets this while a vote is open and this player has not voted.
 static idCVar ui_voteOpen( "ui_voteOpen", "0", CVAR_SYSTEM | CVAR_BOOL | CVAR_ROM | CVAR_NOCHEAT,
 	"set by the game while a vote is open and waiting for this player" );
@@ -1681,6 +1723,9 @@ bool idKeyInput::ExecKeyBinding( int keynum ) {
 	// openD3 (PAD-06): a context action takes the button's place
 	const char *context = ContextBinding( keynum );
 	if ( context != NULL ) {
+#if defined( OPEND3 )
+		key_deferredContextTapConsumed = true;
+#endif
 		if ( usercmdGen->CommandStringUsercmdData( context ) ) {
 			return false;
 		}

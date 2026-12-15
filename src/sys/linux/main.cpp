@@ -463,37 +463,24 @@ static void Sys_ReportWaylandRuntime( void ) {
 	const char *x11Display = getenv( "DISPLAY" );
 	const char *sdlVideoDriver = getenv( "SDL_VIDEO_DRIVER" );
 	const char *legacySdlVideoDriver = getenv( "SDL_VIDEODRIVER" );
-	const char *openPreyForceX11 = getenv( "OPEND3_FORCE_X11" );
-	const char *openPreyDisableLibdecor = getenv( "OPEND3_WAYLAND_DISABLE_LIBDECOR" );
-	const char *openPreyPreferLibdecor = getenv( "OPEND3_WAYLAND_PREFER_LIBDECOR" );
-	const char *openPreySyncWindowOps = getenv( "OPEND3_WAYLAND_SYNC_WINDOW_OPS" );
-	// Temporary migration aliases for environments configured before the rebase.
-	if ( openPreyForceX11 == NULL || openPreyForceX11[0] == '\0' ) {
-		openPreyForceX11 = getenv( "OPEND3_FORCE_X11" );
-	}
-	if ( openPreyDisableLibdecor == NULL || openPreyDisableLibdecor[0] == '\0' ) {
-		openPreyDisableLibdecor = getenv( "OPEND3_WAYLAND_DISABLE_LIBDECOR" );
-	}
-	if ( openPreyPreferLibdecor == NULL || openPreyPreferLibdecor[0] == '\0' ) {
-		openPreyPreferLibdecor = getenv( "OPEND3_WAYLAND_PREFER_LIBDECOR" );
-	}
-	if ( openPreySyncWindowOps == NULL || openPreySyncWindowOps[0] == '\0' ) {
-		openPreySyncWindowOps = getenv( "OPEND3_WAYLAND_SYNC_WINDOW_OPS" );
-	}
+	const char *openD3ForceX11 = getenv( "OPEND3_FORCE_X11" );
+	const char *openD3DisableLibdecor = getenv( "OPEND3_WAYLAND_DISABLE_LIBDECOR" );
+	const char *openD3PreferLibdecor = getenv( "OPEND3_WAYLAND_PREFER_LIBDECOR" );
+	const char *openD3SyncWindowOps = getenv( "OPEND3_WAYLAND_SYNC_WINDOW_OPS" );
 	const char *effectiveSdlVideoDriver = ( sdlVideoDriver != NULL && sdlVideoDriver[0] != '\0' )
 		? sdlVideoDriver
 		: legacySdlVideoDriver;
-	const char *effectiveopenD3ForceX11 = ( openPreyForceX11 != NULL && openPreyForceX11[0] != '\0' )
-		? openPreyForceX11
+	const char *effectiveopenD3ForceX11 = ( openD3ForceX11 != NULL && openD3ForceX11[0] != '\0' )
+		? openD3ForceX11
 		: "<unset>";
-	const char *effectiveopenD3DisableLibdecor = ( openPreyDisableLibdecor != NULL && openPreyDisableLibdecor[0] != '\0' )
-		? openPreyDisableLibdecor
+	const char *effectiveopenD3DisableLibdecor = ( openD3DisableLibdecor != NULL && openD3DisableLibdecor[0] != '\0' )
+		? openD3DisableLibdecor
 		: "<unset>";
-	const char *effectiveopenD3PreferLibdecor = ( openPreyPreferLibdecor != NULL && openPreyPreferLibdecor[0] != '\0' )
-		? openPreyPreferLibdecor
+	const char *effectiveopenD3PreferLibdecor = ( openD3PreferLibdecor != NULL && openD3PreferLibdecor[0] != '\0' )
+		? openD3PreferLibdecor
 		: "<unset>";
-	const char *effectiveopenD3SyncWindowOps = ( openPreySyncWindowOps != NULL && openPreySyncWindowOps[0] != '\0' )
-		? openPreySyncWindowOps
+	const char *effectiveopenD3SyncWindowOps = ( openD3SyncWindowOps != NULL && openD3SyncWindowOps[0] != '\0' )
+		? openD3SyncWindowOps
 		: "<unset>";
 
 	if ( waylandDisplay == NULL || waylandDisplay[0] == '\0' ) {

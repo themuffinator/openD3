@@ -110,7 +110,7 @@ idCVar	idSessionLocal::com_wipeSeconds( "com_wipeSeconds", "1", CVAR_SYSTEM, "" 
 idCVar	idSessionLocal::com_guid( "com_guid", "", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_ROM, "" );
 idCVar	idSessionLocal::com_lastQuicksave( "com_lastQuicksave", "Quicksave0", CVAR_SYSTEM | CVAR_ARCHIVE, "last quicksave slot" );
 idCVar	com_loadingContinueAutoAdvance( "com_loadingContinueAutoAdvance", "0", CVAR_SYSTEM | CVAR_INTEGER, "auto-accept the single-player loading-screen continue gate after N msec (testing), 0 = off", 0, 60000, idCmdSystem::ArgCompletion_Integer<0,60000> );
-idCVar	com_skipLoadingContinue( "com_skipLoadingContinue", "1", CVAR_SYSTEM | CVAR_BOOL, "skip the single-player loading-screen continue gate (Prey default)" );
+idCVar	com_skipLoadingContinue( "com_skipLoadingContinue", "1", CVAR_SYSTEM | CVAR_BOOL, "skip the single-player loading-screen continue gate" );
 static idCVar com_captureLoadingScreen( "com_captureLoadingScreen", "0", CVAR_SYSTEM | CVAR_BOOL | CVAR_NOCHEAT, "diagnostic: capture each map's finished loading screen with the engine screenshot command, as screenshots/loading_<n>.tga" );
 static idCVar ui_testGuiInGame( "ui_testGuiInGame", "0", CVAR_SYSTEM | CVAR_BOOL | CVAR_CHEAT, "draw the loaded game behind testGUI for transparent overlay validation" );
 idCVar	com_minLoadingGuiMsec( "com_minLoadingGuiMsec", "250", CVAR_SYSTEM | CVAR_INTEGER, "minimum time to show the loading GUI before blocking map work starts", 0, 2000, idCmdSystem::ArgCompletion_Integer<0,2000> );
@@ -1130,9 +1130,8 @@ static bool Session_ValidateSaveGamePayload( idFile *file, const idStr &savePath
 
 	if ( marker != SESSION_OPEND3_SAVEGAME_COMPATIBILITY_MAGIC ) {
 #if defined( OPEND3 )
-		// Doom 3's game library does not write the stamped payload yet: its
-		// payload starts with the build number and carries no footer, as the
-		// original game's did. Accept it for the build that wrote it, when
+		// Legacy fallback for unstamped Doom 3 saves written before stamped v5
+		// headers were added: accept them for the build that wrote them when
 		// the file matches the integrity trailer the session appended
 		// (docs/dev/doom3-rebase.md, savegames).
 		(void)allowLegacyPayload;
@@ -4908,12 +4907,33 @@ struct openD3BanEntry_t {
 
 static idList<openD3BanEntry_t> openD3BanEntries;
 static bool openD3BanListLoaded = false;
+static idStr openD3BanListSaveRoot;
+static int openD3BanListMaxUiSlots = 0;
+
+static void OpenD3_SanitizeBanField( idStr &value, const char *fallback ) {
+	value.Replace( "\t", " " );
+	value.Replace( "\r", "" );
+	value.Replace( "\n", " " );
+	value.StripLeading( ' ' );
+	value.StripTrailing( ' ' );
+	if ( value.IsEmpty() && fallback != NULL ) {
+		value = fallback;
+	}
+}
 
 static void OpenD3_LoadBanListIfNeeded( void ) {
-	if ( openD3BanListLoaded || fileSystem == NULL ) {
+	if ( fileSystem == NULL ) {
+		return;
+	}
+	idStr currentRoot;
+	if ( cvarSystem != NULL ) {
+		currentRoot = va( "%s|%s", cvarSystem->GetCVarString( "fs_savepath" ), cvarSystem->GetCVarString( "fs_game" ) );
+	}
+	if ( openD3BanListLoaded && openD3BanListSaveRoot == currentRoot ) {
 		return;
 	}
 	openD3BanListLoaded = true;
+	openD3BanListSaveRoot = currentRoot;
 	openD3BanEntries.Clear();
 	idFile *file = fileSystem->OpenFileRead( "bans.cfg", true );
 	if ( file == NULL ) {
@@ -4923,7 +4943,12 @@ static void OpenD3_LoadBanListIfNeeded( void ) {
 	if ( len > 0 && len < 1024 * 1024 ) {
 		idStr content;
 		content.Fill( ' ', len );
-		file->Read( &content[0], len );
+		const int bytesRead = file->Read( &content[0], len );
+		if ( bytesRead > 0 ) {
+			content.CapLength( bytesRead );
+		} else {
+			content.Clear();
+		}
 		int pos = 0;
 		while ( pos < content.Length() ) {
 			int end = content.Find( '\n', pos );
@@ -4944,13 +4969,8 @@ static void OpenD3_LoadBanListIfNeeded( void ) {
 					entry.guid = line;
 					entry.name = "Player";
 				}
-				entry.guid.StripLeading( ' ' );
-				entry.guid.StripTrailing( ' ' );
-				entry.name.StripLeading( ' ' );
-				entry.name.StripTrailing( ' ' );
-				if ( entry.name.IsEmpty() ) {
-					entry.name = "Player";
-				}
+				OpenD3_SanitizeBanField( entry.guid, NULL );
+				OpenD3_SanitizeBanField( entry.name, "Player" );
 				if ( !entry.guid.IsEmpty() ) {
 					openD3BanEntries.Append( entry );
 				}
@@ -4971,11 +4991,31 @@ static void OpenD3_SaveBanList( void ) {
 		return;
 	}
 	for ( int i = 0; i < openD3BanEntries.Num(); ++i ) {
-		idStr line = va( "%s\t%s\n", openD3BanEntries[i].guid.c_str(), openD3BanEntries[i].name.c_str() );
+		idStr safeGuid = openD3BanEntries[i].guid;
+		idStr safeName = openD3BanEntries[i].name;
+		OpenD3_SanitizeBanField( safeGuid, NULL );
+		OpenD3_SanitizeBanField( safeName, "Player" );
+		if ( safeGuid.IsEmpty() ) {
+			continue;
+		}
+		idStr line = va( "%s\t%s\n", safeGuid.c_str(), safeName.c_str() );
 		file->Write( line.c_str(), line.Length() );
 	}
 	file->Sync();
 	fileSystem->CloseFile( file );
+}
+
+bool OpenD3_IsGuidBanned( const char *guid ) {
+	if ( guid == NULL || guid[0] == '\0' ) {
+		return false;
+	}
+	OpenD3_LoadBanListIfNeeded();
+	for ( int i = 0; i < openD3BanEntries.Num(); ++i ) {
+		if ( !idStr::Icmp( openD3BanEntries[i].guid.c_str(), guid ) ) {
+			return true;
+		}
+	}
+	return false;
 }
 
 void OpenD3_PopulateBanList( idUserInterface *gui ) {
@@ -4983,11 +5023,16 @@ void OpenD3_PopulateBanList( idUserInterface *gui ) {
 	if ( gui == NULL ) {
 		return;
 	}
-	for ( int i = 0; i < openD3BanEntries.Num(); ++i ) {
+	const int count = openD3BanEntries.Num();
+	for ( int i = 0; i < count; ++i ) {
 		gui->SetStateString( va( "sa_banList_item_%d", i ),
 			va( "%d:  %s\t%s", i + 1, openD3BanEntries[i].name.c_str(), openD3BanEntries[i].guid.c_str() ) );
 	}
-	gui->DeleteStateVar( va( "sa_banList_item_%d", openD3BanEntries.Num() ) );
+	const int clearLimit = Max( openD3BanListMaxUiSlots, count + 1 );
+	for ( int i = count; i < clearLimit; ++i ) {
+		gui->DeleteStateVar( va( "sa_banList_item_%d", i ) );
+	}
+	openD3BanListMaxUiSlots = count;
 }
 
 void OpenD3_RemoveGuidFromBanList( const char *guid ) {
@@ -6822,10 +6867,16 @@ void idSessionLocal::StartPlayingRenderDemo( idStr demoName ) {
 
 	// bring up the loading screen manually, since demos won't
 	// call ExecuteMapChange()
+#if defined( OPEND3 )
+	guiLoading = Session_FindFallbackLoadingGui();
+#else
 // jmarshall - quake 4 loading gui
 	guiLoading = uiManager->FindGui( "guis/loading/generic.gui", true, false, true );
 // jmarshall end
-	guiLoading->SetStateString( "demo", common->GetLanguageDict()->GetString( "#str_02087" ) );
+#endif
+	if ( guiLoading != NULL ) {
+		guiLoading->SetStateString( "demo", common->GetLanguageDict()->GetString( "#str_02087" ) );
+	}
 	readDemo = new idDemoFile;
 	if ( !readDemo->OpenForReading( demoName ) ) {
 		common->Printf( "couldn't open %s\n", demoName.c_str() );
@@ -8613,7 +8664,7 @@ idStr idSessionLocal::RetainedPauseShot( const char *mapPath, const char *entity
 		// resolve back to the mapDef so Doom 3's guis/assets/splash/<map> levelshot shows.
 		const int numMaps = declManager->GetNumDecls( DECL_MAPDEF );
 		for ( int i = 0; i < numMaps; ++i ) {
-			const idDeclEntityDef *mapDef = static_cast<const idDeclEntityDef *>( declManager->DeclByIndex( DECL_MAPDEF, i, false ) );
+			const idDeclEntityDef *mapDef = static_cast<const idDeclEntityDef *>( declManager->DeclByIndex( DECL_MAPDEF, i, true ) );
 			if ( mapDef == NULL ) {
 				continue;
 			}
@@ -12062,10 +12113,23 @@ static void Session_UpdateRetainedSubtitles( idUserInterface *gui, int presentat
 	if ( gui == NULL || idStr::Icmp( gui->Name(), "guis/hud/subtitles.rui" ) != 0 ) {
 		return;
 	}
-	const bool enabled = cvarSystem != NULL && cvarSystem->GetCVarBool( "ui_subtitles" );
-	const bool showSpeakers = cvarSystem == NULL || cvarSystem->GetCVarBool( "ui_subtitleSpeakers" );
-	const float scale = cvarSystem != NULL ? idMath::ClampFloat( 1.0f, 2.0f, cvarSystem->GetCVarFloat( "ui_subtitleScale" ) ) : 1.0f;
-	const float background = cvarSystem != NULL ? idMath::ClampFloat( 0.0f, 1.0f, cvarSystem->GetCVarFloat( "ui_subtitleBackground" ) ) : 0.6f;
+	static idCVar *uiSubtitlesCvar = NULL;
+	static idCVar *uiSubtitleSpeakersCvar = NULL;
+	static idCVar *uiSubtitleScaleCvar = NULL;
+	static idCVar *uiSubtitleBackgroundCvar = NULL;
+	if ( cvarSystem != NULL && uiSubtitlesCvar == NULL ) {
+		uiSubtitlesCvar = cvarSystem->Find( "ui_subtitles" );
+		uiSubtitleSpeakersCvar = cvarSystem->Find( "ui_subtitleSpeakers" );
+		uiSubtitleScaleCvar = cvarSystem->Find( "ui_subtitleScale" );
+		uiSubtitleBackgroundCvar = cvarSystem->Find( "ui_subtitleBackground" );
+	}
+	const bool enabled = uiSubtitlesCvar != NULL && uiSubtitlesCvar->GetBool();
+	if ( ( !enabled || menuActive ) && retainedSubCache.initialized && !retainedSubCache.visible ) {
+		return;
+	}
+	const bool showSpeakers = uiSubtitleSpeakersCvar == NULL || uiSubtitleSpeakersCvar->GetBool();
+	const float scale = uiSubtitleScaleCvar != NULL ? idMath::ClampFloat( 1.0f, 2.0f, uiSubtitleScaleCvar->GetFloat() ) : 1.0f;
+	const float background = uiSubtitleBackgroundCvar != NULL ? idMath::ClampFloat( 0.0f, 1.0f, uiSubtitleBackgroundCvar->GetFloat() ) : 0.6f;
 	const float size = 18.0f * scale;
 	const float pitch = static_cast<float>( idMath::FtoiFast( 26.0f * scale + 0.5f ) );
 	const int maxChars = Max( 34, idMath::FtoiFast( 74.0f / scale ) );
@@ -12216,7 +12280,12 @@ void idSessionLocal::Draw() {
 				}
 			}
 		}
-		if ( !RetainedUI_DrawInitialization( common->GetLanguageDict()->GetString( "#str_104350" ) ) ) {
+#if defined( OPEND3 )
+		const char *initStatusKey = "#str_04350";
+#else
+		const char *initStatusKey = "#str_104350";
+#endif
+		if ( !RetainedUI_DrawInitialization( common->GetLanguageDict()->GetString( initStatusKey ) ) ) {
 			Session_DrawFallbackLoadingScreen();
 		}
 		fullConsole = true;
@@ -12351,22 +12420,70 @@ void idSessionLocal::Draw() {
 		if ( !com_skipGameDraw.GetBool() && GetLocalClientNum() >= 0 ) {
 #if defined( OPEND3 )
 			{
+				static idCVar *gStopTimeCvar = NULL;
+				static idCVar *gInterpolateCvar = NULL;
+				static idCVar *presValidCvar = NULL;
+				static idCVar *presYawCvar = NULL;
+				static idCVar *presPitchCvar = NULL;
+				static float lastPublishedPhase = -1.0f;
+				static int lastPublishedPresValid = -1;
+				static float lastPublishedPresYaw = 0.0f;
+				static float lastPublishedPresPitch = 0.0f;
+				if ( cvarSystem != NULL ) {
+					if ( gStopTimeCvar == NULL ) {
+						gStopTimeCvar = cvarSystem->Find( "g_stopTime" );
+					}
+					if ( gInterpolateCvar == NULL ) {
+						gInterpolateCvar = cvarSystem->Find( "g_interpolate" );
+					}
+					if ( presValidCvar == NULL ) {
+						presValidCvar = cvarSystem->Find( "in_presentationViewValid" );
+						presYawCvar = cvarSystem->Find( "in_presentationViewYaw" );
+						presPitchCvar = cvarSystem->Find( "in_presentationViewPitch" );
+					}
+				}
 				const double ticksPerSec = Sys_ClockTicksPerSecond();
 				const double nowMs = ( ticksPerSec > 0.0 )
 					? ( Sys_GetClockTicks() * 1000.0 / ticksPerSec )
 					: static_cast<double>( Sys_Milliseconds() );
 				const bool frozen = ( guiActive != NULL || readDemo != NULL || com_skipGameDraw.GetBool() ||
-					( cvarSystem != NULL && cvarSystem->GetCVarBool( "g_stopTime" ) ) );
+					( gStopTimeCvar != NULL && gStopTimeCvar->GetBool() ) ||
+					( gInterpolateCvar != NULL && !gInterpolateCvar->GetBool() ) );
 				const float phase = sessionPresentationClock.Phase( latchedTicNumber * USERCMD_MSEC, USERCMD_MSEC, USERCMD_HZ, nowMs, frozen );
-				com_presentationAlpha.SetFloat( phase );
-			}
-			float presYaw = 0.0f;
-			float presPitch = 0.0f;
-			const bool presValid = ( usercmdGen != NULL ) && usercmdGen->GetPresentationViewAngles( presYaw, presPitch );
-			cvarSystem->SetCVarBool( "in_presentationViewValid", presValid );
-			if ( presValid ) {
-				cvarSystem->SetCVarFloat( "in_presentationViewYaw", presYaw );
-				cvarSystem->SetCVarFloat( "in_presentationViewPitch", presPitch );
+				if ( idMath::Fabs( phase - lastPublishedPhase ) > 1e-5f ) {
+					com_presentationAlpha.SetFloat( phase );
+					lastPublishedPhase = phase;
+				}
+				float presYaw = 0.0f;
+				float presPitch = 0.0f;
+				const bool presValid = ( usercmdGen != NULL ) && usercmdGen->GetPresentationViewAngles( presYaw, presPitch );
+				const int presValidInt = presValid ? 1 : 0;
+				if ( presValidInt != lastPublishedPresValid ) {
+					if ( presValidCvar != NULL ) {
+						presValidCvar->SetBool( presValid );
+					} else if ( cvarSystem != NULL ) {
+						cvarSystem->SetCVarBool( "in_presentationViewValid", presValid );
+					}
+					lastPublishedPresValid = presValidInt;
+				}
+				if ( presValid ) {
+					if ( presYaw != lastPublishedPresYaw ) {
+						if ( presYawCvar != NULL ) {
+							presYawCvar->SetFloat( presYaw );
+						} else if ( cvarSystem != NULL ) {
+							cvarSystem->SetCVarFloat( "in_presentationViewYaw", presYaw );
+						}
+						lastPublishedPresYaw = presYaw;
+					}
+					if ( presPitch != lastPublishedPresPitch ) {
+						if ( presPitchCvar != NULL ) {
+							presPitchCvar->SetFloat( presPitch );
+						} else if ( cvarSystem != NULL ) {
+							cvarSystem->SetCVarFloat( "in_presentationViewPitch", presPitch );
+						}
+						lastPublishedPresPitch = presPitch;
+					}
+				}
 			}
 #endif
 			// draw the game view

@@ -329,9 +329,12 @@ struct Common {
 Common* common=&commonObject;
 struct Session { bool saving=false; bool IsLoadingSaveGame() const {return saving;} } sessionObject;
 Session* session=&sessionObject;
+constexpr ID_TIME_T FILE_NOT_FOUND_TIMESTAMP = -1;
+inline bool FS_IsPakMemberContentStamp( ID_TIME_T stamp ) { return stamp < -1; }
 struct FileSystem {
     ID_TIME_T timestamp=1;
     int ReadFile(const char*,void*,ID_TIME_T* stamp) { *stamp=timestamp; return 0; }
+    int ReadFileContentStamp(const char* path,void* buf,ID_TIME_T* stamp) { return ReadFile(path,buf,stamp); }
 } files;
 FileSystem* fileSystem=&files;
 struct idMaterial {

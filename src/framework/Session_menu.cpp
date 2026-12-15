@@ -2217,10 +2217,12 @@ bool idSessionLocal::PublishRetainedPlayerSetup( idUserInterface *gui, bool rebu
 	gui->SetStateString( "setup.force_head_skin", forcedHeadSkin.c_str() );
 	gui->SetStateString( "setup.force_name", forcedIndex >= 0 && forcedBody.Length() ?
 		Session_RetainedPlayerText( retainedSetupNames[ forcedIndex ].c_str(), 256, 1 ).c_str() : "" );
+#if !defined( OPEND3 )
 	const char *tint = cvarSystem->GetCVarString("ui_hitscanTint");
 	gui->SetStateString( "setup.observed_rail", tint );
 	const int rail = idStr::RailTintToRainbowIndex( tint );
 	gui->SetStateInt( "setup.rail", rail );
+#endif
 	gui->SetStateFloat( "setup.rotation", retainedSetupRotation );
 	gui->StateChanged( common->GetPresentationTime() );
 	return true;
@@ -2276,10 +2278,14 @@ void idSessionLocal::HandleRetainedPlayerSetupRequest( idUserInterface *gui, con
 			cvar="g_forceModel"; break;
 		}
 		case PlayerSetupField::Rail: {
+#if defined( OPEND3 )
+			return;
+#else
 			cvar="ui_hitscanTint";
 			const char *railTint = idStr::RainbowRailTint( int(std::get<double>(request.value)) );
 			wanted = railTint ? railTint : "120 1 1";
 			break;
+#endif
 		}
 		case PlayerSetupField::Page: {
 			const bool next=std::get<double>(request.value)>0;
@@ -8628,6 +8634,7 @@ void idSessionLocal::RetainedHomeFrameEvent() {
 	memset( &ev, 0, sizeof( ev ) );
 	ev.evType = SE_NONE;
 	idUserInterface *gui = guiRetainedHome;
+#if !defined( OPEND3 )
 	// Depth (section 13.8): the pointer's place in the view, -1..1 on each
 	// axis, for the title's backdrop layers to lean away from. A deflected
 	// look stick leads while it is held; menu focus moves with the other.
@@ -8647,6 +8654,7 @@ void idSessionLocal::RetainedHomeFrameEvent() {
 		gui->SetStateFloat( "pointer_y", pointerY );
 		gui->StateChanged( common->GetPresentationTime() );
 	}
+#endif
 	const char *cmd = gui->HandleEvent( &ev, common->GetPresentationTime() );
 	if ( cmd && cmd[0] ) {
 		DispatchCommand( gui, cmd );
@@ -13343,6 +13351,7 @@ void idSessionLocal::PrepareRetainedLevel( const char *mapPath, bool multiplayer
 		if ( Session_RetainedMultiplayerEnabled( false ) && guiRetainedEscape == NULL ) {
 			guiRetainedEscape = FindRetainedGui( RETAINED_MP_ESCAPE_GUI, false, false );
 		}
+#if !defined( OPEND3 )
 		if ( Session_RetainedMultiplayerEnabled( true ) && guiRetainedWelcome == NULL ) {
 			guiRetainedWelcome = FindRetainedGui( RETAINED_MP_WELCOME_GUI, false, false );
 		}
@@ -13353,6 +13362,7 @@ void idSessionLocal::PrepareRetainedLevel( const char *mapPath, bool multiplayer
 				cvarSystem->GetCVarBool( "ui_arenaCampaignActive" ) ) {
 			guiRetainedArenaPause = FindRetainedGui( RETAINED_ARENA_PAUSE_GUI, false, false );
 		}
+#endif
 		if ( guiRetainedEscape != NULL ) {
 			guiRetainedEscape->SetStateInt( "card.tab", 0 );
 		}
@@ -13370,9 +13380,11 @@ void idSessionLocal::PrepareRetainedLevel( const char *mapPath, bool multiplayer
 	if ( guiRetainedPause == NULL ) {
 		guiRetainedPause = FindRetainedGui( RETAINED_PAUSE_GUI, false, true );
 	}
+#if !defined( OPEND3 )
 	if ( guiRetainedPauseStrogg == NULL ) {
 		guiRetainedPauseStrogg = FindRetainedGui( RETAINED_PAUSE_STROGG_GUI, false, true );
 	}
+#endif
 	// The pages only the Marine pause reaches, so its SAVE GAME and RESTART
 	// LEVEL never stall their hand-offs on a load, and the restart screen,
 	// which only a level reaches; each loads with the first level that needs
@@ -13387,9 +13399,11 @@ void idSessionLocal::PrepareRetainedLevel( const char *mapPath, bool multiplayer
 		if ( guiRetainedSave == NULL ) {
 			guiRetainedSave = FindRetainedGui( RETAINED_SAVEGAME_GUI, true, false );
 		}
+#if !defined( OPEND3 )
 		if ( guiRetainedRestart == NULL ) {
 			guiRetainedRestart = FindRetainedGui( RETAINED_RESTART_GUI, true, false );
 		}
+#endif
 		if ( guiRetainedRestartMenu == NULL ) {
 			guiRetainedRestartMenu = FindRetainedGui( RETAINED_RESTARTMENU_GUI, true, false );
 		}
@@ -13520,6 +13534,7 @@ void idSessionLocal::PrefetchRetainedLevel() {
 		if ( Session_RetainedMultiplayerEnabled( false ) && guiRetainedEscape == NULL ) {
 			documents.Append( RETAINED_MP_ESCAPE_GUI );
 		}
+#if !defined( OPEND3 )
 		if ( Session_RetainedMultiplayerEnabled( true ) && guiRetainedWelcome == NULL ) {
 			documents.Append( RETAINED_MP_WELCOME_GUI );
 		}
@@ -13530,22 +13545,27 @@ void idSessionLocal::PrefetchRetainedLevel() {
 				cvarSystem->GetCVarBool( "ui_arenaCampaignActive" ) ) {
 			documents.Append( RETAINED_ARENA_PAUSE_GUI );
 		}
+#endif
 	} else if ( Session_RetainedScreensEnabled() ) {
 		if ( guiRetainedPause == NULL ) {
 			documents.Append( RETAINED_PAUSE_GUI );
 		}
+#if !defined( OPEND3 )
 		if ( guiRetainedPauseStrogg == NULL ) {
 			documents.Append( RETAINED_PAUSE_STROGG_GUI );
 		}
+#endif
 		if ( guiRetainedLoad == NULL ) {
 			documents.Append( RETAINED_LOADGAME_GUI );
 		}
 		if ( guiRetainedSave == NULL ) {
 			documents.Append( RETAINED_SAVEGAME_GUI );
 		}
+#if !defined( OPEND3 )
 		if ( guiRetainedRestart == NULL ) {
 			documents.Append( RETAINED_RESTART_GUI );
 		}
+#endif
 		if ( guiRetainedRestartMenu == NULL ) {
 			documents.Append( RETAINED_RESTARTMENU_GUI );
 		}
@@ -14287,7 +14307,21 @@ void idSessionLocal::HandleRetainedMultiplayerRequest( idUserInterface *gui, con
 			UpdateRetainedMultiplayer();
 			return;
 		}
+		if ( !idStr::Icmp( request, "mpTeamRed" ) || !idStr::Icmp( request, "mpTeamBlue" ) ) {
+			const int targetTeam = !idStr::Icmp( request, "mpTeamRed" ) ? 0 : 1;
+			if ( gui->State().GetBool( "mp.teams" ) && gui->State().GetInt( "mp.team", "-1" ) != targetTeam ) {
+				game->HandleGuiCommands( click );
+				HandleGameMenuReturn( game->HandleGuiCommands( "teamtoggle" ) );
+				if ( !Session_IsCoveredGameGui( guiActive ) ) {
+					RetireRetainedMultiplayer( guiActive == NULL && mapSpawned );
+				}
+			}
+			return;
+		}
 		if ( !idStr::Icmp( request, "controlsBind" ) || !idStr::Icmp( request, "controlsClear" ) ) {
+			if ( !idStr::Icmp( request, "controlsClear" ) && gui->State().GetInt( "mp.tab", "0" ) != 3 ) {
+				return;
+			}
 			game->HandleGuiCommands( click );
 			HandleRetainedControlsRequest( gui, request );
 			return;

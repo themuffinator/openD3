@@ -746,83 +746,70 @@ idEvent::Save
 ================
 */
 void idEvent::Save( idSaveGame *savefile ) {
-	char *str;
-	int i, size;
-	idEvent	*event;
-	byte *dataPtr;
-	bool validTrace;
-	const char	*format;
+	auto saveQueue = [&]( idLinkList<idEvent> &queue ) {
+		savefile->WriteInt( queue.Num() );
 
-	savefile->WriteInt( EventQueue.Num() );
-
-	event = EventQueue.Next();
-	while( event != NULL ) {
-		savefile->WriteInt( event->time );
-		savefile->WriteString( event->eventdef->GetName() );
-		savefile->WriteString( event->typeinfo->classname );
-		savefile->WriteObject( event->object );
-		savefile->WriteInt( event->eventdef->GetArgSize() );
-		format = event->eventdef->GetArgFormat();
-		for ( i = 0, size = 0; i < event->eventdef->GetNumArgs(); ++i) {
-			dataPtr = &event->data[ event->eventdef->GetArgOffset( i ) ];
-			switch( format[ i ] ) {
-				case D_EVENT_FLOAT :
-					savefile->WriteFloat( *reinterpret_cast<float *>( dataPtr ) );
-					size += sizeof( float );
-					break;
-				case D_EVENT_INTEGER :
-				case D_EVENT_ENTITY :
-				case D_EVENT_ENTITY_NULL :
-					savefile->WriteInt( *reinterpret_cast<int *>( dataPtr ) );
-					size += sizeof( int );
-					break;
-				case D_EVENT_VECTOR :
-					savefile->WriteVec3( *reinterpret_cast<idVec3 *>( dataPtr ) );
-					size += sizeof( idVec3 );
-					break;
-				case D_EVENT_STRING :
-					// a string argument was not saved at all, and came back as unset memory
-					savefile->WriteString( reinterpret_cast<char *>( dataPtr ) );
-					size += MAX_STRING_LEN;
-					break;
-				case D_EVENT_TRACE :
-					validTrace = *reinterpret_cast<bool *>( dataPtr );
-					savefile->WriteBool( validTrace );
-					size += sizeof( bool );
-					if ( validTrace ) {
-						size += sizeof( trace_t );
-						const trace_t &t = *reinterpret_cast<trace_t *>( dataPtr + sizeof( bool ) );
-						SaveTrace( savefile, t );
-						if ( t.c.material ) {
-							size += MAX_STRING_LEN;
-							str = reinterpret_cast<char *>( dataPtr + sizeof( bool ) + sizeof( trace_t ) );
-							savefile->Write( str, MAX_STRING_LEN );
+		idEvent *event = queue.Next();
+		while( event != NULL ) {
+			savefile->WriteInt( event->time );
+			savefile->WriteString( event->eventdef->GetName() );
+			savefile->WriteString( event->typeinfo->classname );
+			savefile->WriteObject( event->object );
+			savefile->WriteInt( event->eventdef->GetArgSize() );
+			const char *format = event->eventdef->GetArgFormat();
+			int size = 0;
+			for ( int i = 0; i < event->eventdef->GetNumArgs(); ++i ) {
+				byte *dataPtr = &event->data[ event->eventdef->GetArgOffset( i ) ];
+				switch( format[ i ] ) {
+					case D_EVENT_FLOAT :
+						savefile->WriteFloat( *reinterpret_cast<float *>( dataPtr ) );
+						size += sizeof( float );
+						break;
+					case D_EVENT_INTEGER :
+					case D_EVENT_ENTITY :
+					case D_EVENT_ENTITY_NULL :
+						savefile->WriteInt( *reinterpret_cast<int *>( dataPtr ) );
+						size += sizeof( int );
+						break;
+					case D_EVENT_VECTOR :
+						savefile->WriteVec3( *reinterpret_cast<idVec3 *>( dataPtr ) );
+						size += sizeof( idVec3 );
+						break;
+					case D_EVENT_STRING :
+						// a string argument was not saved at all, and came back as unset memory
+						savefile->WriteString( reinterpret_cast<char *>( dataPtr ) );
+						size += MAX_STRING_LEN;
+						break;
+					case D_EVENT_TRACE : {
+						const bool validTrace = *reinterpret_cast<bool *>( dataPtr );
+						savefile->WriteBool( validTrace );
+						size += sizeof( bool );
+						if ( validTrace ) {
+							size += sizeof( trace_t );
+							const trace_t &t = *reinterpret_cast<trace_t *>( dataPtr + sizeof( bool ) );
+							SaveTrace( savefile, t );
+							if ( t.c.material ) {
+								size += MAX_STRING_LEN;
+								char *str = reinterpret_cast<char *>( dataPtr + sizeof( bool ) + sizeof( trace_t ) );
+								savefile->Write( str, MAX_STRING_LEN );
+							}
 						}
+						break;
 					}
-					break;
-				default:
-					break;
+					default:
+						break;
+				}
 			}
+			assert( size == event->eventdef->GetArgSize() );
+			event = event->eventNode.Next();
 		}
-		assert( size == event->eventdef->GetArgSize() );
-		event = event->eventNode.Next();
-	}
+	};
+
+	saveQueue( EventQueue );
 
 #ifdef _D3XP
-	// Save the Fast EventQueue
-	savefile->WriteInt( FastEventQueue.Num() );
-
-	event = FastEventQueue.Next();
-	while( event != NULL ) {
-		savefile->WriteInt( event->time );
-		savefile->WriteString( event->eventdef->GetName() );
-		savefile->WriteString( event->typeinfo->classname );
-		savefile->WriteObject( event->object );
-		savefile->WriteInt( event->eventdef->GetArgSize() );
-		savefile->Write( event->data, event->eventdef->GetArgSize() );
-
-		event = event->eventNode.Next();
-	}
+	// Save the Fast EventQueue using the same typed serializer (no raw pointer bytes)
+	saveQueue( FastEventQueue );
 #endif
 }
 
@@ -832,140 +819,105 @@ idEvent::Restore
 ================
 */
 void idEvent::Restore( idRestoreGame *savefile ) {
-	char    *str;
-	int		num, argsize, i, j, size;
-	idStr	name;
-	byte *dataPtr;
-	idEvent	*event;
-	const char	*format;
+	auto restoreQueue = [&]( idLinkList<idEvent> &queue ) {
+		int num = 0;
+		idStr name;
 
-	savefile->ReadInt( num );
-
-	for ( i = 0; i < num; i++ ) {
-		if ( FreeEvents.IsListEmpty() ) {
-			gameLocal.Error( "idEvent::Restore : No more free events" );
+		savefile->ReadInt( num );
+		if ( num < 0 || num > MAX_EVENTS ) {
+			savefile->Error( "idEvent::Restore: invalid event count %d", num );
 		}
 
-		event = FreeEvents.Next();
-		event->eventNode.Remove();
-		event->eventNode.AddToEnd( EventQueue );
-
-		savefile->ReadInt( event->time );
-
-		// read the event name
-		savefile->ReadString( name );
-		event->eventdef = idEventDef::FindEvent( name );
-		if ( !event->eventdef ) {
-			savefile->Error( "idEvent::Restore: unknown event '%s'", name.c_str() );
-		}
-
-		// read the classtype
-		savefile->ReadString( name );
-		event->typeinfo = idClass::GetClass( name );
-		if ( !event->typeinfo ) {
-			savefile->Error( "idEvent::Restore: unknown class '%s' on event '%s'", name.c_str(), event->eventdef->GetName() );
-		}
-
-		savefile->ReadObject( event->object );
-
-		// read the args
-		savefile->ReadInt( argsize );
-		if ( argsize != event->eventdef->GetArgSize() ) {
-			savefile->Error( "idEvent::Restore: arg size (%d) doesn't match saved arg size(%d) on event '%s'", event->eventdef->GetArgSize(), argsize, event->eventdef->GetName() );
-		}
-		if ( argsize ) {
-			event->data = eventDataAllocator.Alloc( argsize );
-			format = event->eventdef->GetArgFormat();
-			assert( format );
-			for ( j = 0, size = 0; j < event->eventdef->GetNumArgs(); ++j) {
-				dataPtr = &event->data[ event->eventdef->GetArgOffset( j ) ];
-				switch( format[ j ] ) {
-					case D_EVENT_FLOAT :
-						savefile->ReadFloat( *reinterpret_cast<float *>( dataPtr ) );
-						size += sizeof( float );
-						break;
-					case D_EVENT_INTEGER :
-					case D_EVENT_ENTITY :
-					case D_EVENT_ENTITY_NULL :
-						savefile->ReadInt( *reinterpret_cast<int *>( dataPtr ) );
-						size += sizeof( int );
-						break;
-					case D_EVENT_VECTOR :
-						savefile->ReadVec3( *reinterpret_cast<idVec3 *>( dataPtr ) );
-						size += sizeof( idVec3 );
-						break;
-					case D_EVENT_STRING :
-						savefile->ReadString( name );
-						idStr::Copynz( reinterpret_cast<char *>( dataPtr ), name, MAX_STRING_LEN );
-						size += MAX_STRING_LEN;
-						break;
-					case D_EVENT_TRACE :
-						savefile->ReadBool( *reinterpret_cast<bool *>( dataPtr ) );
-						size += sizeof( bool );
-						if ( *reinterpret_cast<bool *>( dataPtr ) ) {
-							size += sizeof( trace_t );
-							trace_t &t = *reinterpret_cast<trace_t *>( dataPtr + sizeof( bool ) );
-							RestoreTrace( savefile,  t) ;
-							if ( t.c.material ) {
-								size += MAX_STRING_LEN;
-								str = reinterpret_cast<char *>( dataPtr + sizeof( bool ) + sizeof( trace_t ) );
-								savefile->Read( str, MAX_STRING_LEN );
-							}
-						}
-						break;
-					default:
-						break;
-				}
+		for ( int i = 0; i < num; i++ ) {
+			if ( FreeEvents.IsListEmpty() ) {
+				gameLocal.Error( "idEvent::Restore : No more free events" );
 			}
-			assert( size == event->eventdef->GetArgSize() );
-		} else {
-			event->data = NULL;
+
+			idEvent *event = FreeEvents.Next();
+			event->eventNode.Remove();
+			event->eventNode.AddToEnd( queue );
+
+			savefile->ReadInt( event->time );
+
+			// read the event name
+			savefile->ReadString( name );
+			event->eventdef = idEventDef::FindEvent( name );
+			if ( !event->eventdef ) {
+				savefile->Error( "idEvent::Restore: unknown event '%s'", name.c_str() );
+			}
+
+			// read the classtype
+			savefile->ReadString( name );
+			event->typeinfo = idClass::GetClass( name );
+			if ( !event->typeinfo ) {
+				savefile->Error( "idEvent::Restore: unknown class '%s' on event '%s'", name.c_str(), event->eventdef->GetName() );
+			}
+
+			savefile->ReadObject( event->object );
+
+			// read the args
+			int argsize = 0;
+			savefile->ReadInt( argsize );
+			if ( argsize != event->eventdef->GetArgSize() ) {
+				savefile->Error( "idEvent::Restore: arg size (%d) doesn't match saved arg size(%d) on event '%s'", event->eventdef->GetArgSize(), argsize, event->eventdef->GetName() );
+			}
+			if ( argsize ) {
+				event->data = eventDataAllocator.Alloc( argsize );
+				const char *format = event->eventdef->GetArgFormat();
+				assert( format );
+				int size = 0;
+				for ( int j = 0; j < event->eventdef->GetNumArgs(); ++j ) {
+					byte *dataPtr = &event->data[ event->eventdef->GetArgOffset( j ) ];
+					switch( format[ j ] ) {
+						case D_EVENT_FLOAT :
+							savefile->ReadFloat( *reinterpret_cast<float *>( dataPtr ) );
+							size += sizeof( float );
+							break;
+						case D_EVENT_INTEGER :
+						case D_EVENT_ENTITY :
+						case D_EVENT_ENTITY_NULL :
+							savefile->ReadInt( *reinterpret_cast<int *>( dataPtr ) );
+							size += sizeof( int );
+							break;
+						case D_EVENT_VECTOR :
+							savefile->ReadVec3( *reinterpret_cast<idVec3 *>( dataPtr ) );
+							size += sizeof( idVec3 );
+							break;
+						case D_EVENT_STRING :
+							savefile->ReadString( name );
+							idStr::Copynz( reinterpret_cast<char *>( dataPtr ), name, MAX_STRING_LEN );
+							size += MAX_STRING_LEN;
+							break;
+						case D_EVENT_TRACE :
+							savefile->ReadBool( *reinterpret_cast<bool *>( dataPtr ) );
+							size += sizeof( bool );
+							if ( *reinterpret_cast<bool *>( dataPtr ) ) {
+								size += sizeof( trace_t );
+								trace_t &t = *reinterpret_cast<trace_t *>( dataPtr + sizeof( bool ) );
+								RestoreTrace( savefile, t );
+								if ( t.c.material ) {
+									size += MAX_STRING_LEN;
+									char *str = reinterpret_cast<char *>( dataPtr + sizeof( bool ) + sizeof( trace_t ) );
+									savefile->Read( str, MAX_STRING_LEN );
+								}
+							}
+							break;
+						default:
+							break;
+					}
+				}
+				assert( size == event->eventdef->GetArgSize() );
+			} else {
+				event->data = NULL;
+			}
 		}
-	}
+	};
+
+	restoreQueue( EventQueue );
 
 #ifdef _D3XP
-	// Restore the Fast EventQueue
-	savefile->ReadInt( num );
-
-	for ( i = 0; i < num; i++ ) {
-		if ( FreeEvents.IsListEmpty() ) {
-			gameLocal.Error( "idEvent::Restore : No more free events" );
-		}
-
-		event = FreeEvents.Next();
-		event->eventNode.Remove();
-		event->eventNode.AddToEnd( FastEventQueue );
-
-		savefile->ReadInt( event->time );
-
-		// read the event name
-		savefile->ReadString( name );
-		event->eventdef = idEventDef::FindEvent( name );
-		if ( !event->eventdef ) {
-			savefile->Error( "idEvent::Restore: unknown event '%s'", name.c_str() );
-		}
-
-		// read the classtype
-		savefile->ReadString( name );
-		event->typeinfo = idClass::GetClass( name );
-		if ( !event->typeinfo ) {
-			savefile->Error( "idEvent::Restore: unknown class '%s' on event '%s'", name.c_str(), event->eventdef->GetName() );
-		}
-
-		savefile->ReadObject( event->object );
-
-		// read the args
-		savefile->ReadInt( argsize );
-		if ( argsize != event->eventdef->GetArgSize() ) {
-			savefile->Error( "idEvent::Restore: arg size (%d) doesn't match saved arg size(%d) on event '%s'", event->eventdef->GetArgSize(), argsize, event->eventdef->GetName() );
-		}
-		if ( argsize ) {
-			event->data = eventDataAllocator.Alloc( argsize );
-			savefile->Read( event->data, argsize );
-		} else {
-			event->data = NULL;
-		}
-	}
+	// Restore the Fast EventQueue using the same typed serializer
+	restoreQueue( FastEventQueue );
 #endif
 }
 

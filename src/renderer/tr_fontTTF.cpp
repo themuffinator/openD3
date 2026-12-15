@@ -467,15 +467,13 @@ static void R_TTFGenerateAtlasImage( idImage *image ) {
 
 		// GUI blending expects white RGB with glyph coverage in alpha.
 		const int texels = atlas.coverage.Num();
-		byte *rgba = (byte *)Mem_Alloc( texels * 4 );
+		uint32_t *rgba32 = static_cast<uint32_t *>( Mem_Alloc( texels * sizeof( uint32_t ) ) );
+		const byte *coverage = atlas.coverage.Ptr();
 		for ( int j = 0; j < texels; j++ ) {
-			rgba[j * 4 + 0] = 255;
-			rgba[j * 4 + 1] = 255;
-			rgba[j * 4 + 2] = 255;
-			rgba[j * 4 + 3] = atlas.coverage[j];
+			rgba32[j] = static_cast<uint32_t>( LittleLong( static_cast<int>( 0x00FFFFFFu | ( static_cast<uint32_t>( coverage[j] ) << 24 ) ) ) );
 		}
-		image->SubImageUpload( 0, 0, 0, 0, atlas.width, atlas.height, rgba );
-		Mem_Free( rgba );
+		image->SubImageUpload( 0, 0, 0, 0, atlas.width, atlas.height, reinterpret_cast<const byte *>( rgba32 ) );
+		Mem_Free( rgba32 );
 		return;
 	}
 	common->Error( "TTF font: no retained atlas for %s", image->GetName() );
@@ -525,9 +523,27 @@ read, so the blocks run at once. The caller merges results in index order.
 template< typename body_t >
 static void R_TTFForEachGlyphBlock( int count, body_t &&body ) {
 	static const int blockGlyphs = 32;
+	if ( count < blockGlyphs * 4 ) {
+		body( 0, count );
+		return;
+	}
+	if ( common != NULL && common->GetParallelWorkerCount() > 0 ) {
+		const int numBlocks = ( count + blockGlyphs - 1 ) / blockGlyphs;
+		struct glyphBlockJob_t {
+			int count;
+			body_t *body;
+		};
+		glyphBlockJob_t job{ count, &body };
+		common->RunParallelFor( numBlocks, []( int blockIndex, void *userData ) {
+			glyphBlockJob_t *j = static_cast<glyphBlockJob_t *>( userData );
+			const int first = blockIndex * blockGlyphs;
+			const int last = Min( j->count, first + blockGlyphs );
+			( *j->body )( first, last );
+		}, &job, 1, false );
+		return;
+	}
 	const unsigned int hardware = std::thread::hardware_concurrency();
-	const int workers = count >= blockGlyphs * 4
-		? idMath::ClampInt( 0, 7, hardware > 1 ? static_cast<int>( hardware ) - 1 : 0 ) : 0;
+	const int workers = idMath::ClampInt( 0, 7, hardware > 1 ? static_cast<int>( hardware ) - 1 : 0 );
 	if ( workers == 0 ) {
 		body( 0, count );
 		return;
@@ -801,6 +817,14 @@ static bool R_TTFPackAtlas( idTrueTypeFont &face, const char *fontName, int poin
 	// rasterising, and pull this slot's scale back until it fits the cap. The
 	// clamp only ever engages above 1440p, where 3x is already well past the
 	// point of visible return.
+	struct glyphLookup_t {
+		int glyphIndex;
+		int advance;
+		bool valid;
+	};
+	idList<glyphLookup_t> lookups;
+	lookups.SetNum( count );
+
 	float slotUpscale = requestedUpscale;
 	{
 		double requiredArea = 0.0;
@@ -808,7 +832,11 @@ static bool R_TTFPackAtlas( idTrueTypeFont &face, const char *fontName, int poin
 		for ( int i = 0; i < count; i++ ) {
 			ttGlyphMetrics_t metrics;
 			const int glyphIndex = face.GlyphForCodepoint( (int)codePoints[i] );
-			if ( glyphIndex == 0 || !face.GetGlyphMetrics( glyphIndex, metrics ) ) {
+			const bool hasMetrics = face.GetGlyphMetrics( glyphIndex, metrics );
+			lookups[i].glyphIndex = glyphIndex;
+			lookups[i].advance = hasMetrics ? metrics.advance : 0;
+			lookups[i].valid = hasMetrics;
+			if ( glyphIndex == 0 || !hasMetrics ) {
 				continue;
 			}
 			if ( metrics.xMax <= metrics.xMin || metrics.yMax <= metrics.yMin ) {
@@ -854,21 +882,19 @@ static bool R_TTFPackAtlas( idTrueTypeFont &face, const char *fontName, int poin
 	R_TTFForEachGlyphBlock( count, [&]( int first, int last ) {
 		for ( int i = first; i < last; i++ ) {
 			const int codepoint = (int)codePoints[i];
-			const int glyphIndex = face.GlyphForCodepoint( codepoint );
-
-			ttGlyphMetrics_t metrics;
-			if ( !face.GetGlyphMetrics( glyphIndex, metrics ) ) {
+			const glyphLookup_t &lookup = lookups[i];
+			if ( !lookup.valid ) {
 				continue;
 			}
-			rasters[i].advance = metrics.advance;
+			rasters[i].advance = lookup.advance;
 			rasters[i].valid = true;
-			rasters[i].covered = ( glyphIndex != 0 );
+			rasters[i].covered = ( lookup.glyphIndex != 0 );
 
-			if ( glyphIndex == 0 && codepoint != 0 ) {
+			if ( lookup.glyphIndex == 0 && codepoint != 0 ) {
 				// Not covered by this face; leave a blank slot but keep the advance.
 				continue;
 			}
-			rasterized[i] = face.RasterizeGlyph( glyphIndex, scale, rasters[i].bitmap, verticalScale ) ? 1 : 0;
+			rasterized[i] = face.RasterizeGlyph( lookup.glyphIndex, scale, rasters[i].bitmap, verticalScale ) ? 1 : 0;
 		}
 	} );
 
@@ -1413,6 +1439,7 @@ static void R_TTFFitSlotsToRetail( const idTrueTypeFont &face, const char *fontN
 	const int maxReferences = 64;
 	int codes[maxReferences];
 	float faceTops[maxReferences];
+	int faceAdvances[maxReferences];
 	int referenceCount = 0;
 	for ( int code = '0'; code <= 'z' && referenceCount < maxReferences; code++ ) {
 		if ( !idStr::CharIsAlpha( code ) && !idStr::CharIsNumeric( code ) ) {
@@ -1430,6 +1457,7 @@ static void R_TTFFitSlotsToRetail( const idTrueTypeFont &face, const char *fontN
 		}
 		codes[referenceCount] = code;
 		faceTops[referenceCount] = top;
+		faceAdvances[referenceCount] = metrics.advance;
 		referenceCount++;
 	}
 
@@ -1485,13 +1513,11 @@ static void R_TTFFitSlotsToRetail( const idTrueTypeFont &face, const char *fontN
 		// offset, so a Cyrillic word is spaced like the Latin one beside it.
 		sampleCount = 0;
 		for ( int r = 0; r < referenceCount; r++ ) {
-			ttGlyphMetrics_t metrics;
-			const int glyphIndex = face.GlyphForCodepoint( codes[r] );
-			if ( glyphIndex == 0 || !face.GetGlyphMetrics( glyphIndex, metrics ) || metrics.advance <= 0 ) {
+			if ( faceAdvances[r] <= 0 ) {
 				continue;
 			}
 			if ( retail[i].advance[codes[r]] > 0.0f ) {
-				samples[sampleCount++] = retail[i].advance[codes[r]] - metrics.advance * pointSize / (float)face.UnitsPerEm();
+				samples[sampleCount++] = retail[i].advance[codes[r]] - faceAdvances[r] * pointSize / (float)face.UnitsPerEm();
 			}
 		}
 		float advanceOffset = ( sampleCount >= 8 ) ? R_TTFMedian( samples, sampleCount ) : 0.0f;

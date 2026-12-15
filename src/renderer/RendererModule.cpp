@@ -41,13 +41,12 @@ static const rendererModuleApi_t rm_platformDefaultApi = RENDER_MODULE_API_VULKA
 #define OPEND3_DEFAULT_RENDER_API	"gles"
 static const rendererModuleApi_t rm_platformDefaultApi = RENDER_MODULE_API_GLES;
 #else
-// openD3: retail Prey interaction stages are ARB programs that only the
-// OpenGL ARB2 path executes; Vulkan fails them closed. "best" therefore means
-// OpenGL on desktop until Vulkan parity lands (docs/dev/prey-rebase/plan.md, D2).
+// openD3: default "best" selects OpenGL on desktop (matching Doom 3's stock
+// interaction and ARB shader path; Vulkan can be chosen explicitly with vulkan).
 #define OPEND3_DEFAULT_RENDER_API	"best"
 static const rendererModuleApi_t rm_platformDefaultApi = RENDER_MODULE_API_GL;
 #endif
-idCVar r_renderApi( "r_renderApi", OPEND3_DEFAULT_RENDER_API, CVAR_RENDERER | CVAR_ARCHIVE, "rendering API: best = OpenGL on desktop (Prey's ARB interaction stages), OpenGL ES on Android; gl = OpenGL; vulkan = Vulkan module; gl-module = OpenGL module alias; gles = OpenGL ES module. Changes take effect on engine restart.", r_renderApiArgs, idCmdSystem::ArgCompletion_String<r_renderApiArgs> );
+idCVar r_renderApi( "r_renderApi", OPEND3_DEFAULT_RENDER_API, CVAR_RENDERER | CVAR_ARCHIVE, "rendering API: best = OpenGL on desktop, OpenGL ES on Android; gl = OpenGL; vulkan = Vulkan module; gl-module = OpenGL module alias; gles = OpenGL ES module. Changes take effect on engine restart.", r_renderApiArgs, idCmdSystem::ArgCompletion_String<r_renderApiArgs> );
 idCVar r_renderDevice("r_renderDevice","auto",CVAR_RENDERER | CVAR_ARCHIVE,
 	"rendering GPU: auto prefers compatible high-performance hardware; otherwise a Vulkan device UUID (32 lowercase hex digits). Explicit GPU selection requires Vulkan and engine restart; r_vkDevice is a temporary diagnostic override.");
 idCVar r_actualRenderApi( "r_actualRenderApi", "UNINITIALIZED", CVAR_RENDERER | CVAR_ROM, "rendering API actually active after request/fallback selection" );

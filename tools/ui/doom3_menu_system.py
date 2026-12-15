@@ -23,8 +23,8 @@ from pathlib import Path
 
 import system_display_catalog
 from doom3_menu_kit import (
-    FACE_BANK, FACE_DEFAULT, FULL, NO_POINTER, U, Document, absolute, box, colour, dialog, group, keyword, label,
-    length, number, path, rgb, solid, stroke, token, typeface, vector, walk,
+    FACE_BANK, FACE_DEFAULT, FULL, NO_POINTER, U, Document, add_tab_cycle_events, absolute, box, colour, dialog, group,
+    keyword, label, length, number, path, rgb, solid, stroke, token, typeface, vector, walk,
 )
 from doom3_menu_options import BRIDGE, FLAIRS, apply_bar, row_label, row_plate, slider_row, value_states
 from doom3_menu_pages import PLACEHOLDER, WHOLE, page_frame, page_shell, title_and_rule
@@ -61,14 +61,15 @@ QUALITIES = (
     ("low", "#str_02149"),
     ("performance", "#str_02148"),
     ("balanced", "#str_02147"),
-    ("enhanced", "#str_229977"),
+    ("enhanced", "#str_232028"),
     ("ultra", "#str_04078"),
 )
-# Keep Doom 3's four named stock qualities plus Enhanced/Quality for step cycling.
+# Five-tier quality ladder matching QUALITIES and presetcheck.rui.
 PRESET_STEPS = (
     ("low", "#str_02149"),
     ("performance", "#str_02148"),
     ("balanced", "#str_02147"),
+    ("enhanced", "#str_232028"),
     ("ultra", "#str_04078"),
 )
 
@@ -374,13 +375,15 @@ def system_document() -> dict:
     doc.bind("system_renderer-other.text", "system_renderer-other", "text", api)
 
     # Window Mode (Windowed / Borderless / Fullscreen / Exclusive)
+    # Fullscreen takes precedence over borderless when fullscreenDesktop is off,
+    # ensuring no (fs && bdl && !fsd) combination renders blank.
     fs = st("settings.draft.r_fullscreen")
     fsd = st("settings.draft.r_fullscreenDesktop")
     bdl = st("settings.draft.r_borderless")
     is_win = both(no(fs), no(bdl))
     is_bdl = both(no(fs), bdl)
     is_fs_desk = both(fs, fsd)
-    is_fs_excl = both(fs, no(bdl), no(fsd))
+    is_fs_excl = both(fs, no(fsd))
     win_chain = [
         {"op": "if", "condition": is_win, "then": [edit(doc, "wmBdl", {"r_fullscreen": False, "r_borderless": True, "r_fullscreenDesktop": False})],
          "else": [{"op": "if", "condition": is_bdl, "then": [edit(doc, "wmFsDesk", {"r_fullscreen": True, "r_borderless": False, "r_fullscreenDesktop": True})],
@@ -668,8 +671,10 @@ def system_document() -> dict:
                                                                       {"op": "action", "action": "soundForward"}],
              "else": [{"op": "action", "action": "cancel"}, {"op": "call", "event": "pageClose"}]}]}]}]
 
+    add_tab_cycle_events(doc, "system.tab", [(idx, f"systemTab{idx}") for idx in range(5)],
+                         guard=both(no(st("settings.confirmationVisible")), no(st("page.discardVisible"))))
     document = page_frame(doc, page_shell(doc, SYSTEM_PLATE, BRIDGE, FLAIRS), content, bar, [confirm, discard], on_canvas=True,
-                          content_box=(165, 30, 456, 370), back="dismiss")
+                          content_box=(165, 30, 456, 370), back="dismiss", initial_focus="system_tab_0")
     document["events"]["onActivate"] = [{"op": "action", "action": "begin"}, {"op": "setState", "values": {"page.discardVisible": False}},
                                         *document["events"]["onActivate"]]
     doc.state["page.ingame"] = {"type": "boolean", "initial": False}

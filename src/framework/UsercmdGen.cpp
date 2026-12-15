@@ -1795,6 +1795,9 @@ void idUsercmdGenLocal::Clear( void ) {
 	memset( retainedDirectBlocked, false, sizeof( retainedDirectBlocked ) );
 	memset( retainedAxisBlocked, false, sizeof( retainedAxisBlocked ) );
 	memset( keyAction, 0, sizeof( keyAction ) );
+#if defined( OPEND3 )
+	idKeyInput::ClearDeferredContextTap();
+#endif
 	toggled_zoom.Clear();
 
 	inhibitCommands = false;
@@ -1892,6 +1895,18 @@ void idUsercmdGenLocal::Key( int keyNum, bool down ) {
 	// action the press began, never the button's other meaning.
 	int action = down ? idKeyInput::GetUsercmdAction( keyNum ) : keyAction[ keyNum ];
 	keyAction[ keyNum ] = down ? action : 0;
+#if defined( OPEND3 )
+	if ( !down && action == 0 ) {
+		const int tapAction = idKeyInput::ConsumeDeferredContextTapAction( keyNum );
+		if ( tapAction >= UB_IMPULSE0 && tapAction <= UB_IMPULSE127 ) {
+			if ( !Inhibited() ) {
+				cmd.impulse = tapAction - UB_IMPULSE0;
+				cmd.flags ^= UCF_IMPULSE_SEQUENCE;
+			}
+			return;
+		}
+	}
+#endif
 	if ( action < 0 || action >= UB_MAX_BUTTONS ) {
 		return;
 	}

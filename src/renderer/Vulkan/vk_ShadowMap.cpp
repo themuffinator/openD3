@@ -4083,6 +4083,50 @@ static int VK_ShadowMap_ClaimScratchPointCube( const int targetSize ) {
 			chosen = retiredSlot;
 		}
 	}
+#if defined( OPEND3 )
+	// OPEND3: mirror the non-adaptive growth path past scratchLimit for dense
+	// Doom 3 point-light rooms (e.g. alphalabs3) when VRAM budget allows.
+	if ( chosen < 0 && scratchLimit < VK_SHADOW_MAX_POINT_CUBES ) {
+		int extraSameSize = -1;
+		int extraEmpty = -1;
+		int extraRetired = -1;
+		for ( int i = scratchLimit ; i < VK_SHADOW_MAX_POINT_CUBES ; i++ ) {
+			if ( vkShadow.pointCubeClaimed[ i ] ) {
+				continue;
+			}
+			const vkPointShadowCube_t &cube = vkShadow.pointCubes[ i ];
+			if ( cube.image != VK_NULL_HANDLE && cube.faceSize == wantedSize ) {
+				extraSameSize = i;
+				break;
+			}
+			if ( cube.image == VK_NULL_HANDLE ) {
+				if ( extraEmpty < 0 ) {
+					extraEmpty = i;
+				}
+			} else {
+				const unsigned int serialAge = vkShadow.frameSerial - cube.lastUsedSerial;
+				if ( serialAge > static_cast<unsigned int>( VK_FRAMES_IN_FLIGHT ) && extraRetired < 0 ) {
+					extraRetired = i;
+				}
+			}
+		}
+		if ( extraSameSize >= 0 ) {
+			chosen = extraSameSize;
+		} else if ( extraEmpty >= 0
+				&& VK_Image_DeviceLocalFits( static_cast<VkDeviceSize>( wantedBytes ),
+					VK_SHADOW_SCRATCH_GROWTH_BUDGET_FRACTION ) ) {
+			chosen = extraEmpty;
+		} else if ( extraRetired >= 0 ) {
+			const double existingBytes = VK_ShadowMap_CubeBytes( vkShadow.pointCubes[ extraRetired ] );
+			const VkDeviceSize growthBytes = wantedBytes > existingBytes
+				? static_cast<VkDeviceSize>( wantedBytes - existingBytes ) : 0;
+			if ( growthBytes == 0
+					|| VK_Image_DeviceLocalFits( growthBytes, VK_SHADOW_SCRATCH_GROWTH_BUDGET_FRACTION ) ) {
+				chosen = extraRetired;
+			}
+		}
+	}
+#endif
 	if ( chosen < 0 || !VK_ShadowMap_EnsurePointCube( chosen, wantedSize ) ) {
 		return -1;
 	}

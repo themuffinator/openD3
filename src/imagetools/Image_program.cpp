@@ -244,35 +244,34 @@ static void R_AddNormalMaps(byte* data1, int width1, int height1, byte* data2, i
 	}
 
 	// add the normal change from the second and renormalize
+	const float inv127 = 1.0f / 127.0f;
 	for (i = 0; i < height1; i++) {
 		for (j = 0; j < width1; j++) {
 			byte* d1, * d2;
 			idVec3	n;
-			float   len;
 
 			d1 = data1 + (i * width1 + j) * 4;
 			d2 = data2 + (i * width1 + j) * 4;
 
-			n[0] = (d1[0] - 128) / 127.0;
-			n[1] = (d1[1] - 128) / 127.0;
-			n[2] = (d1[2] - 128) / 127.0;
+			n[0] = (d1[0] - 128) * inv127;
+			n[1] = (d1[1] - 128) * inv127;
+			n[2] = (d1[2] - 128) * inv127;
 
 			// There are some normal maps that blend to 0,0,0 at the edges
 			// this screws up compression, so we try to correct that here by instead fading it to 0,0,1
-			len = n.LengthFast();
-			if (len < 1.0f) {
+			if (n.LengthSqr() < 1.0f) {
 // jmarshall - prevent negative values going into the square root.
-				n[2] = idMath::Sqrt(idMath::ClampFloat(0.0f, 1.0f, 1.0 - (n[0] * n[0]) - (n[1] * n[1])));
+				n[2] = idMath::Sqrt(idMath::ClampFloat(0.0f, 1.0f, 1.0f - (n[0] * n[0]) - (n[1] * n[1])));
 // jmarshall end
 			}
 
-			n[0] += (d2[0] - 128) / 127.0;
-			n[1] += (d2[1] - 128) / 127.0;
+			n[0] += (d2[0] - 128) * inv127;
+			n[1] += (d2[1] - 128) * inv127;
 			n.Normalize();
 
-			d1[0] = (byte)(n[0] * 127 + 128);
-			d1[1] = (byte)(n[1] * 127 + 128);
-			d1[2] = (byte)(n[2] * 127 + 128);
+			d1[0] = (byte)(n[0] * 127.0f + 128.0f);
+			d1[1] = (byte)(n[1] * 127.0f + 128.0f);
+			d1[2] = (byte)(n[2] * 127.0f + 128.0f);
 			d1[3] = 255;
 		}
 	}

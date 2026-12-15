@@ -287,13 +287,14 @@ def space(rng: random.Random) -> list:
         x, y = x + rng.uniform(-6, 6), y + rng.uniform(-6, 6)
         box = [(x - reach, y - reach), (x + reach, y - reach), (x + reach, y + reach), (x - reach, y + reach)]
         paint = glow((x, y), reach, [(0, rgb(CLOUD, alpha * 0.5)), (0.45, rgb(CLOUD, alpha * 0.28)), (1, rgb(CLOUD, 0))])
-        nodes.append(piece(f"init-cloud-{index}", [poly_path("cloud", [box], fill=paint)], pad=0))
+        # Outer box boundary already fades to alpha 0, so per-pixel AA slicing is invisible.
+        nodes.append(piece(f"init-cloud-{index}", [poly_path("cloud", [box], fill=paint, smooth=False)], pad=0))
     gaps = [(40, 330, 85, 0.60), (585, 262, 80, 0.7), (470, 125, 55, 0.5), (640, 330, 75, 0.6), (-150, 90, 110, 0.45), (520, 380, 60, 0.45),
             (930, 300, 120, 0.40), (-330, 360, 120, 0.40)]
     for index, (x, y, reach, alpha) in enumerate(gaps):
         box = [(x - reach, y - reach), (x + reach, y - reach), (x + reach, y + reach), (x - reach, y + reach)]
         paint = glow((x, y), reach, [(0, [0, 0, 0, alpha]), (0.5, [0, 0, 0, alpha * 0.6]), (1, [0, 0, 0, 0])])
-        nodes.append(piece(f"init-gap-{index}", [poly_path("gap", [box], fill=paint)], pad=0))
+        nodes.append(piece(f"init-gap-{index}", [poly_path("gap", [box], fill=paint, smooth=False)], pad=0))
 
     def strip(ident: str, top: float, bottom: float, alpha: float, tint: str = "#5A7480") -> dict:
         edge = min(5.0, (bottom - top) * 0.4)
@@ -301,7 +302,7 @@ def space(rng: random.Random) -> list:
         shape = [(FIELD_LEFT, top), (FIELD_RIGHT, top), (FIELD_RIGHT, bottom), (FIELD_LEFT, bottom)]
         paint = ramp((0, top), (0, bottom), [(0, rgb(tint, 0)), (round(edge / span, 3), rgb(tint, alpha)),
                                              (round(1 - edge / span, 3), rgb(tint, alpha)), (1, rgb(tint, 0))])
-        return poly_path(ident, [shape], fill=paint)
+        return poly_path(ident, [shape], fill=paint, smooth=False)
 
     def glint(ident: str, y: float, alpha: float) -> dict:
         shape = [(FIELD_LEFT, y), (FIELD_RIGHT, y), (FIELD_RIGHT, y + 0.9), (FIELD_LEFT, y + 0.9)]
@@ -310,7 +311,7 @@ def space(rng: random.Random) -> list:
             stops.append((round((x - FIELD_LEFT) / FIELD_W, 4), rgb("#7FD0E4", round(alpha * rng.choice((0, 0.3, 0.7, 1.0)), 3))))
             x += rng.uniform(60, 200)
         stops.append((1, rgb("#7FD0E4", 0)))
-        return poly_path(ident, [shape], fill=ramp((FIELD_LEFT, 0), (FIELD_RIGHT, 0), stops), blend="additive")
+        return poly_path(ident, [shape], fill=ramp((FIELD_LEFT, 0), (FIELD_RIGHT, 0), stops), blend="additive", smooth=False)
 
     nodes.append(piece("init-strips", [strip("s0", 91, 108, 0.16), strip("s1", 245, 252, 0.10), strip("s2", 363, 401, 0.11),
                                        strip("s3", 176, 205, 0.06, CLOUD)],
@@ -338,7 +339,7 @@ def stars(doc: Document, rng: random.Random) -> list:
         alpha = rng.choice((0.35, 0.35, 0.6, 0.6, 0.95))
         by_paint.setdefault((tint, alpha), []).append([(x, y), (x + size, y), (x + size, y + size), (x, y + size)])
     bounds = (FIELD_LEFT, FIELD_TOP, FIELD_LEFT + STAR_TILE, FIELD_BOTTOM)
-    paths = [poly_path(f"s{n}", shapes, fill=flat(rgb(tint, alpha))) for n, ((tint, alpha), shapes) in enumerate(sorted(by_paint.items()))]
+    paths = [poly_path(f"s{n}", shapes, fill=flat(rgb(tint, alpha)), smooth=False) for n, ((tint, alpha), shapes) in enumerate(sorted(by_paint.items()))]
     piece("init-stars", paths, bounds=bounds, doc=doc, symbol="init-stars")
     flips = ((1, 1), (-1, 1), (1, -1), (-1, -1), (-1, 1))
     return [placed(f"init-stars-{tile}", "init-stars", bounds, dx=tile * STAR_TILE, transform=transform(sx=sx, sy=sy))
@@ -371,7 +372,7 @@ def planet(doc: Document) -> list:
     centre = U * size / 2
     model["mask"] = {"paths": [{"id": "disc", "commands": [
         {"id": f"p{i}", "op": "line" if i else "move", "points": [[round(centre + U * (x - PLANET_X), 2), round(centre + U * (y - PLANET_Y), 2)]]}
-        for i, (x, y) in enumerate(circle(PLANET_X, PLANET_Y, PLANET_R + 0.8, steps=160))] + [{"id": "close", "op": "close"}],
+        for i, (x, y) in enumerate(circle(PLANET_X, PLANET_Y, PLANET_R + 0.8, steps=96))] + [{"id": "close", "op": "close"}],
         "fill": {"type": "solid", "color": colour([1, 1, 1, 1])}}]}
     # The highlight: in its 256-texel picture the disc is centred at
     # (128, 126.5) with a radius of 123.7, lit along its top. Scaled to the
@@ -453,18 +454,18 @@ def fire(doc: Document) -> list:
     # whole reaches smoothstep(FIRE_FROM, FIRE_FULL) of N.L at its edge.
     local = lambda x, y: [round(centre + U * (x - PLANET_X), 1), round(centre + U * (y - PLANET_Y), 1)]
     paths, before = [], 0.0
-    steps = 14
+    steps = 10
     for k in range(1, steps + 1):
         level = FIRE_FROM + (FIRE_FULL - FIRE_FROM) * k / steps
         t = (k / steps) ** 2 * (3 - 2 * k / steps)
         alpha = 1.0 if t >= 0.999 else 1 - (1 - t) / (1 - before)
         before = t
-        region = shaded(level)
+        region = shaded(level, rows=36)
         if len(region) < 3:
             continue
         paths.append({"id": f"shade{k}", "commands": [{"id": f"p{i}", "op": "line" if i else "move", "points": [local(*pt)]}
                                                        for i, pt in enumerate(region)] + [{"id": "close", "op": "close"}],
-                      "fill": {"type": "solid", "color": colour([1, 1, 1, round(alpha, 4)])}})
+                      "fill": {"type": "solid", "color": colour([1, 1, 1, round(alpha, 4)])}, "antialias": False})
     node["mask"] = {"paths": paths}
     return [node]
 
@@ -520,10 +521,12 @@ def lit_cells(doc: Document, rng: random.Random) -> list:
         outline = [list(key) for key, count in counts.items() if count == 1]
         inner = [list(key) for key, count in counts.items() if count > 1]
         ident = f"init-cell-{index}"
-        paths = [poly_path("face", [corners(*cell) for cell in sorted(cells)], fill=flat(rgb(LIT, 0.13)), blend="additive"),
-                 poly_path("edge", outline, stroke_paint=flat(rgb(LIT, 0.55)), width=0.9, closed=False, blend="additive")]
+        # Matches honeycomb and loose_hexes (smooth=False): start-up keeps no
+        # raster cache, so non-AA avoids ~8k coverage verts per blinking cluster.
+        paths = [poly_path("face", [corners(*cell) for cell in sorted(cells)], fill=flat(rgb(LIT, 0.13)), blend="additive", smooth=False),
+                 poly_path("edge", outline, stroke_paint=flat(rgb(LIT, 0.55)), width=0.9, closed=False, blend="additive", smooth=False)]
         if inner:
-            paths.append(poly_path("inner", inner, stroke_paint=flat(rgb(LIT, 0.22)), width=0.8, closed=False, blend="additive"))
+            paths.append(poly_path("inner", inner, stroke_paint=flat(rgb(LIT, 0.22)), width=0.8, closed=False, blend="additive", smooth=False))
         nodes.append(piece(ident, paths, opacity=number(0)))
         period = rng.randint(4200, 11000)
         doc.timeline(f"{ident}.blink", period, [track(ident, "opacity", blink(rng, period, round(rng.uniform(0.45, 1.0), 3)))],

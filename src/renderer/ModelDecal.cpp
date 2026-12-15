@@ -656,10 +656,10 @@ idRenderModelDecal *idRenderModelDecal::RemoveFadedDecals( idRenderModelDecal *d
 			}
 			if ( newNumVerts != i ) {
 				geometryChanged = true;
+				cur->tri.verts[newNumVerts] = cur->tri.verts[i];
+				cur->vertDepthFade[newNumVerts] = cur->vertDepthFade[i];
+				cur->vertLifeSpan[newNumVerts] = cur->vertLifeSpan[i];
 			}
-			cur->tri.verts[newNumVerts] = cur->tri.verts[i];
-			cur->vertDepthFade[newNumVerts] = cur->vertDepthFade[i];
-			cur->vertLifeSpan[newNumVerts] = cur->vertLifeSpan[i];
 			inUse[i] = newNumVerts;
 			newNumVerts++;
 		}
@@ -769,7 +769,7 @@ void idRenderModelDecal::AddDecalDrawSurf( viewEntity_t *space ) {
 			}
 
 			const int numRegisters = ( material->GetNumRegisters() > EXP_REG_NUM_PREDEFINED ) ? material->GetNumRegisters() : EXP_REG_NUM_PREDEFINED;
-			float *regs = (float *)_alloca16( numRegisters * sizeof( regs[0] ) );
+			OPEND3_ALLOC16_SCRATCH( float, regs, numRegisters );
 			float shaderParms[MAX_ENTITY_SHADER_PARMS];
 
 			memset( stageColors, 0, totalColorBytes );
@@ -791,6 +791,8 @@ void idRenderModelDecal::AddDecalDrawSurf( viewEntity_t *space ) {
 				// expression ops hundreds of times per frame per decal model
 				float lastLife = -1.0f;		// vertLifeSpan is always in [0, 1]
 				float lastStartTime = 0.0f;
+				float stageRgb[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+				const float invFadeTime = ( fadeTime > 0 ) ? ( 1.0f / static_cast<float>( fadeTime ) ) : 0.0f;
 
 				for ( int indexBase = 0; indexBase < tri.numIndexes; indexBase += 3 ) {
 					const glIndex_t triVertIndex0 = tri.indexes[indexBase + 0];
@@ -805,22 +807,26 @@ void idRenderModelDecal::AddDecalDrawSurf( viewEntity_t *space ) {
 						material->EvaluateStageRegisters( stage, regs, shaderParms, tr.frameShaderTime );
 						lastLife = shaderParms[4];
 						lastStartTime = shaderParms[5];
+
+						// Doom 3 fades a decal from its decalInfo start colour to its end
+						// colour over fadeTime once stayTime has passed.
+						const float deltaTime = renderTime - lastStartTime;
+						float fadeFraction = 0.0f;
+						if ( fadeTime > 0 && deltaTime > stayTime ) {
+							fadeFraction = ( deltaTime - stayTime ) * invFadeTime;
+						}
+						fadeFraction = idMath::ClampFloat( 0.0f, 1.0f, fadeFraction );
+						for ( int k = 0; k < 4; k++ ) {
+							const float decalColor = decalInfo.start[k] + ( decalInfo.end[k] - decalInfo.start[k] ) * fadeFraction;
+							stageRgb[k] = regs[pStage->color.registers[k]] * decalColor;
+						}
 					}
 
-					// Doom 3 fades a decal from its decalInfo start colour to its end
-					// colour over fadeTime once stayTime has passed.
-					const float deltaTime = renderTime - indexStartTime[indexBase];
-					float fadeFraction = 0.0f;
-					if ( fadeTime > 0 && deltaTime > stayTime ) {
-						fadeFraction = ( deltaTime - stayTime ) / (float)fadeTime;
-					}
-					fadeFraction = idMath::ClampFloat( 0.0f, 1.0f, fadeFraction );
 					const float colorScale0 = vertDepthFade[triVertIndex0] * 255.0f;
 					const float colorScale1 = vertDepthFade[triVertIndex1] * 255.0f;
 					const float colorScale2 = vertDepthFade[triVertIndex2] * 255.0f;
 					for ( int k = 0; k < 4; k++ ) {
-						const float decalColor = decalInfo.start[k] + ( decalInfo.end[k] - decalInfo.start[k] ) * fadeFraction;
-						const float regValue = regs[pStage->color.registers[k]] * decalColor;
+						const float regValue = stageRgb[k];
 						stageColor[triVertIndex0 * 4 + k] = (byte)idMath::ClampInt( 0, 255, idMath::FtoiFast( regValue * colorScale0 ) );
 						stageColor[triVertIndex1 * 4 + k] = (byte)idMath::ClampInt( 0, 255, idMath::FtoiFast( regValue * colorScale1 ) );
 						stageColor[triVertIndex2 * 4 + k] = (byte)idMath::ClampInt( 0, 255, idMath::FtoiFast( regValue * colorScale2 ) );

@@ -533,6 +533,11 @@ public:
 							// drops every reference to the objects of an unfinished restore
 	void					ForgetRestoredObjects( void );
 
+	// openD3 (GAME-01): transient list of entities with draw-time interpolated
+	// renderEntity poses so every entry is restored right after RenderScene.
+	idList<idEntity *>		interpolatedEntities;
+	void					RestoreInterpolatedEntities( void );
+
 
 
 private:

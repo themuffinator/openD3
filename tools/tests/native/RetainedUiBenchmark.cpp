@@ -296,7 +296,7 @@ std::uint64_t PrivateBytes() {
 	return 0;
 }
 void CountNodes(const Node& node, std::uint64_t& nodes, std::uint64_t& properties, std::uint64_t& paths) {
-	++nodes; properties += node.properties.size(); paths += node.paths.size();
+	++nodes; properties += node.properties.size(); paths += node.Paths().size();
 	for (const auto& child : node.children) CountNodes(child,nodes,properties,paths);
 }
 // A production document's load, split into the phases a GUI and its view pay:

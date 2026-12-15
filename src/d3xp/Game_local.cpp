@@ -212,6 +212,7 @@ void idGameLocal::Clear( void ) {
 	num_entities = 0;
 	spawnedEntities.Clear();
 	activeEntities.Clear();
+	interpolatedEntities.Clear();
 	numEntitiesToDeactivate = 0;
 	sortPushers = false;
 	sortTeamMasters = false;
@@ -990,6 +991,7 @@ void idGameLocal::LoadMap( const char *mapName, int randseed ) {
 	
 	spawnedEntities.Clear();
 	activeEntities.Clear();
+	interpolatedEntities.Clear();
 	numEntitiesToDeactivate = 0;
 	sortTeamMasters = false;
 	sortPushers = false;
@@ -1356,6 +1358,7 @@ void idGameLocal::InitFromNewMap( const char *mapName, idRenderWorld *renderWorl
 	gamestate = GAMESTATE_ACTIVE;
 
 	// openD3 (GAME-04): initialize SP playtime feed for retained pause screen
+	Doom3_ResetControllerAimAssist( true );
 	missionPlayMsec = 0;
 	totalPlayBaseSeconds = ( !isMultiplayer ) ? Max( 0, persistentPlayerInfo[ 0 ].GetInt( "opend3_totalPlaySeconds", "0" ) ) : 0;
 	lastPublishedMissionSec = -1;
@@ -1640,6 +1643,7 @@ bool idGameLocal::RestoreSaveGame( idRestoreGame &savegame, const char *mapName 
 	gamestate = GAMESTATE_ACTIVE;
 
 	// openD3 (GAME-04): restore SP playtime feed from persistentPlayerInfo
+	Doom3_ResetControllerAimAssist( true );
 	if ( !isMultiplayer ) {
 		const int savedMission = persistentPlayerInfo[ 0 ].GetInt( "opend3_missionPlaySeconds", "-1" );
 		missionPlayMsec = ( savedMission >= 0 ) ? ( savedMission * 1000 ) : Max( 0, time );
@@ -1684,6 +1688,7 @@ void idGameLocal::ForgetRestoredObjects( void ) {
 	memset( spawnIds, -1, sizeof( spawnIds ) );
 	spawnedEntities.Clear();
 	activeEntities.Clear();
+	interpolatedEntities.Clear();
 	numEntitiesToDeactivate = 0;
 	sortPushers = false;
 	sortTeamMasters = false;
@@ -1710,6 +1715,8 @@ idGameLocal::MapClear
 */
 void idGameLocal::MapClear( bool clearClients ) {
 	int i;
+
+	interpolatedEntities.Clear();
 
 	for( i = ( clearClients ? 0 : MAX_CLIENTS ); i < MAX_GENTITIES; i++ ) {
 		delete entities[ i ];
@@ -1765,11 +1772,10 @@ void idGameLocal::MapShutdown( void ) {
 		inCinematic = false;
 		if ( cvarSystem != NULL ) {
 			g_inCinematicState.SetBool( false );
-			cvarSystem->SetCVarFloat( "in_aimAssistSlow", 1.0f );
-			cvarSystem->SetCVarFloat( "in_aimAssistYaw", 0.0f );
-			cvarSystem->SetCVarFloat( "in_aimAssistPitch", 0.0f );
 		}
 	}
+	Doom3_ResetControllerAimAssist( true );
+	interpolatedEntities.Clear();
 	missionPlayMsec = 0;
 	totalPlayBaseSeconds = 0;
 	lastPublishedMissionSec = -1;
@@ -2543,6 +2549,9 @@ gameReturn_t idGameLocal::RunFrame( const usercmd_t *clientCmds ) {
 
 	player = GetLocalPlayer();
 
+	// Ensure no draw-time interpolated entity poses survive into simulation.
+	RestoreInterpolatedEntities();
+
 	// openD3: the playthrough helpers (gamesys/SysCmds.cpp)
 	OpenD3_RunFrame();
 
@@ -2571,7 +2580,7 @@ gameReturn_t idGameLocal::RunFrame( const usercmd_t *clientCmds ) {
 		realClientTime = time;
 
 		// openD3 (GAME-01): capture pre-tick poses for high-FPS presentation interpolation
-		if ( g_interpolate.GetBool() ) {
+		if ( g_interpolate.GetBool() && !inCinematic ) {
 			if ( player != NULL && previousTime > 0 ) {
 				player->CaptureInterpolationView( previousTime );
 			}
@@ -2582,7 +2591,7 @@ gameReturn_t idGameLocal::RunFrame( const usercmd_t *clientCmds ) {
 
 		// openD3 (GAME-04): track SP playtime for retained pause screen
 		if ( !isMultiplayer && gamestate == GAMESTATE_ACTIVE ) {
-			missionPlayMsec += msec;
+			missionPlayMsec += USERCMD_MSEC;
 			const int missionSec = missionPlayMsec / 1000;
 			if ( missionSec != lastPublishedMissionSec ) {
 				lastPublishedMissionSec = missionSec;
@@ -4295,6 +4304,25 @@ void idGameLocal::BloodSplat( const idVec3 &origin, const idVec3 &dir, float siz
 }
 
 /*
+================
+idGameLocal::RestoreInterpolatedEntities
+================
+*/
+void idGameLocal::RestoreInterpolatedEntities( void ) {
+	const int count = interpolatedEntities.Num();
+	if ( count <= 0 ) {
+		return;
+	}
+	for ( int i = 0; i < count; i++ ) {
+		idEntity *ent = interpolatedEntities[ i ];
+		if ( ent != NULL ) {
+			ent->RestoreInterpolation();
+		}
+	}
+	interpolatedEntities.SetNum( 0, false );
+}
+
+/*
 =============
 idGameLocal::SetCamera
 =============
@@ -4310,12 +4338,20 @@ void idGameLocal::SetCamera( idCamera *cam ) {
 		return;
 	}
 
+	RestoreInterpolatedEntities();
+	for ( i = 0; i < numClients; i++ ) {
+		if ( entities[ i ] && entities[ i ]->IsType( idPlayer::Type ) ) {
+			static_cast<idPlayer *>( entities[ i ] )->ResetInterpolationView();
+		}
+	}
+
 	camera = cam;
 	if ( camera ) {
 		inCinematic = true;
 		if ( cvarSystem != NULL ) {
 			g_inCinematicState.SetBool( true );
 		}
+		Doom3_ResetControllerAimAssist( false );
 
 		if ( skipCinematic && camera->spawnArgs.GetBool( "disconnect" ) ) {
 			camera->spawnArgs.SetBool( "disconnect", false );
@@ -4373,10 +4409,8 @@ void idGameLocal::SetCamera( idCamera *cam ) {
 		inCinematic = false;
 		if ( cvarSystem != NULL ) {
 			g_inCinematicState.SetBool( false );
-			cvarSystem->SetCVarFloat( "in_aimAssistSlow", 1.0f );
-			cvarSystem->SetCVarFloat( "in_aimAssistYaw", 0.0f );
-			cvarSystem->SetCVarFloat( "in_aimAssistPitch", 0.0f );
 		}
+		Doom3_ResetControllerAimAssist( false );
 		cinematicStopTime = time + msec;
 
 		// restore r_znear

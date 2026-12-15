@@ -23,7 +23,7 @@ and the retained HUD falls back to the stock one without a warning.
 | SINGLE PLAYER's sub-list (`CONTINUE` when a save exists, `NEW GAME`, `CHAPTERS`) and cascading `LEVEL OF DIFFICULTY` flyout (`RECRUIT`, `MARINE`, `VETERAN`, `NIGHTMARE`) | in `title.rui` | 6.4, 9.4 |
 | Chapters (level selection) page: Doom 3 plate, leading-side bridge and flairs, 27-level campaign list under `LEVEL` and `STATUS` (`Autosave` / `Fresh start` / `Locked`), unlock progress counter, levelshot preview and chamfered details card, fresh-start `DIFFICULTY` stepper (respecting `g_nightmare`), `START CHAPTER`, and bottom-notched `BACK` bar (`SINGLE PLAYER -> CHAPTERS` or `campaignSelect doom3 chapters`) | `guis/menu/chapters.rui` | 6.5 to 6.9 |
 | Exit dialog | in `title.rui` and `pause.rui` | 6.10, 7.4 |
-| Single-player pause: SAVE GAME, LOAD GAME, QUIT CURRENT GAME, RETURN TO GAME, EXIT | `guis/menu/pause.rui` | 9.10 |
+| Single-player pause: SAVE GAME, LOAD GAME, QUIT CURRENT GAME, RETURN TO GAME, EXIT, and top-leading UAC mission status & playtime telemetry card (`pause_level`, `pause_detail`, `pause_stats`, `pause_saved`) | `guis/menu/pause.rui` | 9.10, GAME-04 |
 | Quit-current-game dialog | in `pause.rui` | 6.10 |
 | Engine message boxes with one or two buttons, and wait boxes | `guis/menu/msgbox.rui` | 9.9 |
 | Load Game page: plate, bridge and flair, the list, the level shot and its details, LOAD GAME, DELETE and Open Folder (`load.canOpenFolder`), the delete dialog | `guis/menu/loadgame.rui` | 6.5 to 6.9, 9.5 |
@@ -42,7 +42,7 @@ and the retained HUD falls back to the stock one without a warning.
 | Credits: letterbox bars, the logo, the name and role pairs, BACK TO MENU, the copyright | `guis/menu/credits.rui` | 8.6, 9.7 |
 
 | MULTIPLAYER's sub-list: FIND MULTIPLAYER GAME, CREATE SERVER, MULTIPLAYER SETTINGS, DEMOS | in `title.rui` | 6.4, 9.6 |
-| Game Browser: the page frame, title, tabs and MAIN MENU; column headers and wells, the server list, INTERNET and LAN, REFRESH, GET NEW LIST, JOIN GAME | `guis/menu/joingame.rui` | 6.5, 6.6, 7.1, 9.6 |
+| Game Browser: the page frame, title, tabs and MAIN MENU; column headers with active sort underline and wells, the server list, INTERNET and LAN, REFRESH, GET NEW LIST, status/notice strip, JOIN GAME | `guis/menu/joingame.rui` | 6.5, 6.6, 7.1, 9.6 |
 | Multiplayer Settings: the plate and its bridge to the list, Data rate, Always Run, Player Name, the five skin swatches, SAVE SETTINGS | in `title.rui` | 6.5 to 6.7, 6.9, 9.6 |
 | Level loading screens: the two bands, the typed LOADING and its flare, the bar, the level's title, subtitle and briefing; the hell level's screen (no bands, the word in red, the frame tinted red); the first level's (black, the word and the bar in the middle) | `guis/loading/loading.rui` | 10.14 |
 | In-game multiplayer menu: the tab strip; the Main panel (ready, spectate, team, vote, chat); New Vote (the type list, a number or a list of game types, players or maps with the map's picture, Call and Cancel); Multiplayer (data rate, always run, name, skins); Controls (four sub-tabs, 43 bindings); Options (nine rows); Exit; the hint line. System opens the SYSTEM page above under the strip | `guis/menu/mp_escape.rui` | 10.13 |
@@ -544,8 +544,20 @@ nothing. The retained page writes the same state (`createLan`,
 `createDedicated`).
 
 The session's own click (`main_menu_selection` upstream) plays
-`guisounds_menuclickup`. Document fonts resolve to Doom 3's faces: `english`
+`guisounds_menuclickup`, and the retained adapter's own focus/activate audio
+router maps to `guisounds_menumousein` and `guisounds_menuclickup` under
+`OPEND3`. Document fonts resolve to Doom 3's faces: `english`
 (the default), `bank`, `an`, `micro` and `bigchars`.
+
+Since 2026-12-15, `tools/ui/doom3_menu_kit.py` deduplicates identical state
+timelines, automatically interns repeated vector path lists into document
+`symbols` (drawn zero-copy through `Node::Paths()` in `src/ui/retained/`), and
+emits compact JSON, reducing the 21 generated `.rui` documents from 15.43 MB to
+8.20 MB (-46.9%). `initialization.rui` also disables per-edge AA on its
+backdrop clouds, stars, honeycomb strips and blinking cells and tunes its fire
+and planet disc subdivision, cutting Vulkan startup submission from 564k–607k
+to 232k–235k vertices/frame (-61.3%) so startup fits inside the initial 48 MiB
+frame vertex ring with zero auto-grows.
 
 ## The generator
 
@@ -1081,11 +1093,9 @@ every platform but Windows.
   and it asks for Quake 4's generic level shot when it opens, which Doom 3
   lacks (a logged warning, nothing drawn). The browser leaves out the stock
   page's filters, its connect-by-address button, its favourites, the Game
-  column and EXIT GAME, and the session's status and notice lines. Those
-  lines' strings are Quake 4 keys (`#str_107293` and nine more) that
-  openD3's language tables carry since 21 November; before that a scan
-  logged a warning for them every frame.
-  A sorted column is not marked. The page does not pan in as the stock
+  column and EXIT GAME. Since 2026-12-15, `joingame.rui` renders the session's
+  status/notice strip between `GET NEW LIST` and `JOIN GAME` and underlines the
+  active sorted column (`join.sort`). The page does not pan in as the stock
   multiplayer page does: the planet stays where the stock scene has it.
 - **The master server is Quake 4's.** `IDNET_HOST` in
   `src/framework/licensee.h` is still `q4master.idsoftware.com`, inherited
@@ -1125,12 +1135,12 @@ every platform but Windows.
   only the selected save's date and time. The list's sort and filter verbs
   have no controls. More than 64 saves page through NEWER SAVES and OLDER
   SAVES rows, which were not exercised.
-- **Start-up screen.** The first frame costs about 0.3 s, which the stock
-  picture does not: the document is 1.1 MB and its geometry is built then.
-  Start-up keeps no raster cache (upstream's choice), so every
-  anti-aliased edge is resubmitted each frame; that is why the honeycomb
-  and the plates' faint edges are drawn hard and the plates and hot spots
-  pulse in groups. The fires are Doom 3's lava and ember textures on the
+- **Start-up screen.** The document is 612 KB after symbol interning and
+  compact JSON (down from 1.1 MB). Start-up keeps no raster cache (upstream's
+  choice), so `initialization.rui` draws its clouds, stars, honeycomb and
+  blinking cells hard-edged (`smooth=False`), keeping live Vulkan startup
+  submission at ~232k–235k vertices/frame (down from 564k–607k) with zero
+  frame vertex ring overflows. The fires are Doom 3's lava and ember textures on the
   globe, not the picture's ring and clump: where they burn is decided by
   the masks and the turn, and the textures are magnified, so the fires are
   softer than the picture's sharp flecks. The shade mask assumes the

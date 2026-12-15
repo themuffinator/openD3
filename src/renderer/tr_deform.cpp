@@ -334,7 +334,7 @@ static void R_CoronaDeform( drawSurf_t *surf ) {
 	newTri->numVerts = tri->numVerts;
 	newTri->numIndexes = tri->numIndexes;
 	newTri->indexes = static_cast<glIndex_t *>( R_FrameAlloc( newTri->numIndexes * sizeof( newTri->indexes[0] ) ) );
-	idDrawVert *verts = static_cast<idDrawVert *>( _alloca16( newTri->numVerts * sizeof( idDrawVert ) ) );
+	OPEND3_ALLOC16_SCRATCH( idDrawVert, verts, newTri->numVerts );
 	const float scale = 2.0f * surf->shaderRegisters[ surf->material->GetDeformRegister( 0 ) ];
 
 	for ( int i = 0; i < tri->numVerts; i += 4 ) {
@@ -1142,13 +1142,13 @@ static void R_BeamDeform( drawSurf_t *surf ) {
 
 	srfTriangles_t *newTri = (srfTriangles_t *)R_ClearedFrameAlloc( sizeof( *newTri ) );
 #if defined( _MD5R_SUPPORT ) || defined( Q4SDK_MD5R )
-	idDrawVert *ac = (idDrawVert *)_alloca16( tri->numVerts * sizeof( idDrawVert ) );
+	OPEND3_ALLOC16_SCRATCH( idDrawVert, ac, tri->numVerts );
 	R_CopyDeformSourceTriangles( tri, newTri, ac );
 #else
 	newTri->numVerts = tri->numVerts;
 	newTri->numIndexes = tri->numIndexes;
 	newTri->indexes = tri->indexes;
-	idDrawVert *ac = (idDrawVert *)_alloca16( newTri->numVerts * sizeof( idDrawVert ) );
+	OPEND3_ALLOC16_SCRATCH( idDrawVert, ac, newTri->numVerts );
 	for ( int i = 0; i < newTri->numVerts; i++ ) {
 		ac[i] = *(idDrawVert *)&tri->verts[i];
 	}
@@ -1196,13 +1196,13 @@ static void R_JitterDeform( drawSurf_t *surf ) {
 
 	srfTriangles_t *newTri = (srfTriangles_t *)R_ClearedFrameAlloc( sizeof( *newTri ) );
 #if defined( _MD5R_SUPPORT ) || defined( Q4SDK_MD5R )
-	idDrawVert *ac = (idDrawVert *)_alloca16( tri->numVerts * sizeof( idDrawVert ) );
+	OPEND3_ALLOC16_SCRATCH( idDrawVert, ac, tri->numVerts );
 	R_CopyDeformSourceTriangles( tri, newTri, ac );
 #else
 	newTri->numVerts = tri->numVerts;
 	newTri->numIndexes = tri->numIndexes;
 	newTri->indexes = tri->indexes;
-	idDrawVert *ac = (idDrawVert *)_alloca16( newTri->numVerts * sizeof( idDrawVert ) );
+	OPEND3_ALLOC16_SCRATCH( idDrawVert, ac, newTri->numVerts );
 	for ( int i = 0; i < newTri->numVerts; i++ ) {
 		ac[i] = *(idDrawVert *)&tri->verts[i];
 	}
@@ -1570,9 +1570,8 @@ static void R_ParticleDeform( drawSurf_t *surf, bool useArea ) {
 	}
 
 	float totalArea = 0.0f;
-	float *sourceTriAreas = NULL;
+	OPEND3_ALLOC16_SCRATCH( float, sourceTriAreas, useArea ? numSourceTris : 0 );
 	if ( useArea ) {
-		sourceTriAreas = static_cast<float *>( _alloca16( sizeof( sourceTriAreas[0] ) * numSourceTris ) );
 		for ( int triNum = 0; triNum < numSourceTris; ++triNum ) {
 			const int firstIndex = triNum * 3;
 			sourceTriAreas[triNum] = totalArea;
@@ -1635,12 +1634,19 @@ static void R_ParticleDeform( drawSurf_t *surf, bool useArea ) {
 			steppingRandom.SetSeed( R_ParticleCycleSeed( stageCycle, false, diversitySeed ) );
 			previousCycleRandom.SetSeed( R_ParticleCycleSeed( stageCycle, true, diversitySeed ) );
 
+			const float lifeMs = stage->particleLife * 1000.0f;
+			const float invLifeMs = 1.0f / lifeMs;
+			const float bunchScale = lifeMs * stage->spawnBunching / static_cast<float>( totalParticles );
+			const float stopTimeParm = renderEntity->shaderParms[SHADERPARM_PARTICLE_STOPTIME];
+			const bool hasStopTime = ( stopTimeParm != 0.0f );
+			const float stopTimeMs = stopTimeParm * 1000.0f;
+
 			for ( int index = 0; index < totalParticles; ++index ) {
 				g.index = index;
 				steppingRandom.RandomInt();
 				previousCycleRandom.RandomInt();
 
-				const int bunchOffset = stage->particleLife * 1000 * stage->spawnBunching * index / totalParticles;
+				const int bunchOffset = static_cast<int>( bunchScale * index );
 				const int particleAge = stageAge - bunchOffset;
 				const int particleCycle = particleAge / stage->cycleMsec;
 				if ( particleCycle < 0 || ( stage->cycles != 0 && particleCycle >= stage->cycles ) ) {
@@ -1648,12 +1654,11 @@ static void R_ParticleDeform( drawSurf_t *surf, bool useArea ) {
 				}
 				g.random = particleCycle == stageCycle ? steppingRandom : previousCycleRandom;
 				const int inCycleTime = particleAge - particleCycle * stage->cycleMsec;
-				if ( renderEntity->shaderParms[SHADERPARM_PARTICLE_STOPTIME] != 0.0f &&
-					g.renderView->time - inCycleTime >= renderEntity->shaderParms[SHADERPARM_PARTICLE_STOPTIME] * 1000 ) {
+				if ( hasStopTime && g.renderView->time - inCycleTime >= stopTimeMs ) {
 					continue;
 				}
 
-				g.frac = static_cast<float>( inCycleTime ) / ( stage->particleLife * 1000 );
+				g.frac = static_cast<float>( inCycleTime ) * invLifeMs;
 				if ( g.frac < 0.0f || g.frac > 1.0f ) {
 					continue;
 				}
@@ -1661,11 +1666,18 @@ static void R_ParticleDeform( drawSurf_t *surf, bool useArea ) {
 				int pointTri = currentTri;
 				if ( useArea ) {
 					pointTri = idBinSearch_LessEqual<float>( sourceTriAreas, numSourceTris, g.random.RandomFloat() * totalArea );
+					pointTri = idMath::ClampInt( 0, numSourceTris - 1, pointTri );
 				}
 
-				const idDrawVert *v1 = &srcTri->verts[srcTri->indexes[pointTri * 3 + 0]];
-				const idDrawVert *v2 = &srcTri->verts[srcTri->indexes[pointTri * 3 + 1]];
-				const idDrawVert *v3 = &srcTri->verts[srcTri->indexes[pointTri * 3 + 2]];
+				const glIndex_t idx0 = srcTri->indexes[pointTri * 3 + 0];
+				const glIndex_t idx1 = srcTri->indexes[pointTri * 3 + 1];
+				const glIndex_t idx2 = srcTri->indexes[pointTri * 3 + 2];
+				if ( idx0 >= srcTri->numVerts || idx1 >= srcTri->numVerts || idx2 >= srcTri->numVerts ) {
+					continue;
+				}
+				const idDrawVert *v1 = &srcTri->verts[idx0];
+				const idDrawVert *v2 = &srcTri->verts[idx1];
+				const idDrawVert *v3 = &srcTri->verts[idx2];
 				float f1 = g.random.RandomFloat();
 				float f2 = g.random.RandomFloat();
 				float f3 = g.random.RandomFloat();

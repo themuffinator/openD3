@@ -134,12 +134,13 @@ bool idRetainedHud::Usable() const {
 	return (!impl->attempted || impl->view!=nullptr) && Sys_Milliseconds()-impl->retryAtMsec>=0;
 }
 void idRetainedHud::Precache() {
+#if defined( OPEND3 )
+	// OPEND3: openD3 ships no retained HUD artwork/registry, so avoid
+	// spawning a background catalog prefetch or probing missing files.
+	return;
+#else
 	PrefetchCatalog();
 	if (!cvarSystem->GetCVarBool("ui_retained")) return;
-#if defined( OPEND3 )
-	// openD3 ships no retained HUD artwork, so nothing would draw these images.
-	if (fileSystem->ReadFile(Artwork,nullptr)<0) return;
-#endif
 	// Game-owned damage numbers use the console atlas outside the GUI font
 	// loader. Prepare its retained alias while image loading is deferred too.
 	RetainedUI_PrecacheImage("fonts/english/bigchars",false);
@@ -174,12 +175,17 @@ void idRetainedHud::Precache() {
 		}
 		fileSystem->FreeFileList(photos);
 	}
+#endif
 }
 bool idRetainedHud::Eligible(const char* source) {
 	static idCVar* const retained=cvarSystem->Find("ui_retained");
 	return source && retained && retained->GetBool() && Covers(source);
 }
 bool idRetainedHud::Covers(const char* source) {
+#if defined( OPEND3 )
+	(void)source;
+	return false;
+#else
 	if (!source) return false;
 	static const std::set<std::string> roots={
 		"guis/hud.gui","guis/hud_strogg.gui","guis/cursor.gui","guis/mphud.gui",
@@ -190,6 +196,7 @@ bool idRetainedHud::Covers(const char* source) {
 		"guis/vehicles/speederplayerhud.gui","guis/vehicles/gev_hud.gui","guis/vehicles/mcc/cannonplayerhud.gui","guis/vehicles/airassault/turretplayerhud.gui",
 		"guis/vehicles/turret_hud.gui"};
 	return roots.contains(Key(source));
+#endif
 }
 bool idRetainedHud::Prepare(const char* source) {
 	using namespace opend3::ui;
@@ -288,6 +295,12 @@ idCVar ui_cinematicShake("ui_cinematicShake","1",CVAR_GUI|CVAR_FLOAT|CVAR_ARCHIV
 namespace {
 struct RemasteredRoute { const char* source; const char* document; };
 constexpr RemasteredRoute RemasteredRoutes[]={
+#if defined( OPEND3 )
+	// OPEND3: Doom 3 uses its stock HUDs; only the two weapon wheels route to
+	// retained .rui documents.
+	{"guis/weaponwheel.gui","guis/hud/weaponwheel.rui"},
+	{"guis/weaponwheel_pentagram.gui","guis/hud/weaponwheel_pentagram.rui"},
+#else
 	{"guis/hud.gui","guis/hud/remastered_marine.rui"},
 	{"guis/hud_strogg.gui","guis/hud/remastered_strogg.rui"},
 	{"guis/mphud.gui","guis/hud/remastered_mp.rui"},
@@ -302,11 +315,6 @@ constexpr RemasteredRoute RemasteredRoutes[]={
 	{"guis/wristcomm_strogg.gui","guis/hud/remastered_objectives_strogg.rui"},
 	// The scoreboard (14.14), Tourney's bracket tree included.
 	{"guis/scoreboard.gui","guis/hud/remastered_scoreboard.rui"},
-#if defined( OPEND3 )
-	// openD3's weapon wheels (docs/dev/weapon-wheel.md): the vector versions of
-	// the stock wheels, fed the same state by the game.
-	{"guis/weaponwheel.gui","guis/hud/weaponwheel.rui"},
-	{"guis/weaponwheel_pentagram.gui","guis/hud/weaponwheel_pentagram.rui"},
 #endif
 };
 constexpr int AudioColumns=40;   // the playback graph's 650 ms history (section 14.8)
@@ -1093,7 +1101,11 @@ void idUserInterfaceManagerLocal::BuildHudText(const char* text,float scale,floa
 	output.Clear();
 	if (!text || !text[0] || scale <= 0 || width <= 4 || height <= 4) return;
 	std::vector<opend3::ui::HudPrimitive> glyphs;
+#if defined( OPEND3 )
+	CaptureLegacyText(text,"fonts/english",scale,width,height,1,true,glyphs);
+#else
 	CaptureLegacyText(text,"fonts/lowpixel",scale,width,height,1,true,glyphs);
+#endif
 	idStr materialName;
 	for (const auto& glyph : glyphs) {
 		uiHudPrimitive_t item;

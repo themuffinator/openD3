@@ -2540,6 +2540,22 @@ void idSoundWorldLocal::FadeSoundClasses( const int soundClass, const float to, 
 
 /*
 =================
+idSoundWorldLocal::SetSlowmo
+=================
+*/
+void idSoundWorldLocal::SetSlowmo( bool active )
+{
+	if( !active )
+	{
+		// Reset slowmo pitch/rate immediately when slowmo ends (e.g. RoE Helltime
+		// ramp-down or map shutdown), even if the caller does not also call
+		// SetSlowmoSpeed( 1.0f ).
+		slowmoSpeed = 1.0f;
+	}
+}
+
+/*
+=================
 idSoundWorldLocal::SetSlowmoSpeed
 =================
 */

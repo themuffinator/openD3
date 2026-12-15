@@ -466,7 +466,7 @@ idDeclEmail::DefaultDefinition
 ===================
 */
 const char *idDeclEmail::DefaultDefinition( void ) const {
-	return "{\n\t{\n\t\tto\t5Mail recipient\n\t\tsubject\t5Nothing\n\t\tfrom\t5No one\n\t}\n}";
+	return "{\n\tto\t\"Mail recipient\"\n\tsubject\t\"Nothing\"\n\tfrom\t\"No one\"\n}";
 }
 
 /*
@@ -589,7 +589,7 @@ idDeclVideo::DefaultDefinition
 ===================
 */
 const char *idDeclVideo::DefaultDefinition( void ) const {
-	return "{\n\t{\n\t\tname\t5Default Video\n\t}\n}";
+	return "{\n\tname\t\"Default Video\"\n}";
 }
 
 /*
@@ -702,7 +702,7 @@ idDeclAudio::DefaultDefinition
 ===================
 */
 const char *idDeclAudio::DefaultDefinition( void ) const {
-	return "{\n\t{\n\t\tname\t5Default Audio\n\t}\n}";
+	return "{\n\tname\t\"Default Audio\"\n}";
 }
 
 /*

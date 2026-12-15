@@ -76,8 +76,9 @@ VectorPixelBounds QuadBounds(const std::array<VectorPoint,4>& quad,int width,int
 // Artwork that is one antialiased solid fill of its whole frame, whatever the
 // window or tiling a quad asks of it, fills exactly that quad.
 std::optional<VectorColour> SolidFill(const Node& node) {
-	if (node.paths.size()!=1) return std::nullopt;
-	const auto& path=node.paths.front();
+	const auto& paths=node.Paths();
+	if (paths.size()!=1) return std::nullopt;
+	const auto& path=paths.front();
 	if (path.fill.type!=PaintType::Solid || path.stroke.paint.type!=PaintType::None || path.blend!=PathBlend::Normal ||
 		!path.antialias || path.commands.size()!=5 || path.commands.front().op!=PathOperation::Move ||
 		path.commands.back().op!=PathOperation::Close) return std::nullopt;
@@ -134,7 +135,7 @@ const std::vector<HudElement::PathExtent>& HudElement::Extents(const Node& node)
 	auto found=extents.find(&node);
 	if (found==extents.end()) {
 		std::vector<PathExtent> result;
-		for (const auto& path:node.paths) result.push_back(PathExtent::Of(path));
+		for (const auto& path:node.Paths()) result.push_back(PathExtent::Of(path));
 		found=extents.emplace(&node,std::move(result)).first;
 	}
 	return found->second;
@@ -167,8 +168,9 @@ bool HudElement::CompileWindow(const HudPrimitive& item,const Node& node,const s
 		options.transform.tx=quad[0].x+(u-u0)*128*options.transform.a+(v-v0)*128*options.transform.c;
 		options.transform.ty=quad[0].y+(u-u0)*128*options.transform.b+(v-v0)*128*options.transform.d;
 		options.pixelBounds=bounds;
-		for (size_t p=0;p<node.paths.size();++p) {
-			const auto& path=node.paths[p];
+		const auto& paths=node.Paths();
+		for (size_t p=0;p<paths.size();++p) {
+			const auto& path=paths[p];
 			// A window onto one piece of a design skips the paths of the
 			// other pieces, rather than compiling them only to clip them.
 			if (!reach[p].Touches(options.transform,bounds)) continue;

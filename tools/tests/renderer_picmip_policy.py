@@ -466,7 +466,8 @@ def test_doom3_shipped_normal_maps_follow_normal_compression():
     for snippet in (
         "#if defined( OPEND3 )",
         "bumpUsage && !R_NormalCompressionEnabled()",
-        "fileSystem->GetFileOrigin( candidateName.c_str() ) == FS_FILE_ORIGIN_SHIPPED",
+        "const fsFileOrigin_t origin = fileSystem->GetFileOrigin( candidateName.c_str() );",
+        "if ( origin == FS_FILE_ORIGIN_SHIPPED )",
     ):
         assert_true(snippet in try_resolve, f"shipped normal-map DDS gate missing {snippet!r}")
 

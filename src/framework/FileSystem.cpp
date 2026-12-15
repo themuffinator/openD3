@@ -49,6 +49,7 @@ If you have questions concerning this license or the applicable additional terms
 #include <atomic>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #if defined( USE_SDL3 )
@@ -1623,7 +1624,7 @@ typedef struct {
 	int					checksum;
 	int					numfiles;
 	uint64_t			length;
-	bool				referenced;
+	std::atomic<bool>	referenced;
 	binaryStatus_t		binary;
 	bool				addon;						// this is an addon pack - addon_search tells if it's 'active'
 	bool				addon_search;				// is in the search list
@@ -1893,6 +1894,7 @@ private:
 	xthreadInfo				backgroundThread;
 
 	idList<pack_t *>		serverPaks;
+	mutable std::mutex		contentKeyLock;
 	mutable idStr			cachedLevelLoadContentKey;
 	mutable idStr			cachedContentKeyGame;
 	mutable idStr			cachedContentKeyBase;
@@ -1900,8 +1902,8 @@ private:
 	mutable bool			cachedContentKeyValid;
 	// raised on the main thread around the cache's own opens; read by any opener
 	std::atomic<int>		suppressLevelLoadHookDepth;
-	bool					loadedFileFromDir;		// set to true once a file was loaded from a directory - can't switch to pure anymore
-	bool					loadedImageCacheFromDir;	// a generated image cache entry or expanded loading background was read: a pure lock must evict those images
+	std::atomic<bool>		loadedFileFromDir;		// set to true once a file was loaded from a directory - can't switch to pure anymore
+	std::atomic<bool>		loadedImageCacheFromDir;	// a generated image cache entry or expanded loading background was read: a pure lock must evict those images
 	bool					pureImageCacheEvictionPending;	// the pure lock was taken over such reads; TakePureImageCacheEviction hands it on
 	idList<int>				restartChecksums;		// used during a restart to set things in right order
 	idList<int>				addonChecksums;			// list of checksums that should go to the search list directly ( for restarts )
@@ -1912,7 +1914,9 @@ private:
 	bool					isFileLoadingAllowed;
 	idStr					currentAssetLog;
 	idStr					currentAssetLogUnfiltered;
+	std::mutex				assetLogLock;
 	idStrList				assetLog;
+	std::unordered_set<std::string> assetLogSeen;
 	idLevelLoadCacheManager *levelLoadCache;
 
 	// Level-load memo of loose search directories, keyed by lower-case OS path
@@ -2105,6 +2109,7 @@ validated separately by each manifest/cache source identity.
 ================
 */
 void idFileSystemLocal::BuildLevelLoadContentKey( idStr &key ) const {
+	std::lock_guard<std::mutex> lock( contentKeyLock );
 	if ( cachedContentKeyValid &&
 		 cachedContentKeyServerPaks == serverPaks.Num() &&
 		 cachedContentKeyGame.Cmp( fs_game.GetString() ) == 0 &&
@@ -2179,7 +2184,10 @@ void idFileSystemLocal::BeginLevelLoadCache( const char *mapKey, const char *gam
 		const char *entityFilter, const char *settingsKey ) {
 	SetLooseDirectoryCacheActive( true );
 	osListingCache.ResetCounts();
-	cachedContentKeyValid = false;
+	{
+		std::lock_guard<std::mutex> lock( contentKeyLock );
+		cachedContentKeyValid = false;
+	}
 	if ( levelLoadCache == NULL ) {
 		return;
 	}
@@ -2281,17 +2289,34 @@ void idFileSystemLocal::SetLooseDirectoryCacheActive( bool active ) {
 }
 
 bool idFileSystemLocal::LooseDirectoryMissingLocked( const std::string &key, const std::string &osPath ) {
-	const auto found = looseDirectoryExists.find( key );
-	if ( found != looseDirectoryExists.end() ) {
-		return !found->second;
+	{
+		std::lock_guard<std::mutex> lock( looseDirectoryLock );
+		if ( !looseDirectoryCacheActive ) {
+			return false;
+		}
+		const auto found = looseDirectoryExists.find( key );
+		if ( found != looseDirectoryExists.end() ) {
+			return !found->second;
+		}
 	}
+	// Run filesystem stat/case-resolution outside looseDirectoryLock so
+	// parallel preload workers do not serialize on OS disk probes.
 	bool exists = FS_IsOSDirectory( osPath.c_str() );
 	if ( !exists && fs_caseSensitiveOS.GetBool() ) {
 		idStr resolved;
 		exists = ResolveCaseInsensitiveOSPath( osPath.c_str(), resolved, false );
 	}
-	looseDirectoryChecks++;
-	looseDirectoryExists.emplace( key, exists );
+	{
+		std::lock_guard<std::mutex> lock( looseDirectoryLock );
+		if ( looseDirectoryCacheActive ) {
+			const auto inserted = looseDirectoryExists.emplace( key, exists );
+			if ( inserted.second ) {
+				looseDirectoryChecks++;
+			} else {
+				exists = inserted.first->second;
+			}
+		}
+	}
 	return !exists;
 }
 
@@ -2316,13 +2341,9 @@ bool idFileSystemLocal::LooseDirectoryMissing( const directory_t *dir, const cha
 	}
 	FS_AppendLooseDirectoryKey( key, osPath.c_str(), osPath.size() );
 
-	std::lock_guard<std::mutex> lock( looseDirectoryLock );
-	if ( !looseDirectoryCacheActive ) {
-		return false;
-	}
 	bool missing = LooseDirectoryMissingLocked( key, osPath );
 	const char *segment = relativePath;
-	while ( !missing ) {
+	while ( !missing && looseDirectoryCacheActive ) {
 		const char *end = segment;
 		while ( *end != '\0' && *end != '/' && *end != '\\' ) {
 			end++;
@@ -2341,7 +2362,10 @@ bool idFileSystemLocal::LooseDirectoryMissing( const directory_t *dir, const cha
 		segment = end + 1;
 	}
 	if ( missing ) {
-		looseDirectorySkips++;
+		std::lock_guard<std::mutex> lock( looseDirectoryLock );
+		if ( looseDirectoryCacheActive ) {
+			looseDirectorySkips++;
+		}
 	}
 	return missing;
 }
@@ -3692,7 +3716,9 @@ idFileSystemLocal::ClearAssetLog
 ============
 */
 void idFileSystemLocal::ClearAssetLog() {
+	std::lock_guard<std::mutex> lock( assetLogLock );
 	assetLog.Clear();
+	assetLogSeen.clear();
 }
 
 /*
@@ -3704,7 +3730,10 @@ void idFileSystemLocal::AddAssetLogEntry( const char *relativePath ) {
 	if ( !isFileLoadingAllowed || relativePath == NULL || relativePath[0] == '\0' ) {
 		return;
 	}
-	assetLog.AddUnique( relativePath );
+	std::lock_guard<std::mutex> lock( assetLogLock );
+	if ( assetLogSeen.emplace( relativePath ).second ) {
+		assetLog.Append( relativePath );
+	}
 }
 
 /*
@@ -3726,6 +3755,7 @@ void idFileSystemLocal::WriteAssetLog() {
 		return;
 	}
 
+	std::lock_guard<std::mutex> lock( assetLogLock );
 	for ( int i = 0; i < assetLog.Num(); i++ ) {
 		file->Printf( "%s\n", assetLog[i].c_str() );
 	}
@@ -4088,7 +4118,10 @@ int idFileSystemLocal::AddZipFileVerified( const char *path, int expectedChecksu
 		}
 		last->next = search;
 	}
-	cachedContentKeyValid = false;
+	{
+		std::lock_guard<std::mutex> lock( contentKeyLock );
+		cachedContentKeyValid = false;
+	}
 	common->Printf( "Appended pk4 %s with checksum 0x%x\n", pak->pakFilename.c_str(), pak->checksum );
 	return checksum;
 }
@@ -5907,7 +5940,10 @@ void idFileSystemLocal::AddGameDirectory( const char *path, const char *dir ) {
 	search->dir->gamedir = dir;
 	search->next = searchPaths;
 	searchPaths = search;
-	cachedContentKeyValid = false;
+	{
+		std::lock_guard<std::mutex> lock( contentKeyLock );
+		cachedContentKeyValid = false;
+	}
 
 	// find all pak files in this directory
 	pakfile = BuildOSPath( path, dir, "" );
@@ -7617,7 +7653,10 @@ idFileSystemLocal::ClearPureChecksums
 void idFileSystemLocal::ClearPureChecksums( void ) {
 	common->DPrintf( "Cleared pure server lock\n" );
 	serverPaks.Clear();
-	cachedContentKeyValid = false;
+	{
+		std::lock_guard<std::mutex> lock( contentKeyLock );
+		cachedContentKeyValid = false;
+	}
 	pureImageCacheEvictionPending = false;
 	memset( gamePakForOS, 0, sizeof( gamePakForOS ) );
 }
@@ -8156,7 +8195,10 @@ void idFileSystemLocal::Shutdown( bool reloading ) {
 	// any FS_ calls will now be an error until reinitialized
 	searchPaths = NULL;
 	addonPaks = NULL;
-	cachedContentKeyValid = false;
+	{
+		std::lock_guard<std::mutex> lock( contentKeyLock );
+		cachedContentKeyValid = false;
+	}
 
 	cmdSystem->RemoveCommand( "path" );
 	cmdSystem->RemoveCommand( "dir" );
@@ -8536,8 +8578,8 @@ idFile *idFileSystemLocal::OpenFileReadSearch( const char *relativePath, int sea
 
 			dir = search->dir;
 
-			if(gamedir && strlen(gamedir)) {
-				if(dir->gamedir != gamedir) {
+			if ( gamedir && gamedir[0] ) {
+				if ( dir->gamedir != gamedir ) {
 					continue;
 				}
 			}

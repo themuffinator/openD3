@@ -148,11 +148,30 @@ idRenderModel *idRenderModelPrt::InstantiateDynamicModel( const struct renderEnt
 			surf->geometry = R_AllocStaticTriSurf();
 			R_AllocStaticTriSurfVerts( surf->geometry, geometryCounts.numVerts );
 			R_AllocStaticTriSurfIndexes( surf->geometry, geometryCounts.numIndexes );
-			R_AllocStaticTriSurfPlanes( surf->geometry, geometryCounts.numIndexes );
+			// Quad topology is invariant across frames; pre-fill the full index
+			// table once at allocation instead of rewriting it every frame.
+			glIndex_t *indexes = surf->geometry->indexes;
+			int idx = 0;
+			for ( int i = 0; i < geometryCounts.numVerts; i += 4 ) {
+				indexes[ idx + 0 ] = i;
+				indexes[ idx + 1 ] = i + 2;
+				indexes[ idx + 2 ] = i + 3;
+				indexes[ idx + 3 ] = i;
+				indexes[ idx + 4 ] = i + 3;
+				indexes[ idx + 5 ] = i + 1;
+				idx += 6;
+			}
 		}
 		// A declaration reload can change a stage's material without changing its
 		// geometry requirements, so cached surfaces must refresh the shader too.
 		surf->shader = stage->material;
+
+		const float lifeMs = stage->particleLife * 1000.0f;
+		const float invLifeMs = 1.0f / lifeMs;
+		const float bunchScale = lifeMs * stage->spawnBunching / static_cast<float>( stage->totalParticles );
+		const float stopTimeParm = renderEntity->shaderParms[ SHADERPARM_PARTICLE_STOPTIME ];
+		const bool hasStopTime = ( stopTimeParm != 0.0f );
+		const float stopTimeMs = stopTimeParm * 1000.0f;
 
 		int numVerts = 0;
 		idDrawVert *verts = surf->geometry->verts;
@@ -161,7 +180,7 @@ idRenderModel *idRenderModelPrt::InstantiateDynamicModel( const struct renderEnt
 			steppingRandom.RandomInt();
 			previousCycleRandom.RandomInt();
 
-			const int bunchOffset = stage->particleLife * 1000 * stage->spawnBunching * index / stage->totalParticles;
+			const int bunchOffset = static_cast<int>( bunchScale * index );
 			const int particleAge = stageAge - bunchOffset;
 			const int particleCycle = particleAge / stage->cycleMsec;
 			if ( particleCycle < 0 || ( stage->cycles != 0 && particleCycle >= stage->cycles ) ) {
@@ -169,12 +188,11 @@ idRenderModel *idRenderModelPrt::InstantiateDynamicModel( const struct renderEnt
 			}
 			g.random = particleCycle == stageCycle ? steppingRandom : previousCycleRandom;
 			const int inCycleTime = particleAge - particleCycle * stage->cycleMsec;
-			if ( renderEntity->shaderParms[ SHADERPARM_PARTICLE_STOPTIME ] != 0.0f &&
-					g.renderView->time - inCycleTime >= renderEntity->shaderParms[ SHADERPARM_PARTICLE_STOPTIME ] * 1000 ) {
+			if ( hasStopTime && g.renderView->time - inCycleTime >= stopTimeMs ) {
 				continue;
 			}
 
-			g.frac = static_cast<float>( inCycleTime ) / ( stage->particleLife * 1000 );
+			g.frac = static_cast<float>( inCycleTime ) * invLifeMs;
 			if ( g.frac < 0.0f || g.frac > 1.0f ) {
 				continue;
 			}
@@ -184,21 +202,10 @@ idRenderModel *idRenderModelPrt::InstantiateDynamicModel( const struct renderEnt
 		}
 
 		assert( ( numVerts & 3 ) == 0 && numVerts <= geometryCounts.numVerts );
-		int numIndexes = 0;
-		glIndex_t *indexes = surf->geometry->indexes;
-		for ( int i = 0; i < numVerts; i += 4 ) {
-			indexes[ numIndexes + 0 ] = i;
-			indexes[ numIndexes + 1 ] = i + 2;
-			indexes[ numIndexes + 2 ] = i + 3;
-			indexes[ numIndexes + 3 ] = i;
-			indexes[ numIndexes + 4 ] = i + 3;
-			indexes[ numIndexes + 5 ] = i + 1;
-			numIndexes += 6;
-		}
 		surf->geometry->tangentsCalculated = false;
 		surf->geometry->facePlanesCalculated = false;
 		surf->geometry->numVerts = numVerts;
-		surf->geometry->numIndexes = numIndexes;
+		surf->geometry->numIndexes = ( numVerts >> 2 ) * 6;
 		surf->geometry->bounds = stage->bounds;
 	}
 
@@ -245,7 +252,9 @@ int idRenderModelPrt::Memory() const {
 	if ( particleSystem != NULL ) {
 		total += sizeof( *particleSystem );
 		for ( int i = 0; i < particleSystem->stages.Num(); ++i ) {
-			total += sizeof( particleSystem->stages[i] );
+			if ( particleSystem->stages[i] != NULL ) {
+				total += sizeof( *particleSystem->stages[i] );
+			}
 		}
 	}
 	return total;

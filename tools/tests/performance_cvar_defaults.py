@@ -45,7 +45,7 @@ not have, on a baseline entry the tree no longer defines, and while a changed
 default is waiting for its release note. `--update` rewrites the baseline and
 appends every changed default (name, old, new) to its `pending` list; a
 pending entry is satisfied once the cvar's name appears in an unreleased entry
-of docs/dev/release-completion.md, which is an entry whose heading is dated
+of docs/dev/doom3-rebase.md, which is an entry whose heading is dated
 after the baseline's `released_through`. `--release` clears `pending` and
 moves `released_through` to the release date. A new cvar needs `--update` but
 no release note; a removed one likewise.
@@ -63,7 +63,7 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 BASELINE = "docs/dev/performance-cvar-defaults.json"
-RELEASE_NOTES = "docs/dev/release-completion.md"
+RELEASE_NOTES = "docs/dev/doom3-rebase.md"
 SCHEMA = 1
 
 SOURCE_SUFFIXES = (".cpp", ".h", ".hpp", ".inl", ".mm", ".m", ".c", ".cc")
@@ -85,11 +85,11 @@ SCOPE_NAME_PATTERNS = (
     # Worker threads, and work moved to or from them.
     r"jobs_", r"com_asyncSound", r"com_asyncInput", r"com_forceGenericSIMD", r"com_saveGame\w*OnWorker",
     # Asset loading.
-    r"com_levelLoad", r"com_loadingWarmFirstFrame", r"fs_cache", r"fs_reusePackHandles",
+    r"com_levelLoad", r"com_loadingWarmFirstFrame", r"com_fastMapParse", r"fs_cache", r"fs_mmapPacks", r"fs_reusePackHandles",
     # Per-eye rendering cost.
     r"vr_renderScale", r"vr_performanceLevel", r"vr_refreshRate", r"vr_vehicleStereo", r"vr_mirror",
     # Presentation smoothing between tics, and the retained interface and HUD (their caches and effects).
-    r"g_presentation", r"in_presentationView", r"ui_retained", r"ui_hudLayout",
+    r"g_interpolate", r"g_presentation", r"in_presentationView", r"ui_retained", r"ui_hudLayout",
 )
 SCOPE_NAME_RE = re.compile(r"(?:" + "|".join(SCOPE_NAME_PATTERNS) + r")")
 
@@ -553,8 +553,7 @@ def run_check(repository: Path, baseline_path: Path, notes_path: Path) -> int:
     if rows:
         print(f"performance_cvar_defaults: the tree differs from {BASELINE}\n")
         print(table(rows, ("what", "cvar", "baseline", "tree", "defined in")))
-        print("\nA changed default with a performance cost needs a release note. Measure it "
-              "(performance_suite.py, docs/dev/performance-report.md section 9), write the note in "
+        print("\nA changed default with a performance cost needs a release note. Record the change in "
               f"{RELEASE_NOTES} naming the cvar, then accept the defaults with\n"
               "    python tools/tests/performance_cvar_defaults.py --update\n"
               "A new or removed cvar needs only --update.")

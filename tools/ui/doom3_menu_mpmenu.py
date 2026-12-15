@@ -28,8 +28,8 @@ build_doom3_menus.py writes the document.
 from __future__ import annotations
 
 from doom3_menu_kit import (
-    CANVAS_H, CANVAS_W, FACE_BANK, FACE_DEFAULT, FULL, NO_POINTER, U, Document, absolute, box, colour, font, group, hairline,
-    keyword, label, length, number, path, rgb, solid, stroke, track, typeface, vector, pinned,
+    CANVAS_H, CANVAS_W, FACE_BANK, FACE_DEFAULT, FULL, NO_POINTER, U, Document, add_tab_cycle_events, absolute, box, colour,
+    font, group, hairline, keyword, label, length, number, path, rgb, solid, stroke, track, typeface, vector, pinned,
 )
 from doom3_menu_multiplayer import SKINS, edit_row, flag_row, skin_swatch, step_row
 from doom3_menu_options import CATEGORIES, STR as OPTION_STR, bind_row, choice_row, slider_row
@@ -206,8 +206,8 @@ def main_panel(doc: Document) -> dict:
             node["properties"]["display"] = keyword("block")
             doc.bind(f"{node['id']}.display", node["id"], "display", {"op": "select", "args": [on, shown, "none" if shown == "block" else "block"]})
             row_labels.append(node)
-    red = toggle(doc, "mp_team_red", "#str_02499", 134, 86, "mpTeamToggle", {"op": "==", "args": [{"state": "mp.team"}, 0]}, teams)
-    blue = toggle(doc, "mp_team_blue", "#str_02500", 191, 86, "mpTeamToggle", {"op": "==", "args": [{"state": "mp.team"}, 1]}, teams)
+    red = toggle(doc, "mp_team_red", "#str_02499", 134, 86, "mpTeamRed", {"op": "==", "args": [{"state": "mp.team"}, 0]}, teams)
+    blue = toggle(doc, "mp_team_blue", "#str_02500", 191, 86, "mpTeamBlue", {"op": "==", "args": [{"state": "mp.team"}, 1]}, teams)
     yes = toggle(doc, "mp_vote_yes", "#str_00836", 134, 119, "mpVoteYes", None, voting)
     no = toggle(doc, "mp_vote_no", "#str_00837", 191, 119, "mpVoteNo", None, voting)
 
@@ -415,7 +415,8 @@ def controls_panel(doc: Document) -> dict:
         doc.bind(f"mpc-rows-{index}.display", f"mpc-rows-{index}", "display",
                  {"op": "select", "args": [{"op": "==", "args": [{"state": "controls.tab"}, index]}, "block", "none"]})
         content.append(holder)
-    doc.events["onSecondary"] = [{"op": "action", "action": "controlsClear"}]
+    doc.events["onSecondary"] = [{"op": "if", "condition": {"op": "==", "args": [{"state": "mp.tab"}, PANEL_TABS["controls"]]},
+                                  "then": [{"op": "action", "action": "controlsClear"}]}]
     return panel("mp-controls", 246, 82, (60, 39, 451, 295), content, leading_frame=True)
 
 
@@ -427,13 +428,13 @@ def options_panel(doc: Document) -> dict:
         doc.state[f"cvar.{cvar}"] = {"type": "boolean", "initial": False, "cvar": cvar}
         return choice_row(doc, ident, key, 8 + 24 * position, cvar, True, False, {"state": f"cvar.{cvar}"})
 
-    doc.state["cvar.m_pitch"] = {"type": "number", "initial": 0.022, "cvar": "m_pitch"}
+    doc.state["cvar.m_invertLook"] = {"type": "number", "initial": 0, "cvar": "m_invertLook"}
     doc.state["cvar.m_smooth"] = {"type": "number", "initial": 1, "cvar": "m_smooth"}
     doc.state["cvar.sensitivity"] = {"type": "number", "initial": 5, "cvar": "sensitivity"}
     rows = [flag("mpo_freelook", "#str_02141", 0, "in_freeLook"), flag("mpo_decals", "#str_02132", 1, "g_decals"),
             flag("mpo_reload", "#str_02134", 2, "ui_autoReload"), flag("mpo_switch", "#str_02135", 3, "ui_autoSwitch"),
             flag("mpo_hud", "#str_02136", 4, "g_showHud"), flag("mpo_gun", "#str_02137", 5, "ui_showGun"),
-            choice_row(doc, "mpo_invert", "#str_02138", 8 + 24 * 6, "m_pitch", "-0.022", "0.022", {"op": "<", "args": [{"state": "cvar.m_pitch"}, 0]}),
+            choice_row(doc, "mpo_invert", "#str_02138", 8 + 24 * 6, "m_invertLook", 1, 0, {"op": "!=", "args": [{"state": "cvar.m_invertLook"}, 0]}),
             slider_row(doc, "mpo_smooth", "#str_02139", 8 + 24 * 7, "m_smooth", "cvar.m_smooth", 1, 8, 1, 0),
             slider_row(doc, "mpo_sensitivity", "#str_02140", 8 + 24 * 8, "sensitivity", "cvar.sensitivity", 1, 30, 0.5, 1)]
     # The shared rows stand 20 u in; the panel's stand 7 u in.
@@ -462,8 +463,9 @@ def multiplayer_menu_document() -> dict:
         # The adapter keeps this: the chat field holds text not yet entered.
         "ui.numberDraftsPending": {"type": "boolean", "initial": False},
     })
-    for verb in ("mpClose", "mpDisconnect", "quit", "mpSystem", "mpReady", "mpSpectate", "mpTeamToggle", "mpVoteYes", "mpVoteNo", "mpChat",
-                 "mpChatMode", "mpClick", "controlsBind", "controlsClear", "mpVoteType", "mpVoteItem", "mpCallVote"):
+    for verb in ("mpClose", "mpDisconnect", "quit", "mpSystem", "mpReady", "mpSpectate", "mpTeamRed", "mpTeamBlue", "mpTeamToggle",
+                 "mpVoteYes", "mpVoteNo", "mpChat", "mpChatMode", "mpClick", "controlsBind", "controlsClear", "mpVoteType", "mpVoteItem",
+                 "mpCallVote"):
         doc.session(verb)
     tabs = [tab(doc, *entry) for entry in TABS]
     panels = []
@@ -493,8 +495,17 @@ def multiplayer_menu_document() -> dict:
     # The session raises `open` as the card covers the game's menu and
     # `release` as the menu closes.
     doc.events["open"] = [{"op": "setState", "values": {"mp.shown": True, "mp.tab": 0, "vote.type": -1, "vote.item_count": 0}},
-                          {"op": "playTimeline", "timeline": "mpHint"}, {"op": "playTimeline", "timeline": "mpFlicker"}]
+                          {"op": "playTimeline", "timeline": "mpHint"}, {"op": "playTimeline", "timeline": "mpFlicker"},
+                          {"op": "focus", "control": "mp_tab_main"}]
     doc.events["release"] = [{"op": "setState", "values": {"mp.shown": False}}]
     doc.events["onBack"] = [{"op": "action", "action": "mpClose"}]
+    add_tab_cycle_events(doc, "mp.tab", [
+        (PANEL_TABS["main"], "mp_tab_mainOpen"),
+        (PANEL_TABS["vote"], "mp_tab_voteOpen"),
+        (PANEL_TABS["player"], "mp_tab_playerOpen"),
+        (PANEL_TABS["controls"], "mp_tab_controlsOpen"),
+        (PANEL_TABS["options"], "mp_tab_optionsOpen"),
+        (PANEL_TABS["exit"], "mp_tab_exitOpen"),
+    ])
     root = group("screen", {**FULL, "font-family": font(FACE_DEFAULT), "font-size": length(18), "color": colour([1, 1, 1, 1])}, [stage])
     return doc.build(root)

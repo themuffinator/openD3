@@ -400,6 +400,7 @@ class Document:
         never latches. A timeline starts from the property's current value, so
         a jump is a 1 ms step."""
         ids = {}
+        seen: dict[str, str] = {}
         for state in ("default", "hover", "focus", "pressed", "disabled"):
             tracks, longest = [], 2
             for part in parts:
@@ -420,9 +421,14 @@ class Document:
                     keys, end = [(0, value), (150, value)], 150
                 tracks.append(track(node, prop, keys))
                 longest = max(longest, end)
-            ident = f"{control}.{state}"
-            self.timeline(ident, longest, tracks)
-            ids[state] = ident
+            sig = json.dumps((longest, tracks), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+            if sig in seen:
+                ids[state] = seen[sig]
+            else:
+                ident = f"{control}.{state}"
+                self.timeline(ident, longest, tracks)
+                seen[sig] = ident
+                ids[state] = ident
         return ids
 
     def hint_line(self, prompts: list | None = None) -> dict:
@@ -459,6 +465,33 @@ class Document:
                      [prompt_row(self, prompts), wipe])
 
     def build(self, root: dict) -> dict:
+        # Intern repeated vector path lists (>= 2 nodes) into document symbols
+        # so the runtime shares immutable VectorPath geometry zero-copy and
+        # serialized .rui files stay compact.
+        existing: dict[str, str] = {}
+        for name, sym_paths in self.symbols.items():
+            existing[json.dumps(sym_paths, ensure_ascii=False, sort_keys=True, separators=(",", ":"))] = name
+        buckets: dict[str, list[dict]] = {}
+        for node in walk(root):
+            if node.get("type") == "vector" and "paths" in node and "symbol" not in node and node["paths"]:
+                key = json.dumps(node["paths"], ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+                buckets.setdefault(key, []).append(node)
+        next_sym = 0
+        for key, nodes in buckets.items():
+            sym_name = existing.get(key)
+            if sym_name is None:
+                if len(nodes) < 2:
+                    continue
+                while f"sym_{next_sym}" in self.symbols:
+                    next_sym += 1
+                sym_name = f"sym_{next_sym}"
+                next_sym += 1
+                self.symbols[sym_name] = nodes[0]["paths"]
+                existing[key] = sym_name
+            for node in nodes:
+                del node["paths"]
+                node["symbol"] = sym_name
+
         result = {"format": "retained-ui", "version": 1, "id": self.ident,
                   "canvas": {"height": CANVAS_H, "minWidth": CANVAS_W}}
         if self.state:
@@ -476,6 +509,25 @@ class Document:
         result["timelines"] = self.timelines
         result["root"] = root
         return result
+
+
+def add_tab_cycle_events(doc: Document, state_key: str, tab_events: list[tuple[int, str]],
+                         guard: dict | None = None) -> None:
+    """Wire onTabPrevious / onTabNext (Q/E, LB/RB) to cycle through `tab_events`:
+    [(tab_index, event_name), ...] in order, optionally gated by `guard`."""
+    def build_chain(step: int) -> list:
+        chain: list = [{"op": "call", "event": tab_events[0][1]}]
+        for idx in range(len(tab_events) - 1, -1, -1):
+            cur_val = tab_events[idx][0]
+            target_ev = tab_events[(idx + step) % len(tab_events)][1]
+            chain = [{"op": "if", "condition": {"op": "==", "args": [{"state": state_key}, cur_val]},
+                      "then": [{"op": "call", "event": target_ev}], "else": chain}]
+        if guard is not None:
+            return [{"op": "if", "condition": guard, "then": chain}]
+        return chain
+
+    doc.events["onTabPrevious"] = build_chain(-1)
+    doc.events["onTabNext"] = build_chain(1)
 
 
 def control(doc: Document, key: str, ids: dict, *, action: str | None = None, event: str | None = None,
@@ -739,16 +791,9 @@ HEADER = """// Copyright (C) 2026 DarkMatter Productions. GPL-3.0-or-later.
 
 
 def encode(value, depth: int = 0) -> str:
-    """Structured JSON with every small object or array on one line."""
-    flat = json.dumps(value, ensure_ascii=False)
-    if len(flat) <= 110 or not isinstance(value, (dict, list)) or not value:
-        return flat
-    pad, inner = " " * depth, " " * (depth + 1)
-    if isinstance(value, dict):
-        items = [f"{inner}{json.dumps(key, ensure_ascii=False)}: {encode(item, depth + 1)}" for key, item in value.items()]
-        return "{\n" + ",\n".join(items) + "\n" + pad + "}"
-    items = [f"{inner}{encode(item, depth + 1)}" for item in value]
-    return "[\n" + ",\n".join(items) + "\n" + pad + "]"
+    """Compact deterministic JSON for minimal .rui size and fast startup parsing."""
+    _ = depth
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
 def render(document: dict) -> str:

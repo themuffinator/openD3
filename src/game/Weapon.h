@@ -123,6 +123,9 @@ public:
 
 	// Visual presentation
 	void					PresentWeapon( bool showViewModel );
+	idAnimatedEntity *		GetWorldModel( void ) const { return worldModel.GetEntity(); }
+	void					ApplyPresentationTransform( const idVec3 &fromOrg, const idMat3 &fromAxis, const idVec3 &toOrg, const idMat3 &toAxis, bool hasRotation );
+	void					RestorePresentationTransform( void );
 	int						GetZoomFov( void );
 	void					GetWeaponAngleOffsets( int *average, float *scale, float *max );
 	void					GetWeaponTimeOffsets( float *time, float *scale );
@@ -288,6 +291,7 @@ private:
 	int						lastAttack;			// last time an attack occured
 	renderLight_t			nozzleGlow;			// nozzle light
 	int						nozzleGlowHandle;	// handle for nozzle light
+	bool					presentationLightsDirty; // transient: view lights shifted for interpolation/late look
 
 	idVec3					nozzleGlowColor;	// color of the nozzle glow
 	const idMaterial *		nozzleGlowShader;	// shader for glow light

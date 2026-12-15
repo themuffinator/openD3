@@ -447,6 +447,20 @@ private:
 	bool				retainedNotify;		// notify lines show
 	retainedLayout_t	retainedLayout;
 	std::unordered_map<std::string, std::string>	retainedState;	// what was last published, by state name
+	uint64_t			retainedLogRevision;	// bumped on PrintToBuffer / RebuildBufferFromHistory / Clear
+	bool				retainedLogCacheValid;
+	uint64_t			retainedLogCacheRev;
+	int					retainedLogCacheRowLine;
+	int					retainedLogCacheSlots;
+	bool				retainedLogCacheSel;
+	int					retainedLogCacheSelStartLine;
+	int					retainedLogCacheSelStartCol;
+	int					retainedLogCacheSelEndLine;
+	int					retainedLogCacheSelEndCol;
+	bool				retainedLogCacheLayoutValid;
+	float				retainedLogCacheDpX;
+	float				retainedLogCacheAdvance;
+	bool				retainedClosedPublished;
 	int					keyboardPreference;	// the keyboard key: -1 hidden, 0 as the input asks, 1 shown
 	bool				keyboardShown;		// the on-screen keyboard types into the console
 	float				keyboardTop;		// its panel's top, in dp on the 720 dp canvas
@@ -704,6 +718,7 @@ static bool Con_ConsoleCellForCodePoint( unsigned int codePoint, int &cell ) {
 }
 
 void idConsoleLocal::PrintToBuffer( const char *txt, bool markNotifyTime ) {
+	++retainedLogRevision;
 	int c, l;
 	int color = idStr::ColorIndex( C_COLOR_CONSOLE );
 	const int width = lineWidth;
@@ -793,6 +808,7 @@ void idConsoleLocal::PrintToBuffer( const char *txt, bool markNotifyTime ) {
 }
 
 void idConsoleLocal::RebuildBufferFromHistory( void ) {
+	++retainedLogRevision;
 	const int scrollback = idMath::ClampInt( 0, CON_MAX_TOTAL_LINES - 1, current - display );
 	const short blankCell = ( idStr::ColorIndex( C_COLOR_CONSOLE ) << 8 ) | ' ';
 
@@ -1418,6 +1434,20 @@ void idConsoleLocal::Init( void ) {
 	retainedNotify = false;
 	memset( &retainedLayout, 0, sizeof( retainedLayout ) );
 	retainedState.clear();
+	retainedLogRevision = 1;
+	retainedLogCacheValid = false;
+	retainedLogCacheRev = 0;
+	retainedLogCacheRowLine = 0;
+	retainedLogCacheSlots = 0;
+	retainedLogCacheSel = false;
+	retainedLogCacheSelStartLine = 0;
+	retainedLogCacheSelStartCol = 0;
+	retainedLogCacheSelEndLine = -1;
+	retainedLogCacheSelEndCol = 0;
+	retainedLogCacheLayoutValid = false;
+	retainedLogCacheDpX = 0.0f;
+	retainedLogCacheAdvance = 0.0f;
+	retainedClosedPublished = false;
 	keyboardPreference = 0;
 	keyboardShown = false;
 	keyboardTop = 0.0f;
@@ -1478,6 +1508,8 @@ void idConsoleLocal::LoadGraphics() {
 	retainedDrawn = false;
 	retainedPending = false;
 	retainedState.clear();
+	retainedLogCacheValid = false;
+	retainedClosedPublished = false;
 	if ( retainedLayout.valid ) {
 		retainedLayout.valid = false;
 	}
@@ -1652,6 +1684,7 @@ idConsoleLocal::Clear
 void idConsoleLocal::Clear() {
 	int		i;
 
+	++retainedLogRevision;
 	for ( i = 0 ; i < CON_TEXTSIZE ; i++ ) {
 		text[i] = (idStr::ColorIndex(C_COLOR_CYAN)<<8) | ' ';
 	}
@@ -5498,6 +5531,8 @@ bool idConsoleLocal::RetainedPresentation( void ) {
 		// The console takes its own input and draws its own pointer.
 		retainedGui->SetInteractive( false );
 		retainedState.clear();
+		retainedLogCacheValid = false;
+		retainedClosedPublished = false;
 		retainedPending = false;
 	}
 	return true;
@@ -5717,30 +5752,36 @@ void idConsoleLocal::PublishRetainedRuns( const char *prefix, const std::string 
 	int starts[oq4console::RETAINED_SEGMENTS];
 	int runColours[oq4console::RETAINED_SEGMENTS];
 	const int runs = oq4console::SplitSegments( colours, count, oq4console::RETAINED_SEGMENTS, starts, runColours );
-	// The cells are one scalar value apiece; find each run's bytes.
-	std::vector<size_t> offsets;
-	offsets.reserve( count + 1 );
-	for ( size_t i = 0; i < utf8.size(); ++i ) {
+	// The cells are one scalar value apiece; find each run's bytes without heap allocations.
+	size_t offsets[CON_LINE_STRIDE + 1];
+	int offsetCount = 0;
+	for ( size_t i = 0; i < utf8.size() && offsetCount < CON_LINE_STRIDE; ++i ) {
 		if ( ( static_cast<unsigned char>( utf8[i] ) & 0xC0 ) != 0x80 ) {
-			offsets.push_back( i );
+			offsets[offsetCount++] = i;
 		}
 	}
-	offsets.push_back( utf8.size() );
+	offsets[offsetCount++] = utf8.size();
+	char runBuf[CON_LINE_STRIDE * 4 + 1];
 	for ( int j = 0; j < oq4console::RETAINED_SEGMENTS; ++j ) {
-		std::string run;
+		const char *runText = "";
 #if defined( OPEND3 )
 		int colour = 0x00FFFF;
 #else
 		int colour = 0xDCD6C4;
 #endif
-		if ( j < runs && static_cast<size_t>( starts[j] ) < offsets.size() ) {
+		if ( j < runs && starts[j] < offsetCount ) {
 			const int end = j + 1 < runs ? starts[j + 1] : count;
 			const size_t from = offsets[starts[j]];
-			const size_t to = offsets[Min( end, static_cast<int>( offsets.size() ) - 1 )];
-			run = utf8.substr( from, to - from );
+			const size_t to = offsets[Min( end, offsetCount - 1 )];
+			const size_t len = ( to > from ) ? Min( to - from, sizeof( runBuf ) - 1 ) : 0;
+			if ( len > 0 ) {
+				memcpy( runBuf, utf8.data() + from, len );
+			}
+			runBuf[len] = '\0';
+			runText = runBuf;
 			colour = Con_RetainedColour( runColours[j] );
 		}
-		PublishString( va( "%ss%d", prefix, j ), run.c_str() );
+		PublishString( va( "%ss%d", prefix, j ), runText );
 		PublishNumber( va( "%sc%d", prefix, j ), static_cast<float>( colour ) );
 	}
 #endif
@@ -5757,11 +5798,31 @@ in view (0 away, 1 fully down).
 void idConsoleLocal::PublishRetained( float open, bool forced ) {
 #ifndef ID_DEDICATED
 	const bool shown = open > 0.0f;
+	const int notifyTime = idMath::FtoiFast( con_notifyTime.GetFloat() * 1000.0f );
+	const int nowTime = common->GetPresentationTime();
+	if ( !shown ) {
+		bool anyNotify = false;
+		if ( !con_noPrint.GetBool() ) {
+			for ( int i = current - NUM_CON_TIMES + 1; i <= current; ++i ) {
+				if ( i < 0 ) {
+					continue;
+				}
+				const int t = times[i % NUM_CON_TIMES];
+				if ( t != 0 && nowTime - t <= notifyTime ) {
+					anyNotify = true;
+					break;
+				}
+			}
+		}
+		if ( !anyNotify && retainedClosedPublished && !retainedNotify ) {
+			return;
+		}
+	}
+	retainedClosedPublished = !shown;
 	PublishBool( "con.open", shown );
 	PublishString( "con.version", OPEND3_PRODUCT_VERSION );
 
 	// The notify lines, at the view's head while the console is up.
-	const int notifyTime = idMath::FtoiFast( con_notifyTime.GetFloat() * 1000.0f );
 	int notifySlot = 0;
 	std::string text;
 	int colours[CON_LINE_STRIDE];
@@ -5771,7 +5832,7 @@ void idConsoleLocal::PublishRetained( float open, bool forced ) {
 				continue;
 			}
 			const int time = times[i % NUM_CON_TIMES];
-			if ( time == 0 || common->GetPresentationTime() - time > notifyTime ) {
+			if ( time == 0 || nowTime - time > notifyTime ) {
 				continue;
 			}
 			const int count = RetainedLineText( i, text, colours );
@@ -5811,31 +5872,57 @@ void idConsoleLocal::PublishRetained( float open, bool forced ) {
 	if ( selection ) {
 		GetLogSelectionRange( startLine, startColumn, endLine, endColumn );
 	}
-	std::vector<float> carets;
-	for ( int slot = 0; slot < oq4console::RETAINED_ROWS; ++slot ) {
-		const int line = rowLine - slot;
-		const int count = slot < slots ? RetainedLineText( line, text, colours ) : 0;
-		if ( slot >= slots ) {
-			text.clear();
-		}
-		PublishRetainedRuns( va( "con.r%d", slot ), text, colours, count );
-		float selLeft = 0.0f, selWidth = 0.0f;
-		if ( selection && slot < slots && line >= startLine && line <= endLine && retainedLayout.valid ) {
-			const int from = line == startLine ? startColumn : 0;
-			const int to = line == endLine ? endColumn : lineWidth;
-			if ( to > from ) {
-				const bool measured = count > 0 && RetainedCarets( "con-measure", text, carets );
-				const float *caretData = measured ? carets.data() : NULL;
-				const int caretCount = measured ? static_cast<int>( carets.size() ) : 1;
-				const float zero = 0.0f;
-				const float left = oq4console::CaretAt( measured ? caretData : &zero, caretCount, from, retainedLayout.logAdvance );
-				const float right = oq4console::CaretAt( measured ? caretData : &zero, caretCount, to, retainedLayout.logAdvance );
-				selLeft = left / retainedLayout.dpX;
-				selWidth = Max( 0.0f, right - left ) / retainedLayout.dpX;
+	const bool logUnchanged = retainedLogCacheValid &&
+		retainedLogCacheRev == retainedLogRevision &&
+		retainedLogCacheRowLine == rowLine &&
+		retainedLogCacheSlots == slots &&
+		retainedLogCacheSel == selection &&
+		retainedLogCacheSelStartLine == startLine &&
+		retainedLogCacheSelStartCol == startColumn &&
+		retainedLogCacheSelEndLine == endLine &&
+		retainedLogCacheSelEndCol == endColumn &&
+		retainedLogCacheLayoutValid == retainedLayout.valid &&
+		( !selection || ( retainedLogCacheDpX == retainedLayout.dpX && retainedLogCacheAdvance == retainedLayout.logAdvance ) );
+	if ( !logUnchanged ) {
+		retainedLogCacheValid = true;
+		retainedLogCacheRev = retainedLogRevision;
+		retainedLogCacheRowLine = rowLine;
+		retainedLogCacheSlots = slots;
+		retainedLogCacheSel = selection;
+		retainedLogCacheSelStartLine = startLine;
+		retainedLogCacheSelStartCol = startColumn;
+		retainedLogCacheSelEndLine = endLine;
+		retainedLogCacheSelEndCol = endColumn;
+		retainedLogCacheLayoutValid = retainedLayout.valid;
+		retainedLogCacheDpX = retainedLayout.dpX;
+		retainedLogCacheAdvance = retainedLayout.logAdvance;
+
+		std::vector<float> carets;
+		for ( int slot = 0; slot < oq4console::RETAINED_ROWS; ++slot ) {
+			const int line = rowLine - slot;
+			const int count = slot < slots ? RetainedLineText( line, text, colours ) : 0;
+			if ( slot >= slots ) {
+				text.clear();
 			}
+			PublishRetainedRuns( va( "con.r%d", slot ), text, colours, count );
+			float selLeft = 0.0f, selWidth = 0.0f;
+			if ( selection && slot < slots && line >= startLine && line <= endLine && retainedLayout.valid ) {
+				const int from = line == startLine ? startColumn : 0;
+				const int to = line == endLine ? endColumn : lineWidth;
+				if ( to > from ) {
+					const bool measured = count > 0 && RetainedCarets( "con-measure", text, carets );
+					const float *caretData = measured ? carets.data() : NULL;
+					const int caretCount = measured ? static_cast<int>( carets.size() ) : 1;
+					const float zero = 0.0f;
+					const float left = oq4console::CaretAt( measured ? caretData : &zero, caretCount, from, retainedLayout.logAdvance );
+					const float right = oq4console::CaretAt( measured ? caretData : &zero, caretCount, to, retainedLayout.logAdvance );
+					selLeft = left / retainedLayout.dpX;
+					selWidth = Max( 0.0f, right - left ) / retainedLayout.dpX;
+				}
+			}
+			PublishNumber( va( "con.r%dsl", slot ), selLeft );
+			PublishNumber( va( "con.r%dsw", slot ), selWidth );
 		}
-		PublishNumber( va( "con.r%dsl", slot ), selLeft );
-		PublishNumber( va( "con.r%dsw", slot ), selWidth );
 	}
 
 	// The scrollbar, and the lines under a scrolled-back view.

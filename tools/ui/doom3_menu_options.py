@@ -20,8 +20,8 @@ build_doom3_menus.py writes the documents.
 from __future__ import annotations
 
 from doom3_menu_kit import (
-    FACE_BANK, FACE_DEFAULT, FULL, NO_POINTER, U, Document, absolute, box, colour, dialog, group, item_outline, keyword,
-    label, length, nav_button, number, path, rgb, solid, stroke, token, track, typeface, vector,
+    FACE_BANK, FACE_DEFAULT, FULL, NO_POINTER, U, Document, add_tab_cycle_events, absolute, box, colour, dialog, group,
+    item_outline, keyword, label, length, nav_button, number, path, rgb, solid, stroke, token, track, typeface, vector,
 )
 from doom3_menu_pages import EDGE, PLACEHOLDER, WHOLE, glow_button, name_field, page_frame, page_shell, title_and_rule
 from doom3_menu_prompts import KEY_DEL, STANDARD, VERB_CLEAR
@@ -77,7 +77,8 @@ def row_plate(ident: str, width: float) -> dict:
 
 
 def row_label(ident: str, key: str, left: float, width: float, align: str) -> dict:
-    return label(f"{ident}-label", key, {**box(left, 0, width, 16), **typeface(FACE_BANK, 0.25, 16, token("text.active"), align), **NO_POINTER})
+    return label(f"{ident}-label", key, {**box(left, 0, width, 16), **typeface(FACE_BANK, 0.25, 16, token("text.active"), align),
+                                         "overflow": keyword("hidden"), **NO_POINTER})
 
 
 def value_states(doc: Document, ident: str, nodes: tuple) -> dict:
@@ -299,10 +300,11 @@ def controls_document() -> dict:
 
     doc.events["onSecondary"] = [{"op": "if", "condition": is_bind_tab, "then": [{"op": "action", "action": "controlsClear"}]}]
     doc.events["onBack"] = [{"op": "call", "event": "pageClose"}]
+    add_tab_cycle_events(doc, "controls.tab", [(idx, f"controlsTab{idx}") for idx in range(6)])
     bar = apply_bar(doc, STR["apply"], 267, STR["controls.apply.hint"])
     return page_frame(doc, page_shell(doc, CONTROLS_PLATE, BRIDGE, FLAIRS), content, bar, [], on_canvas=True, content_box=(165, 50, 456, 350),
-                      prompts=[*STANDARD, ("secondary", VERB_CLEAR, {"key": KEY_DEL})],
-                      back="controlsBack")
+                      prompts=[*STANDARD, ("secondary", VERB_CLEAR, {"key": KEY_DEL, "when": is_bind_tab})],
+                      back="controlsBack", initial_focus="controls_tab_0")
 
 
 # --------------------------------------------------------------- GAME OPTIONS
@@ -514,6 +516,8 @@ def game_options_document() -> dict:
     doc.events["onBack"] = [{"op": "if", "condition": {"state": "storageModal.visible"},
                              "then": [{"op": "call", "event": "storageClose"}],
                              "else": [{"op": "call", "event": "pageClose"}]}]
+    add_tab_cycle_events(doc, "game.tab", [(idx, f"gameTab{idx}") for idx in range(3)],
+                         guard={"op": "!", "args": [{"state": "storageModal.visible"}]})
     bar = apply_bar(doc, STR["apply"], 267, STR["game.apply.hint"])
     return page_frame(doc, page_shell(doc, GAME_PLATE, BRIDGE, FLAIRS), content, bar, [storage_modal], on_canvas=True,
-                      content_box=(165, 50, 456, 350), back="gameBack")
+                      content_box=(165, 50, 456, 350), back="gameBack", initial_focus="game_tab_0")

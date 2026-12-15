@@ -864,8 +864,9 @@ void VectorElement::Configure(const Node& node, Host& owner, RuntimeStatistics& 
 	// draw into the layer at full opacity, overlapping or not (a dialog's
 	// pulsing glow beside its buttons).
 	const bool leaf=node.children.empty() && !hasMask && !node.control;
-	const bool picture=node.paths.empty() && (node.type=="text" || node.type=="image" || coordinatesImage);
-	const bool artwork=node.type=="vector" && !node.paths.empty() && !node.legacyText && !coordinatesImage && !node.properties.contains("image");
+	const auto& nodePaths=node.Paths();
+	const bool picture=nodePaths.empty() && (node.type=="text" || node.type=="image" || coordinatesImage);
+	const bool artwork=node.type=="vector" && !nodePaths.empty() && !node.legacyText && !coordinatesImage && !node.properties.contains("image");
 	replayOpacity=leaf && (picture || artwork) ? std::make_shared<float>(1.f) : nullptr;
 	replayText=replayOpacity && node.type=="text" && !node.properties.contains("image");
 	additiveImage=node.properties.contains("image-blend") && node.properties.at("image-blend").text=="additive";

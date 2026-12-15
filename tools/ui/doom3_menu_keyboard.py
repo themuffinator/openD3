@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from doom3_menu_kit import (
     CANVAS_H, CANVAS_W, FACE_BANK, FULL, NO_POINTER, Document, absolute, colour, group, hairline, keyword, label,
-    length, number, outset, outset_box, path, rgb, solid, stroke, token, typeface, vector,
+    length, number, outset, outset_box, path, pinned, rgb, solid, stroke, token, typeface, vector,
 )
 from doom3_menu_pages import PLACEHOLDER
 
@@ -245,8 +245,10 @@ def keyboard_document() -> dict:
                                                     {"op": "select", "args": [console, console_foot, foot]}]})
     doc.bind("osk-panel.height", "osk-panel", "height", {"op": "select", "args": [console, CONSOLE_H, PANEL_H]})
 
-    canvas = group("canvas", {"position": keyword("relative"), "display": keyword("block"),
-                              "width": length(CANVAS_W), "height": length(CANVAS_H),
-                              "margin-left": keyword("auto"), "margin-right": keyword("auto")}, [panel])
-    root = group("root", {**FULL, "overflow": keyword("hidden")}, [canvas])
+    # Pin the 720 dp keyboard band to the bottom of the viewport so portrait/tall
+    # views never float the on-screen keyboard mid-screen.
+    canvas = group("canvas", {**absolute(top=0, width=CANVAS_W, height=CANVAS_H), "left": length(50, "%"),
+                              "margin-left": length(-CANVAS_W / 2)}, [panel])
+    band = group("stage-low", pinned("bottom"), [canvas])
+    root = group("root", {**FULL, "overflow": keyword("hidden")}, [band])
     return doc.build(root)

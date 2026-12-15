@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from doom3_menu_kit import (
     FACE_AN, FACE_BANK, FULL, NO_POINTER, Document, absolute, colour, font, group, keyword, label, length, number,
-    path, rgb, solid, stroke, token, vector,
+    path, pinned, rgb, solid, stroke, token, vector,
 )
 
 PLACEHOLDER = "#str_231308"
@@ -137,6 +137,9 @@ def subtitles_document() -> dict:
     doc.bind("sub-panel.height", "sub-panel", "height", panel_h)
     doc.bind("sub-panel.display", "sub-panel", "display", op("select", st("sub.visible"), "block", "none"))
 
+    # Pin the 720 dp subtitle band to the bottom edge so subtitles stay anchored
+    # above Doom 3's HUD strip on both widescreen and tall/portrait views.
+    band = group("stage-low", {**pinned("bottom"), **NO_POINTER}, [panel])
     root = group("screen", {**FULL, **NO_POINTER, "font-family": font(FACE_AN), "font-size": length(18),
-                            "color": colour(token("text.active"))}, [panel])
+                            "color": colour(token("text.active"))}, [band])
     return doc.build(root)

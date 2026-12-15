@@ -1143,6 +1143,7 @@ void idEntity::FreeModelDef( void ) {
 		gameRenderWorld->FreeEntityDef( modelDefHandle );
 		modelDefHandle = -1;
 	}
+	ResetInterpolation();
 }
 
 /*
@@ -1472,6 +1473,17 @@ void idEntity::ResetInterpolation( void ) {
 idEntity::ApplyInterpolation
 ================
 */
+static ID_INLINE bool IsOrthonormalMat3( const idMat3 &m ) {
+	const float eps = 1e-3f;
+	return idMath::Fabs( m[0].LengthSqr() - 1.0f ) < eps &&
+		idMath::Fabs( m[1].LengthSqr() - 1.0f ) < eps &&
+		idMath::Fabs( m[2].LengthSqr() - 1.0f ) < eps &&
+		idMath::Fabs( m[0] * m[1] ) < eps &&
+		idMath::Fabs( m[1] * m[2] ) < eps &&
+		idMath::Fabs( m[2] * m[0] ) < eps &&
+		m.Determinant() > 0.0f;
+}
+
 bool idEntity::ApplyInterpolation( float alpha, int nowTime ) {
 	if ( !prevInterpValid || modelDefHandle == -1 || renderEntity.hModel == NULL || IsHidden() ) {
 		RestoreInterpolation();
@@ -1488,21 +1500,24 @@ bool idEntity::ApplyInterpolation( float alpha, int nowTime ) {
 		RestoreInterpolation();
 		return false;
 	}
-	const float axisMatch =
-		prevInterpAxis[0] * renderEntity.axis[0] +
-		prevInterpAxis[1] * renderEntity.axis[1] +
-		prevInterpAxis[2] * renderEntity.axis[2];
-	if ( distSqr <= 1e-4f && axisMatch >= 2.99995f ) {
+	const bool axisChanged = !prevInterpAxis.Compare( renderEntity.axis, 1e-4f );
+	if ( distSqr <= 1e-4f && !axisChanged ) {
 		RestoreInterpolation();
 		return false;
 	}
 
 	renderEntity_t interpParms = renderEntity;
 	interpParms.origin.Lerp( prevInterpOrigin, renderEntity.origin, alpha );
-	if ( axisMatch < 2.99995f ) {
-		idQuat q;
-		q.Slerp( prevInterpAxis.ToQuat(), renderEntity.axis.ToQuat(), alpha );
-		interpParms.axis = q.ToMat3();
+	if ( axisChanged ) {
+		if ( IsOrthonormalMat3( prevInterpAxis ) && IsOrthonormalMat3( renderEntity.axis ) ) {
+			idQuat q;
+			q.Slerp( prevInterpAxis.ToQuat(), renderEntity.axis.ToQuat(), alpha );
+			interpParms.axis = q.ToMat3();
+		} else {
+			interpParms.axis[0].Lerp( prevInterpAxis[0], renderEntity.axis[0], alpha );
+			interpParms.axis[1].Lerp( prevInterpAxis[1], renderEntity.axis[1], alpha );
+			interpParms.axis[2].Lerp( prevInterpAxis[2], renderEntity.axis[2], alpha );
+		}
 	}
 	gameRenderWorld->UpdateEntityDef( modelDefHandle, &interpParms );
 	interpApplied = true;

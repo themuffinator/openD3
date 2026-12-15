@@ -2995,11 +2995,13 @@ void R_AddLightSurfaces( void ) {
 
 		// evaluate the light shader registers (reuse ConstantRegisters directly
 		// whenever no additive tiny-value snapping is needed)
-		light->parms.shaderParms[SHADERPARM_DISTANCE] = R_CalcViewAndLightDistance( tr.viewDef, &light->parms );
 		const float *constRegs = lightShader->ConstantRegisters();
 		float *writableLightRegs = NULL;
 		const float *lightRegs = constRegs;
 		if ( constRegs == NULL ) {
+			if ( lightShader->UsesDistance() ) {
+				light->parms.shaderParms[SHADERPARM_DISTANCE] = R_CalcViewAndLightDistance( tr.viewDef, &light->parms );
+			}
 			writableLightRegs = (float *)R_FrameAlloc( lightShader->GetNumRegisters() * sizeof( float ) );
 			idSoundEmitter *lightSoundEmitter = R_GetShaderSoundEmitter( light->parms.referenceSound, light->parms.referenceSoundHandle );
 			lightShader->EvaluateRegisters( writableLightRegs, light->parms.shaderParms, tr.viewDef, lightSoundEmitter );
@@ -3502,9 +3504,13 @@ const float *R_SetupDrawSurfShaderRegisters( const viewEntity_t *space, const re
 		soundEmitter = R_GetShaderSoundEmitter( space->entityDef->parms.referenceSound, space->entityDef->parms.referenceSoundHandle );
 	}
 
+	const bool hasReferenceShader = renderEntity != NULL && renderEntity->referenceShader != NULL
+			&& renderEntity->referenceShader->GetNumStages() > 0;
+	const bool needsDistanceParm = shader->UsesDistance()
+			|| ( hasReferenceShader && renderEntity->referenceShader->UsesDistance() );
 	const renderEntity_t *distanceEntity = renderEntity != NULL ? renderEntity :
 		( space != NULL && space->entityDef != NULL ? &space->entityDef->parms : NULL );
-	if ( distanceEntity != NULL ) {
+	if ( needsDistanceParm && distanceEntity != NULL ) {
 		memcpy( generatedShaderParms, shaderParms, sizeof( generatedShaderParms ) );
 		generatedShaderParms[SHADERPARM_DISTANCE] = R_CalcViewAndEntityDistance( tr.viewDef, distanceEntity );
 		shaderParms = generatedShaderParms;
@@ -3513,13 +3519,15 @@ const float *R_SetupDrawSurfShaderRegisters( const viewEntity_t *space, const re
 	// GetStage(0) below returns &stages[0], which is NULL-based when the material
 	// has no stages (idMaterial only allocates the stage array when numStages>0),
 	// so require at least one stage before reading pStage->color.registers.
-	if ( renderEntity != NULL && renderEntity->referenceShader != NULL
-			&& renderEntity->referenceShader->GetNumStages() > 0 ) {
+	if ( hasReferenceShader ) {
 		const shaderStage_t *pStage;
 
 		renderEntity->referenceShader->EvaluateRegisters( refRegs, shaderParms, tr.viewDef, soundEmitter );
 		pStage = renderEntity->referenceShader->GetStage( 0 );
 
+		if ( shaderParms != generatedShaderParms ) {
+			memcpy( generatedShaderParms, shaderParms, sizeof( generatedShaderParms ) );
+		}
 		generatedShaderParms[0] = refRegs[ pStage->color.registers[0] ];
 		generatedShaderParms[1] = refRegs[ pStage->color.registers[1] ];
 		generatedShaderParms[2] = refRegs[ pStage->color.registers[2] ];

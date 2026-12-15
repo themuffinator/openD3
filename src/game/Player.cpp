@@ -959,6 +959,13 @@ idPlayer::idPlayer() {
 	interpPrevViewAxis		= mat3_identity;
 	interpPrevViewTime		= 0;
 	interpPrevViewValid		= false;
+	interpPrevThirdPerson	= false;
+	lastHudGui				= NULL;
+	lastHudUpdateFrame		= -1;
+	lastHudUpdateTime		= -1;
+	lastHudLevelMeter		= -1;
+	lastControllerFeelWeapon = -2;
+	lastControllerFeelValue	= CONTROLLER_FEEL_NONE;
 
 	oldButtons				= 0;
 	buttonMask				= 0;
@@ -2069,6 +2076,14 @@ void idPlayer::Restore( idRestoreGame *savefile ) {
 
 	// openD3: the weapon wheel is never saved; it comes back closed
 	weaponWheel.Init( this );
+	interpPrevViewValid		= false;
+	interpPrevThirdPerson	= false;
+	lastHudGui				= NULL;
+	lastHudUpdateFrame		= -1;
+	lastHudUpdateTime		= -1;
+	lastHudLevelMeter		= -1;
+	lastControllerFeelWeapon = -2;
+	lastControllerFeelValue	= CONTROLLER_FEEL_NONE;
 }
 
 /*
@@ -2618,16 +2633,36 @@ void idPlayer::DrawHUD( idUserInterface *_hud ) {
 		return;
 	}
 
-	UpdateHudStats( _hud );
+	static idCVar *sShowLevelMeterCvar = NULL;
+	if ( sShowLevelMeterCvar == NULL && cvarSystem != NULL ) {
+		sShowLevelMeterCvar = cvarSystem->Find( "s_showLevelMeter" );
+	}
+	const int levelMeter = ( sShowLevelMeterCvar != NULL ) ? sShowLevelMeterCvar->GetInteger() : 0;
 
-	_hud->SetStateString( "weapicon", weapon.GetEntity()->Icon() );
+	const bool hudStateCurrent = ( lastHudGui == _hud &&
+		lastHudUpdateFrame == gameLocal.framenum &&
+		lastHudUpdateTime == gameLocal.time &&
+		lastHudLevelMeter == levelMeter &&
+		!healthPulse && !healthTake &&
+		!inventory.ammoPulse && !inventory.weaponPulse && !inventory.armorPulse );
 
-	// FIXME: this is temp to allow the sound meter to show up in the hud
-	// it should be commented out before shipping but the code can remain
-	// for mod developers to enable for the same functionality
-	_hud->SetStateInt( "s_debug", cvarSystem->GetCVarInteger( "s_showLevelMeter" ) );
+	if ( !hudStateCurrent ) {
+		UpdateHudStats( _hud );
 
-	weapon.GetEntity()->UpdateGUI();
+		_hud->SetStateString( "weapicon", weapon.GetEntity()->Icon() );
+
+		// FIXME: this is temp to allow the sound meter to show up in the hud
+		// it should be commented out before shipping but the code can remain
+		// for mod developers to enable for the same functionality
+		_hud->SetStateInt( "s_debug", levelMeter );
+
+		weapon.GetEntity()->UpdateGUI();
+
+		lastHudGui = _hud;
+		lastHudUpdateFrame = gameLocal.framenum;
+		lastHudUpdateTime = gameLocal.time;
+		lastHudLevelMeter = levelMeter;
+	}
 
 	_hud->Redraw( gameLocal.realClientTime );
 
@@ -2795,22 +2830,73 @@ static void Doom3_WeaponFireHaptics( const idDict *weaponDef, float &low, float 
 
 static opend3::AimAssistTrack doom3AimAssistTrack;
 static int doom3AimAssistLastTime = -1;
+static bool doom3AimAssistNeutral = true;
+static float doom3AimAssistLastSlow = 1.0f;
+static float doom3AimAssistLastYaw = 0.0f;
+static float doom3AimAssistLastPitch = 0.0f;
 
-static void Doom3_ResetControllerAimAssist( void ) {
+static void Doom3_PublishAimAssistCVars( float slow, float yaw, float pitch, bool force ) {
+	if ( cvarSystem == NULL ) {
+		return;
+	}
+	const bool isNeutral = ( slow == 1.0f && yaw == 0.0f && pitch == 0.0f );
+	if ( !force && isNeutral && doom3AimAssistNeutral ) {
+		return;
+	}
+	static idCVar *slowCvar = NULL;
+	static idCVar *yawCvar = NULL;
+	static idCVar *pitchCvar = NULL;
+	if ( slowCvar == NULL ) {
+		slowCvar = cvarSystem->Find( "in_aimAssistSlow" );
+		yawCvar = cvarSystem->Find( "in_aimAssistYaw" );
+		pitchCvar = cvarSystem->Find( "in_aimAssistPitch" );
+	}
+	if ( force || slow != doom3AimAssistLastSlow ) {
+		if ( slowCvar != NULL ) {
+			slowCvar->SetFloat( slow );
+		} else {
+			cvarSystem->SetCVarFloat( "in_aimAssistSlow", slow );
+		}
+		doom3AimAssistLastSlow = slow;
+	}
+	if ( force || yaw != doom3AimAssistLastYaw ) {
+		if ( yawCvar != NULL ) {
+			yawCvar->SetFloat( yaw );
+		} else {
+			cvarSystem->SetCVarFloat( "in_aimAssistYaw", yaw );
+		}
+		doom3AimAssistLastYaw = yaw;
+	}
+	if ( force || pitch != doom3AimAssistLastPitch ) {
+		if ( pitchCvar != NULL ) {
+			pitchCvar->SetFloat( pitch );
+		} else {
+			cvarSystem->SetCVarFloat( "in_aimAssistPitch", pitch );
+		}
+		doom3AimAssistLastPitch = pitch;
+	}
+	doom3AimAssistNeutral = isNeutral;
+}
+
+void Doom3_ResetControllerAimAssist( bool force ) {
 	doom3AimAssistTrack = opend3::AimAssistTrack();
 	doom3AimAssistLastTime = -1;
-	if ( cvarSystem != NULL ) {
-		cvarSystem->SetCVarFloat( "in_aimAssistSlow", 1.0f );
-		cvarSystem->SetCVarFloat( "in_aimAssistYaw", 0.0f );
-		cvarSystem->SetCVarFloat( "in_aimAssistPitch", 0.0f );
-	}
+	Doom3_PublishAimAssistCVars( 1.0f, 0.0f, 0.0f, force );
 }
 
 static void Doom3_UpdateControllerAimAssist( idPlayer *player ) {
 	if ( cvarSystem == NULL || player == NULL ) {
 		return;
 	}
-	const int chosen = cvarSystem->GetCVarInteger( "in_aimAssist" );
+	static idCVar *inAimAssistCvar = NULL;
+	if ( inAimAssistCvar == NULL ) {
+		inAimAssistCvar = cvarSystem->Find( "in_aimAssist" );
+	}
+	const int chosen = ( inAimAssistCvar != NULL ) ? inAimAssistCvar->GetInteger() : 0;
+	if ( chosen <= opend3::AIM_ASSIST_OFF ) {
+		Doom3_ResetControllerAimAssist( false );
+		return;
+	}
 	const int serverCap = gameLocal.isMultiplayer
 		? gameLocal.serverInfo.GetInt( "si_aimAssist", "0" )
 		: opend3::AIM_ASSIST_HIGH;
@@ -2818,56 +2904,61 @@ static void Doom3_UpdateControllerAimAssist( idPlayer *player ) {
 	const opend3::AimAssistLevel level = opend3::AimAssistForStrength( strength );
 	if ( strength <= opend3::AIM_ASSIST_OFF || player->health <= 0 || player->spectating ||
 			gameLocal.inCinematic || player->objectiveSystemOpen || player->GetInfluenceLevel() != 0 ) {
-		Doom3_ResetControllerAimAssist();
+		Doom3_ResetControllerAimAssist( false );
 		return;
 	}
 
 	if ( player->GuiActive() ) {
 		doom3AimAssistTrack.target = -1;
 		doom3AimAssistLastTime = gameLocal.time;
-		cvarSystem->SetCVarFloat( "in_aimAssistSlow", level.guiSlow < 1.0f ? level.guiSlow : 1.0f );
-		cvarSystem->SetCVarFloat( "in_aimAssistYaw", 0.0f );
-		cvarSystem->SetCVarFloat( "in_aimAssistPitch", 0.0f );
+		Doom3_PublishAimAssistCVars( level.guiSlow < 1.0f ? level.guiSlow : 1.0f, 0.0f, 0.0f, false );
 		return;
 	}
 
 	const idVec3 eyePos = player->GetEyePosition();
 	const idVec3 viewForward = player->viewAxis[0];
+	const float rangeSqr = level.range * level.range;
 
 	int bestEntNum = -1;
 	opend3::AimAssistTarget bestTarget;
 	idVec3 bestDir = vec3_origin;
 
-	for ( idEntity *ent = gameLocal.spawnedEntities.Next(); ent != NULL; ent = ent->spawnNode.Next() ) {
-		if ( ent == player || ent->IsHidden() ) {
-			continue;
+	auto considerEntity = [&]( idEntity *ent ) {
+		if ( ent == NULL || ent == player || ent->IsHidden() ) {
+			return;
 		}
 		if ( ent->IsType( idAI::Type ) ) {
 			const idAI *ai = static_cast<const idAI *>( ent );
-			if ( ai->health <= 0 || ai->team == player->team ) {
-				continue;
+			if ( ai->health <= 0 || !ai->fl.takedamage || ai->team == player->team || ( ai->GetPhysics()->GetContents() & CONTENTS_CORPSE ) != 0 ) {
+				return;
 			}
 		} else if ( gameLocal.isMultiplayer && ent->IsType( idPlayer::Type ) ) {
 			const idPlayer *other = static_cast<const idPlayer *>( ent );
 			if ( other->health <= 0 || other->spectating ) {
-				continue;
+				return;
 			}
 			if ( gameLocal.gameType == GAME_TDM && other->team == player->team ) {
-				continue;
+				return;
 			}
 		} else {
-			continue;
+			return;
 		}
 
 		const idBounds &absBounds = ent->GetPhysics()->GetAbsBounds();
 		const idVec3 aimPoint = absBounds.GetCenter();
 		const idVec3 delta = aimPoint - eyePos;
-		const float dist = delta.Length();
-		if ( dist <= 1.0f || dist > level.range ) {
-			continue;
+		const float distSqr = delta.LengthSqr();
+		if ( distSqr <= 1.0f || distSqr > rangeSqr ) {
+			return;
 		}
-		const idVec3 dir = delta * ( 1.0f / dist );
-		const float cosAngle = idMath::ClampFloat( -1.0f, 1.0f, viewForward * dir );
+		const float forwardDot = viewForward * delta;
+		if ( forwardDot <= 0.0f ) {
+			return;
+		}
+		const float dist = idMath::Sqrt( distSqr );
+		const float invDist = 1.0f / dist;
+		const idVec3 dir = delta * invDist;
+		const float cosAngle = idMath::ClampFloat( -1.0f, 1.0f, forwardDot * invDist );
 		const float offsetDeg = RAD2DEG( idMath::ACos( cosAngle ) );
 		const idVec3 halfExtents = ( absBounds[1] - absBounds[0] ) * 0.5f;
 		const float worldRadius = Max( 8.0f, Max( halfExtents.x, halfExtents.y ) * 0.85f );
@@ -2878,22 +2969,32 @@ static void Doom3_UpdateControllerAimAssist( idPlayer *player ) {
 		candidate.radius = radiusDeg;
 		candidate.distance = dist;
 		if ( !opend3::AimAssistInReach( level, candidate ) ) {
-			continue;
+			return;
 		}
 		if ( bestEntNum >= 0 && ( candidate.offset > bestTarget.offset + 0.05f ||
 				( idMath::Fabs( candidate.offset - bestTarget.offset ) <= 0.05f && candidate.distance >= bestTarget.distance ) ) ) {
-			continue;
+			return;
 		}
 
 		trace_t trace;
 		gameLocal.clip.TracePoint( trace, eyePos, aimPoint, MASK_OPAQUE | CONTENTS_BODY, player );
 		if ( trace.fraction < 1.0f && trace.c.entityNum != ent->entityNumber ) {
-			continue;
+			return;
 		}
 
 		bestEntNum = ent->entityNumber;
 		bestTarget = candidate;
 		bestDir = dir;
+	};
+
+	if ( gameLocal.isMultiplayer ) {
+		for ( int i = 0; i < gameLocal.numClients; i++ ) {
+			considerEntity( gameLocal.entities[ i ] );
+		}
+	} else {
+		for ( idEntity *ent = gameLocal.activeEntities.Next(); ent != NULL; ent = ent->activeNode.Next() ) {
+			considerEntity( ent );
+		}
 	}
 
 	const float dt = ( doom3AimAssistLastTime >= 0 && gameLocal.time > doom3AimAssistLastTime )
@@ -2903,9 +3004,7 @@ static void Doom3_UpdateControllerAimAssist( idPlayer *player ) {
 
 	if ( bestEntNum < 0 ) {
 		doom3AimAssistTrack.target = -1;
-		cvarSystem->SetCVarFloat( "in_aimAssistSlow", 1.0f );
-		cvarSystem->SetCVarFloat( "in_aimAssistYaw", 0.0f );
-		cvarSystem->SetCVarFloat( "in_aimAssistPitch", 0.0f );
+		Doom3_PublishAimAssistCVars( 1.0f, 0.0f, 0.0f, false );
 		return;
 	}
 
@@ -2913,9 +3012,7 @@ static void Doom3_UpdateControllerAimAssist( idPlayer *player ) {
 	const idAngles targetAngles = bestDir.ToAngles();
 	const opend3::AimAssistFollow follow = opend3::UpdateAimAssistFollow(
 		doom3AimAssistTrack, level, bestEntNum, targetAngles.yaw, targetAngles.pitch, dt );
-	cvarSystem->SetCVarFloat( "in_aimAssistSlow", slow );
-	cvarSystem->SetCVarFloat( "in_aimAssistYaw", follow.yaw );
-	cvarSystem->SetCVarFloat( "in_aimAssistPitch", follow.pitch );
+	Doom3_PublishAimAssistCVars( slow, follow.yaw, follow.pitch, false );
 }
 
 void idPlayer::WeaponFireFeedback( const idDict *weaponDef ) {
@@ -6647,12 +6744,21 @@ void idPlayer::Think( void ) {
 		DrawPlayerIcons();
 	}
 
-	if ( entityNumber == gameLocal.localClientNum && sys != NULL ) {
-		int feel = CONTROLLER_FEEL_NONE;
-		if ( health > 0 && !spectating && !gameLocal.inCinematic && !objectiveSystemOpen && currentWeapon >= 0 ) {
-			feel = Doom3_WeaponControllerFeel( spawnArgs.GetString( va( "def_weapon%d", currentWeapon ) ) );
+	if ( entityNumber == gameLocal.localClientNum ) {
+		if ( sys != NULL ) {
+			int feel = CONTROLLER_FEEL_NONE;
+			if ( health > 0 && !spectating && !gameLocal.inCinematic && !objectiveSystemOpen && currentWeapon >= 0 ) {
+				if ( lastControllerFeelWeapon != currentWeapon ) {
+					lastControllerFeelWeapon = currentWeapon;
+					lastControllerFeelValue = Doom3_WeaponControllerFeel( spawnArgs.GetString( va( "def_weapon%d", currentWeapon ) ) );
+				}
+				feel = lastControllerFeelValue;
+			}
+			sys->ControllerSetPlayerState( feel, idMath::ClampInt( 0, 100, health ), gameLocal.isMultiplayer ? team : -1 );
 		}
-		sys->ControllerSetPlayerState( feel, idMath::ClampInt( 0, 100, health ), gameLocal.isMultiplayer ? team : -1 );
+		if ( !g_stopTime.GetBool() ) {
+			Doom3_UpdateControllerAimAssist( this );
+		}
 	}
 
 	if ( head.GetEntity() ) {
@@ -8294,14 +8400,6 @@ void idPlayer::ClientPredictionThink( void ) {
 		DrawPlayerIcons();
 	}
 
-	if ( entityNumber == gameLocal.localClientNum && sys != NULL ) {
-		int feel = CONTROLLER_FEEL_NONE;
-		if ( health > 0 && !spectating && !gameLocal.inCinematic && !objectiveSystemOpen && currentWeapon >= 0 ) {
-			feel = Doom3_WeaponControllerFeel( spawnArgs.GetString( va( "def_weapon%d", currentWeapon ) ) );
-		}
-		sys->ControllerSetPlayerState( feel, idMath::ClampInt( 0, 100, health ), gameLocal.isMultiplayer ? team : -1 );
-	}
-
 	Present();
 
 	UpdateDamageEffects();
@@ -8309,6 +8407,17 @@ void idPlayer::ClientPredictionThink( void ) {
 	LinkCombat();
 
 	if ( gameLocal.isNewFrame && entityNumber == gameLocal.localClientNum ) {
+		if ( sys != NULL ) {
+			int feel = CONTROLLER_FEEL_NONE;
+			if ( health > 0 && !spectating && !gameLocal.inCinematic && !objectiveSystemOpen && currentWeapon >= 0 ) {
+				if ( lastControllerFeelWeapon != currentWeapon ) {
+					lastControllerFeelWeapon = currentWeapon;
+					lastControllerFeelValue = Doom3_WeaponControllerFeel( spawnArgs.GetString( va( "def_weapon%d", currentWeapon ) ) );
+				}
+				feel = lastControllerFeelValue;
+			}
+			sys->ControllerSetPlayerState( feel, idMath::ClampInt( 0, 100, health ), gameLocal.isMultiplayer ? team : -1 );
+		}
 		Doom3_UpdateControllerAimAssist( this );
 		playerView.CalculateShake();
 	}

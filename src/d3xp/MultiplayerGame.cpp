@@ -2626,7 +2626,7 @@ void idMultiplayerGame::UpdateHud( idPlayer *player, idUserInterface *hud ) {
 
 	hud->SetStateInt( "rank_self", 0 );
 	const int boxes = ( gameState == GAMEON ) ? UpdateHudRanks( player, hud ) : 0;
-	for ( i = boxes; i < MAX_CLIENTS; i++ ) {
+	for ( i = boxes; i <= MP_HUD_RANKS; i++ ) {
 		hud->SetStateString( va( "player%i", i+1 ), "" );
 		hud->SetStateString( va( "player%i_score", i+1 ), "" );
 		hud->SetStateString( va( "player%i_rank", i+1 ), "" );

@@ -26,6 +26,7 @@ If you have questions concerning this license or the applicable additional terms
 ===========================================================================
 */
 
+#if !defined( OPEND3 )
 namespace {
 
 ID_INLINE bool IsEnergyNodeClassname( const char *classname ) {
@@ -93,6 +94,7 @@ ID_INLINE void ApplyPreyEntityDefCompatibility( idDict &dict ) {
 }
 
 } // namespace
+#endif
 
 idDeclEntityDef::idDeclEntityDef() {
 
@@ -197,7 +199,9 @@ bool idDeclEntityDef::Parse( const char *text, const int textLength, bool noCach
 		dict.SetDefaults( &defList[ i ]->dict );
 	}
 
+#if !defined( OPEND3 )
 	ApplyPreyEntityDefCompatibility( dict );
+#endif
 
 	// Keep the retail-style tool-state decision centralized so validation/tool
 	// modes do not drift away from entityDef media-cache behavior.

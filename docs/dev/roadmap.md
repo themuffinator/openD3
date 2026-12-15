@@ -43,21 +43,19 @@ roadmap.
 | --- | ---: | --- |
 | [Upstream sync (SYNC)](#upstream-sync) | 0 | The next merge |
 | [Play evidence (PLAY)](#play-evidence) | 2 | Resurrection of Evil, a real match |
-| [Game library and API (GAME)](#game-library-and-api) | 8 | Interpolation, stamped saves, remaining engine services |
+| [Game library and API (GAME)](#game-library-and-api) | 7 | Skeletal/subview interpolation, remaining engine services, gate D9 |
 | [Interface and settings (MENU)](#interface-and-settings) | 4 | Retained HUD, remaining stock pages, playback controls, follow-ups |
 | [Rendering and performance (GFX)](#rendering-and-performance) | 6 | Doom 3 measurement scenarios, Vulkan on Doom 3, the default renderer |
 | [Platforms and release (PLAT)](#platforms-and-release) | 6 | Linux and Steam Deck, a first release, the master server |
-| [Tooling and documentation (QA)](#tooling-and-documentation) | 3 | CI, the start-up warnings, the last Quake 4 and Prey handling |
+| [Tooling and documentation (QA)](#tooling-and-documentation) | 4 | CI, the start-up warnings, the last Quake 4 and Prey handling, guides |
 
 ## Priorities and sequence
 
 1. **Evidence first** (P0): CI (QA-01) running the [test set](testing.md),
-   and a way to drive maps for measurements (GFX-03).
-2. **Gaps a player meets** (P1): the menus that cannot be reached without a
-   keyboard (MENU-01), settings that exist only as CVars (MENU-02 to
-   MENU-04), saves that survive a new build (GAME-02), smooth motion above
-   60 Hz (GAME-01), Resurrection of Evil in play (PLAY-02), Linux and the
-   Steam Deck (PLAT-01).
+   and Doom 3 measurement scenarios (GFX-03).
+2. **Gaps a player meets** (P1): Resurrection of Evil in play (PLAY-02), a real
+   multiplayer match (PLAY-03), Linux and the Steam Deck (PLAT-01), clearing
+   remaining startup warnings (QA-03), and choosing the master server (PLAT-05).
 3. **Broader functionality** (P2): the game-side services the engine already
    asks for, Vulkan qualification, the remaining interface.
 4. **Optional** (P3): bots, VR, splitscreen and enhanced physics.
@@ -120,9 +118,10 @@ These need openD3's own GPL code in `src/game` and `src/d3xp`; some need new
   community Doom 3 caption packs and a Last Weapon impulse remain optional P3.)
 - **GAME-08** Server moderation follow-up. *P2, Game; upstream MP-18.*
   Persistent GUID ban storage (`bans.cfg`, `addBan`, `removeBan`, `listBans`)
-  now feeds `Doom3Game_PopulateBanList` and `Doom3Game_RemoveGuidFromBanList`
-  (2026-12-14). Remaining: live text mutes, chat flood limiting, name policy,
-  and enforcement/audit logging during multiplayer matches.
+  now feeds `Doom3Game_PopulateBanList` / `Doom3Game_RemoveGuidFromBanList`
+  (2026-12-14) and `OpenD3_IsGuidBanned` is enforced in `AsyncServer.cpp`
+  before `ServerAllowClient` (2026-12-15). Remaining: live text mutes, chat
+  flood limiting, name policy, and audit logging during multiplayer matches.
 - **GAME-10** The features behind gate D9. *Game.* Voice chat (*P2*): the
   microphone capture works but nothing sends or plays it. Multi-view and
   network demos (*P2*): no command exists. Bots (*P3*): need a GPL bot AI
@@ -176,21 +175,23 @@ verified on OpenGL and Vulkan. Remaining interface work:
   ARB interaction stages) that does not apply to Doom 3. Decide on GFX-02's
   evidence.
 - **GFX-02** Qualify Vulkan on Doom 3 content. *P2 (P1 if Vulkan becomes the
-  default); upstream VK-01, VK-04.* No validation-layer run on Doom 3 is
-  recorded; `colorProcess.vfp` (7 retail materials) goes only through the
-  generic ARB translation; `hell1` draws brighter on OpenGL (open item 10);
-  the OpenGL path has no GPU context-reset recovery (upstream REL-03). Done
-  when every map is swept on both renderers with validation layers clean
-  and the contact sheets match.
+  default); upstream VK-01, VK-04.* Validation-layer runs (`r_vkValidation 1`)
+  are now clean on `mars_city1`, `alphalabs1` and `hell1` and `hell1` matches
+  OpenGL under shadow maps and stencil (2026-12-15); `colorProcess.vfp` (7
+  retail materials) goes only through the generic ARB translation, and the
+  OpenGL path has no GPU context-reset recovery (upstream REL-03). Done when
+  every map is swept on both renderers with validation layers clean and the
+  contact sheets match.
 - **GFX-03** Measure Doom 3. *P0, Game and Process; upstream FPS-01, FPS-09.*
   Clean GPLv3 `g_autoExecAfterMapLoad`, `g_autoExecAfterMapLoadDelayMs`,
-  `benchmarkViewSweep` and 6-argument `setviewpos` now exist in both `src/game`
-  and `src/d3xp` (2026-12-14), alongside `opend3_mapExec`. Done when Doom 3
-  scenarios and GL and Vulkan budgets are declared in
-  `tools/tests/performance_suite.py` and `docs/dev/performance-cvar-defaults.json`
-  on one reference machine, and the presets (Enhanced maps point lights for
-  Doom 3 and was never re-timed), the Steam Deck and the integrated-GPU
-  ceilings are timed on Doom 3.
+  `benchmarkViewSweep` and 6-argument `setviewpos` exist in both `src/game`
+  and `src/d3xp` (2026-12-14), and `performance_cvar_defaults.py` (959 CVars),
+  `renderer_budget_contract.py` (16 Doom 3 per-map budgets) and
+  `renderer_vulkan_shadow_compatibility.py` are promoted to passing in `checks`
+  (2026-12-15). Done when Doom 3 scenarios are declared in
+  `tools/tests/performance_suite.py` and timed on one reference machine so the
+  presets (Enhanced maps point lights for Doom 3 and was never re-timed), the
+  Steam Deck and the integrated-GPU ceilings are measured on Doom 3.
 - **GFX-04** Draw while a Vulkan window is minimized. *P2.* Open item 11.
 - **GFX-05** Shadow-map follow-ups. *P2.* Open item 10. (`GFX-06` light-grid
   bake readback warning closed 2026-12-14; verified on `game/mp/d3dm1`.)
@@ -246,19 +247,22 @@ verified on OpenGL and Vulkan. Remaining interface work:
   as their items close.
 - **QA-03** Clear remaining start-up warnings. *P1.* Open item 4: `ChatWindow`
   missing Quake 4 images, `r_showSkel` range mismatch, missing `#str_107240` /
-  `#str_104350` keys and large-BAR Vulkan startup vertex-ring overflows were
-  cleared on 2026-12-14; retail content warnings (`guisounds`, `s_driver`) and
-  map-script "non pre-cached decl" notices remain.
+  `#str_104350` keys, `DeclPDA` `}` image warnings, `StartPlayingRenderDemo`
+  `guis/loading/generic.gui` warnings, `s_driver` warnings on Windows/macOS,
+  and Vulkan startup vertex-ring overflows were cleared (2026-12-14 to
+  2026-12-15); retail content warnings (`guisounds`) and map-script "non
+  pre-cached decl" notices remain.
 - **QA-04** Remove the remaining Quake 4 and Prey handling. *P2.* Open item 3:
   `PREY_RETAIL_IMAGE_ALIASES` / `PREY_RETAIL_KNOWN_MISSING_IMAGES`, Prey/Quake 4
-  menu state writes in `Session_menu.cpp`, `ArenaCampaign.cpp` module names,
-  `RetainedPauseShot` generic levelshots and `#str_41584`/`#str_41585` campaign
-  strings were cleaned on 2026-12-14; Quake 4 HUD routes, language-pack listing
-  and remaining font fallbacks stay open.
-  language-pack listing, image and font fallbacks, `ArenaCampaign.cpp`'s
-  module names, `g_roadhouseCompleted` and `ui_hitscanTint`, the Prey
-  subtitle table behind `listSubtitles`, Prey wording in the macOS
-  launcher, and the stock splash on the fallback screen. (Game Browser game
-  types and material constant registers closed 2026-12-14.)
+  menu state writes and prefetches in `Session_menu.cpp` (including
+  `ui_hitscanTint`), `DeclEntityDef.cpp` Prey energy-node defaults,
+  `Image_load.cpp` / `AL_SoundSample.cpp` Quake 4 fallbacks, `RetainedHud.cpp`
+  and `UserInterfaceRetained.cpp` Quake 4 HUD routes/gameplay documents,
+  `NumberControlView.cpp` / `LevelEditorViews.cpp` font names,
+  `ArenaCampaign.cpp` module names, `RetainedPauseShot` generic levelshots and
+  `#str_41584`/`#str_41585` campaign strings were cleaned on 2026-12-14 and
+  2026-12-15. Remaining: the Quake 4 language-pack listing, the Prey subtitle
+  table behind `listSubtitles`, and Prey wording in the macOS launcher.
+  (Game Browser game types and material constant registers closed 2026-12-14.)
 - **QA-05** Player guides. *P2.* Open item 8: display, input, gameplay and
   rendering guides once their features are checked with Doom 3.

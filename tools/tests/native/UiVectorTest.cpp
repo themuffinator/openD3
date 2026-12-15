@@ -204,7 +204,7 @@ static void CoverageChecks() {
 	std::puts("UI coverage: analytic area, independent per-pixel oracle, holes/intersections, translucent stroke unions, subpixel rails, clipping and exact hit geometry passed");
 }
 static void ScopePaintChecks(const Node& node) {
-	for (const auto& path : node.paths) if (path.fill.type == PaintType::Radial || path.fill.type == PaintType::Diamond || path.fill.type == PaintType::Conic) {
+	for (const auto& path : node.Paths()) if (path.fill.type == PaintType::Radial || path.fill.type == PaintType::Diamond || path.fill.type == PaintType::Conic) {
 		VectorOptions options; options.widthDp = 960; options.heightDp = 720;
 		for (double scale : {.5,1.0,2.0,3.0}) {
 			options.transform.a = options.transform.d = scale;
@@ -221,7 +221,7 @@ static void ScopePaintChecks(const Node& node) {
 
 static void DocumentGeometryBudget(const Node& node) {
 	size_t vertices = 0;
-	for (const auto& path : node.paths) {
+	for (const auto& path : node.Paths()) {
 		VectorOptions options; options.widthDp = 960; options.heightDp = 720;
 		options.pixelBounds = VectorPixelBounds{0,0,960,720};
 		VectorMesh mesh; std::string error;

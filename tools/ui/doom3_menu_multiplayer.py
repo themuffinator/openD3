@@ -45,13 +45,13 @@ WELL_H = 261.0      # u: the column wells; the stock's are 141 u over a filter b
 CAPTION = rgb("#CCFFFF")   # text.caption
 
 # The stock columns, in the browser panel's own u: (state field, heading,
-# sort verb, well left, well width).
+# sort verb, well left, well width, serverSort_t enum index).
 COLUMNS = (
-    ("name", "#str_02268", "joinSortName", 7, 243),
-    ("players", "#str_01990", "joinSortPlayers", 252, 67),
-    ("ping", "#str_02048", "joinSortPing", 321, 38),
-    ("type", "#str_02272", "joinSortGameType", 361, 95),
-    ("map", "#str_02274", "joinSortMap", 458, 157),
+    ("name", "#str_02268", "joinSortName", 7, 243, 1),
+    ("players", "#str_01990", "joinSortPlayers", 252, 67, 2),
+    ("ping", "#str_02048", "joinSortPing", 321, 38, 0),
+    ("type", "#str_02272", "joinSortGameType", 361, 95, 3),
+    ("map", "#str_02274", "joinSortMap", 458, 157, 4),
 )
 
 
@@ -98,13 +98,19 @@ def page_furniture(doc: Document, open_tab: str, browser: dict, create: dict, ba
     return [title, *tabs.values()], trail_side
 
 
-def header(doc: Document, field: str, key: str, verb: str, left: float, width: float) -> dict:
+def header(doc: Document, field: str, key: str, verb: str, left: float, width: float, sort_index: int) -> dict:
     """A browser column header (section 7.1): text.value, white in 100 ms
-    under the pointer; a press sorts the list by its column."""
+    under the pointer; a press sorts the list by its column and lights an
+    active sort indicator bar beneath it."""
     ident = f"join_head_{field}"
     text_node = label(f"{ident}-label", key, {**FULL, **typeface(FACE_BANK, 0.25, 16, token("text.value")), **NO_POINTER})
+    active_bar = vector(f"{ident}-sort", {**absolute(left=0, bottom=0, height=U * 1.5), "width": length(100, "%"),
+                                          **NO_POINTER, "display": keyword("none")},
+                        [path("bar", WHOLE, fill=solid(token("plate.outline", 0.9)))])
+    doc.bind(f"{ident}-sort.display", f"{ident}-sort", "display",
+             {"op": "select", "args": [{"op": "==", "args": [{"state": "join.sort"}, sort_index]}, "block", "none"]})
     ids = doc.states(ident, [(f"{ident}-label", "color", {"default": colour(token("text.value")), "hover": colour(token("text.active"))}, 100, 100)])
-    return group(ident, box(left + 2, 16, width - 2, 16), [text_node], control=control(doc, key, ids, action=doc.session(verb)))
+    return group(ident, box(left + 2, 16, width - 2, 16), [text_node, active_bar], control=control(doc, key, ids, action=doc.session(verb)))
 
 
 def radio(doc: Document, ident: str, key: str, left: float, top: float, width: float, chosen: dict, action: str) -> dict:
@@ -128,7 +134,7 @@ def server_row(doc: Document, index: int) -> dict:
     for field in ("name", "ping", "players", "type", "map"):
         doc.state[f"{key}.{field}"] = {"type": "string", "initial": ""}
     cells = []
-    for field, _heading, _verb, left, width in COLUMNS:
+    for field, _heading, _verb, left, width, _sort_idx in COLUMNS:
         node = label(f"{ident}-{field}", PLACEHOLDER, {**box(left - 5, 0, width - 4, ROW_H), **typeface(FACE_BANK, 0.25, ROW_H, rgb("#FFFFFF", 0.8)),
                                                        "overflow": keyword("hidden"), **NO_POINTER})
         doc.bind(f"{ident}-{field}.text", f"{ident}-{field}", "text", {"state": f"{key}.{field}"})
@@ -154,18 +160,23 @@ def join_game_document() -> dict:
     not in Doom 3's language files."""
     doc = Document("opend3.joingame")
     doc.state.update({
-        "join.count": {"type": "number", "initial": 0}, "join.first": {"type": "number", "initial": 0},
-        "join.selected": {"type": "number", "initial": -1}, "join.pick": {"type": "number", "initial": -1},
+        "join.count": {"type": "number", "initial": 0}, "join.listed": {"type": "number", "initial": 0},
+        "join.first": {"type": "number", "initial": 0}, "join.selected": {"type": "number", "initial": -1},
+        "join.pick": {"type": "number", "initial": -1}, "join.sort": {"type": "number", "initial": 0},
+        "join.ascending": {"type": "boolean", "initial": True},
         "join.lan": {"type": "boolean", "initial": False}, "join.scanning": {"type": "boolean", "initial": False},
+        "join.status": {"type": "string", "initial": ""}, "join.notice": {"type": "string", "initial": ""},
     })
     for verb in ("joinBack", "joinPick", "joinServer", "joinRefresh", "joinNewList", "joinSourceInternet", "joinSourceLan", "joinCreate"):
         doc.session(verb)
     doc.events["onBack"] = [{"op": "action", "action": "joinBack"}]
     doc.events["onSecondary"] = [{"op": "action", "action": "joinRefresh"}]
+    doc.events["onTabPrevious"] = [{"op": "action", "action": "joinCreate"}]
+    doc.events["onTabNext"] = [{"op": "action", "action": "joinCreate"}]
 
     wells = [vector(f"join-well-{field}", {**box(left, 34, width, WELL_H), **NO_POINTER},
                     [path("well", WHOLE, fill=solid(token("well.list"))), path("border", EDGE, stroke=stroke(solid(token("rule.hair")), U, minimum=1))])
-             for field, _heading, _verb, left, width in COLUMNS]
+             for field, _heading, _verb, left, width, _sort_idx in COLUMNS]
     heads = [header(doc, *column) for column in COLUMNS]
     rows = group("join-rows", {"position": keyword("relative"), "display": keyword("flex"), "flex-direction": keyword("column"),
                                "width": length(U * LIST_W)}, [server_row(doc, index) for index in range(JOIN_ROWS)])
@@ -176,15 +187,28 @@ def join_game_document() -> dict:
     buttons = 34 + WELL_H + 13
     refresh = glow_button(doc, "join_refresh", "#str_02276", 7, buttons, 119, action="joinRefresh")
     new_list = glow_button(doc, "join_newlist", "#str_02278", 134, buttons, 122, action="joinNewList")
+    # Compact UAC status & scan notice strip centered in the open bar between GET NEW LIST and JOIN GAME.
+    status_bg = vector("join-status-bg", {**box(264, buttons, 231, 18), **NO_POINTER}, [
+        path("fill", WHOLE, fill=solid(token("well.list", 0.72))),
+        path("rim", EDGE, stroke=stroke(solid(token("rule.hair")), U, minimum=1)),
+    ])
+    status_lbl = label("join-status", PLACEHOLDER, {**box(270, buttons + 1, 219, 16),
+                                                    **typeface(FACE_BANK, 0.21, 16, token("text.value"), "center"),
+                                                    "overflow": keyword("hidden"), **NO_POINTER})
+    doc.bind("join-status.text", "join-status", "text", {
+        "op": "select",
+        "args": [{"op": "!=", "args": [{"state": "join.notice"}, ""]}, {"state": "join.notice"}, {"state": "join.status"}],
+    })
     join = glow_button(doc, "join_go", "#str_02288", 503, buttons, 112, action="joinServer")
     doc.bind("join_go.enabled", "join_go", "enabled", {"op": ">=", "args": [{"state": "join.selected"}, 0]})
-    panel = group("join-panel", box(5, 85, 630, 360), [*wells, *heads, viewport, bar, internet, lan, refresh, new_list, join])
+    panel = group("join-panel", box(5, 85, 630, 360),
+                  [*wells, *heads, viewport, bar, internet, lan, refresh, new_list, status_bg, status_lbl, join])
 
     canvas_parts, trail_side = page_furniture(doc, "tab_browser", {"action": "joinRefresh"}, {"action": "joinCreate"}, "joinBack")
     canvas = group("canvas", {**absolute(top=0, width=CANVAS_W, height=0), "left": length(50, "%"), "margin-left": length(-CANVAS_W / 2)},
                    [*canvas_parts, panel])
     stage = tall_stage(doc, canvas, trail_side, [*STANDARD, ("secondary", VERB_REFRESH)])
-    doc.events["onActivate"] = [{"op": "playTimeline", "timeline": "edgeGlow"}]
+    doc.events["onActivate"] = [{"op": "playTimeline", "timeline": "edgeGlow"}, {"op": "focus", "control": "join_refresh"}]
     root = group("screen", {**FULL, "font-family": font(FACE_DEFAULT), "font-size": length(18), "color": colour([1, 1, 1, 1])},
                  [stage, edge_glow(doc)])
     return doc.build(root)
@@ -194,7 +218,7 @@ def join_game_document() -> dict:
 
 MAP_ROWS = 64        # RETAINED_CREATE_MAP_ROWS
 MAP_ROW_H = 14.0     # u: the stock list's pitch
-MAP_W = 130.0
+MAP_W = 116.0        # u: clears create_scroll (x=153..169) with a 2 u gutter inside the 35..169 well
 MAPS_SHOWN = 7       # whole rows in the list's 108 u
 
 # The stock plate's open state (MPLANBgMain1 to 9 once Create Server opens) in
@@ -228,7 +252,8 @@ def setting_states(doc: Document, ident: str, label_node: str, values: tuple) ->
 
 def setting_label(ident: str, key: str, place: tuple) -> dict:
     _left, _top, _width, label_left, label_w, align, _value_x = place
-    return label(f"{ident}-label", key, {**box(label_left, 0, label_w, 16), **typeface(FACE_BANK, 0.25, 16, token("text.active"), align), **NO_POINTER})
+    return label(f"{ident}-label", key, {**box(label_left, 0, label_w, 16), **typeface(FACE_BANK, 0.25, 16, token("text.active"), align),
+                                         "overflow": keyword("hidden"), **NO_POINTER})
 
 
 def value_request(doc: Document, verb: str, kind: str) -> str:
@@ -355,6 +380,10 @@ def create_server_document() -> dict:
     for verb in ("createBack", "createBrowser", "createMap", "createStart", "createMapsNewer", "createMapsOlder", "soundForward", "soundBack"):
         doc.session(verb)
     doc.events["onBack"] = [{"op": "action", "action": "createBack"}]
+    doc.events["onTabPrevious"] = [{"op": "if", "condition": {"op": "!", "args": [{"state": "advancedModal.visible"}]},
+                                    "then": [{"op": "action", "action": "createBrowser"}]}]
+    doc.events["onTabNext"] = [{"op": "if", "condition": {"op": "!", "args": [{"state": "advancedModal.visible"}]},
+                                "then": [{"op": "action", "action": "createBrowser"}]}]
     doc.events["createTab"] = [{"op": "focus", "control": "create_name"}]
     # CREATE takes the page as it stands; text typed but not entered gets the focus back first.
     doc.actions["editDraft"] = {"operation": "ui.numberDrafts.focus", "arguments": {}}
@@ -421,6 +450,7 @@ def create_server_document() -> dict:
     doc.events["advancedClose"] = [{"op": "action", "action": "soundBack"}, {"op": "call", "event": "advancedModalHide"}]
 
     shell = page_shell(doc, CREATE_PLATE, CREATE_BRIDGE, [])
+    doc.events["pageShown"].append({"op": "focus", "control": "create_name"})
     canvas_parts, trail_side = page_furniture(doc, "tab_create", {"action": "createBrowser"}, {"event": "createTab"}, "createBack")
     canvas = group("canvas", {**absolute(top=0, width=CANVAS_W, height=0), "left": length(50, "%"), "margin-left": length(-CANVAS_W / 2)},
                    [*shell, content, *canvas_parts])

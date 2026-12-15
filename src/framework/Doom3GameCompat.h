@@ -45,6 +45,7 @@ class idUserInterface;
 
 extern void OpenD3_PopulateBanList( idUserInterface *gui );
 extern void OpenD3_RemoveGuidFromBanList( const char *guid );
+extern bool OpenD3_IsGuidBanned( const char *guid );
 
 // Engine-side feed for retained pause screen playtime (GAME-04) and levelshot
 // precaching without extending Doom 3's GAME_API_VERSION 8.

@@ -209,6 +209,7 @@ static bool R_IsImageProgramOperatorToken( const idToken &token ) {
 		!token.Icmp( "makeAlpha" );
 }
 
+#if !defined( OPEND3 )
 static bool R_ImageLeafMatchesKnownLogicalName( const char *leafName, const char *knownName ) {
 	if ( idStr::Icmp( leafName, knownName ) == 0 ) {
 		return true;
@@ -225,6 +226,7 @@ static bool R_ImageLeafMatchesKnownLogicalName( const char *leafName, const char
 	leafWithoutExtension.StripFileExtension();
 	return leafWithoutExtension.Icmp( knownName ) == 0;
 }
+#endif
 
 static bool R_IsKnownMissingRetailImageLeaf( const char *leafName ) {
 	if ( leafName == NULL || leafName[0] == '\0' ) {
@@ -233,9 +235,11 @@ static bool R_IsKnownMissingRetailImageLeaf( const char *leafName ) {
 	if ( idStr::Icmp( leafName, "_emptyname" ) == 0 || idStr::Icmp( leafName, "unnamed" ) == 0 ) {
 		return true;
 	}
+#if !defined( OPEND3 )
 	if ( R_ImageLeafMatchesKnownLogicalName( leafName, "textures/common_misc/flickerflare" ) ) {
 		return true;
 	}
+#endif
 	if ( idStr::FindText( leafName, "_lightgrid_" ) >= 0 ) {
 		return true;
 	}
@@ -375,6 +379,10 @@ wins, but use the closest neutral stock shape when that primary lookup fails.
 ========================
 */
 static const char *R_FindMissingQ4StockImageFallback( const char *imageName ) {
+#if defined( OPEND3 )
+	(void)imageName;
+	return NULL;
+#else
 	if ( imageName == NULL || imageName[0] == '\0' ) {
 		return NULL;
 	}
@@ -403,6 +411,7 @@ static const char *R_FindMissingQ4StockImageFallback( const char *imageName ) {
 	}
 
 	return NULL;
+#endif
 }
 
 /*
@@ -1618,6 +1627,7 @@ void idImage::ActuallyLoadImage( bool fromBackEnd ) {
 		binaryFileTime = im.LoadFromGeneratedFileUnchecked();
 	}
 
+#if !defined( OPEND3 )
 	// BFHACK, do not want to tweak on buildgame so catch these images here
 	if ( !bypassGeneratedFile && !publishingWorkerResult && binaryFileTime == FILE_NOT_FOUND_TIMESTAMP ) {
 		int c = 1;
@@ -1654,6 +1664,7 @@ void idImage::ActuallyLoadImage( bool fromBackEnd ) {
 			}
 		}
 	}
+#endif
 	const bool productionMode = fileSystem->InProductionMode();
 	auto acceptGeneratedImage = [&]( ID_TIME_T candidateFileTime ) -> bool {
 		if ( candidateFileTime == FILE_NOT_FOUND_TIMESTAMP ) {

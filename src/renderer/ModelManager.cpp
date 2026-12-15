@@ -733,11 +733,19 @@ void idRenderModelManagerLocal::ReloadModels( bool forceAll ) {
 		}
 
 		if ( !forceAll ) {
-			// check timestamp
+			// check timestamp / pak-member content stamp
 			ID_TIME_T current;
 
-			fileSystem->ReadFile( model->Name(), NULL, &current );
-			if ( current <= model->Timestamp() ) {
+			fileSystem->ReadFileContentStamp( model->Name(), NULL, &current );
+			const ID_TIME_T loaded = model->Timestamp();
+			if ( current == FILE_NOT_FOUND_TIMESTAMP ) {
+				continue;
+			}
+			if ( FS_IsPakMemberContentStamp( current ) || FS_IsPakMemberContentStamp( loaded ) ) {
+				if ( current == loaded ) {
+					continue;
+				}
+			} else if ( current <= loaded ) {
 				continue;
 			}
 		}

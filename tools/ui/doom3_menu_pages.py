@@ -319,7 +319,8 @@ SAVE_FLAIRS = [[(490, 259), (497, 252), (497, 333), (490, 340)], [(328, 380), (4
 
 
 def page_frame(doc: Document, shell: list, content: list, owner: dict, modals: list, on_canvas: bool,
-               content_box: tuple = (53, 48, 540, 330), *, back: str, prompts: list | None = None) -> dict:
+               content_box: tuple = (53, 48, 540, 330), *, back: str, prompts: list | None = None,
+               initial_focus: str | None = None) -> dict:
     """A page over the home that handed off to it: the plate and the content
     on the centred 4:3 canvas (section 3), the owning nav button drawn again
     in its home place as the way back, the hint line, the edge glow and the
@@ -376,6 +377,8 @@ def page_frame(doc: Document, shell: list, content: list, owner: dict, modals: l
     else:
         nav_modes(doc, "page_close")
         doc.events["onActivate"].append({"op": "playTimeline", "timeline": "page_closeOpen"})
+    if initial_focus:
+        doc.events["pageShown"].append({"op": "focus", "control": initial_focus})
     root = group("screen", {**FULL, "font-family": font(FACE_DEFAULT), "font-size": length(18), "color": colour([1, 1, 1, 1])},
                  [stage, edge_glow(doc), *modals])
     return doc.build(root)
@@ -457,7 +460,7 @@ def load_game_document() -> dict:
 
     owner = nav_button(doc, "page_close", STR["load"], SECOND_PLACE, event="pageClose", hint=STR["load.close"])
     return page_frame(doc, page_shell(doc, LOAD_PLATE, LOAD_BRIDGE, LOAD_FLAIRS), content, owner, [delete_modal], on_canvas=True,
-                      back="back", prompts=[*STANDARD, ("secondary", VERB_DELETE, {"when": chosen})])
+                      back="back", prompts=[*STANDARD, ("secondary", VERB_DELETE, {"when": chosen})], initial_focus="page_close")
 
 
 def save_game_document() -> dict:
@@ -518,4 +521,4 @@ def save_game_document() -> dict:
 
     owner = nav_button(doc, "page_close", STR["save"], FIRST_PLACE, event="pageClose", hint=STR["save.close"])
     return page_frame(doc, page_shell(doc, SAVE_PLATE, SAVE_BRIDGE, SAVE_FLAIRS), content, owner, [overwrite_modal, notice_modal],
-                      on_canvas=False, back="back")
+                      on_canvas=False, back="back", initial_focus="save_name")

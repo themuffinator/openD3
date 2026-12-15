@@ -138,6 +138,7 @@ idWeapon::idWeapon() {
 	worldMuzzleFlashHandle	= -1;
 	guiLightHandle			= -1;
 	nozzleGlowHandle		= -1;
+	presentationLightsDirty = false;
 	modelDefHandle			= -1;
 
 	berserk					= 2;
@@ -521,6 +522,7 @@ void idWeapon::Restore( idRestoreGame *savefile ) {
 
 	savefile->ReadBool( allowDrop );
 	savefile->ReadObject( reinterpret_cast<idClass *&>( projectileEnt ) );
+	presentationLightsDirty = false;
 }
 
 /***********************************************************************
@@ -552,10 +554,6 @@ void idWeapon::Clear( void ) {
 		gameRenderWorld->FreeLightDef( muzzleFlashHandle );
 		muzzleFlashHandle = -1;
 	}
-	if ( muzzleFlashHandle != -1 ) {
-		gameRenderWorld->FreeLightDef( muzzleFlashHandle );
-		muzzleFlashHandle = -1;
-	}
 	if ( worldMuzzleFlashHandle != -1 ) {
 		gameRenderWorld->FreeLightDef( worldMuzzleFlashHandle );
 		worldMuzzleFlashHandle = -1;
@@ -568,6 +566,7 @@ void idWeapon::Clear( void ) {
 		gameRenderWorld->FreeLightDef( nozzleGlowHandle );
 		nozzleGlowHandle = -1;
 	}
+	presentationLightsDirty = false;
 
 	memset( &renderEntity, 0, sizeof( renderEntity ) );
 	renderEntity.entityNum	= entityNumber;
@@ -738,6 +737,7 @@ void idWeapon::InitWorldModel( const idDeclEntityDef *def ) {
 			worldModelRenderEntity->suppressSurfaceInViewID = owner->entityNumber+1;
 			worldModelRenderEntity->suppressShadowInViewID = owner->entityNumber+1;
 			worldModelRenderEntity->suppressShadowInLightID = LIGHTID_VIEW_MUZZLE_FLASH + owner->entityNumber;
+			worldModelRenderEntity->noSelfShadow = true;
 		}
 	} else {
 		ent->SetModel( "" );
@@ -1916,13 +1916,15 @@ void idWeapon::PresentWeapon( bool showViewModel ) {
 	}
 
 	if ( worldModel.GetEntity() && worldModel.GetEntity()->GetRenderEntity() ) {
+		renderEntity_t *worldModelRenderEntity = worldModel.GetEntity()->GetRenderEntity();
+		worldModelRenderEntity->noSelfShadow = true;
 		// deal with the third-person visible world model
 		// don't show shadows of the world model in first person
 		if ( gameLocal.isMultiplayer || g_showPlayerShadow.GetBool() || pm_thirdPerson.GetBool() ) {
-			worldModel.GetEntity()->GetRenderEntity()->suppressShadowInViewID	= 0;
+			worldModelRenderEntity->suppressShadowInViewID	= 0;
 		} else {
-			worldModel.GetEntity()->GetRenderEntity()->suppressShadowInViewID	= owner->entityNumber+1;
-			worldModel.GetEntity()->GetRenderEntity()->suppressShadowInLightID = LIGHTID_VIEW_MUZZLE_FLASH + owner->entityNumber;
+			worldModelRenderEntity->suppressShadowInViewID	= owner->entityNumber+1;
+			worldModelRenderEntity->suppressShadowInLightID = LIGHTID_VIEW_MUZZLE_FLASH + owner->entityNumber;
 		}
 	}
 
@@ -1993,6 +1995,61 @@ void idWeapon::PresentWeapon( bool showViewModel ) {
 	}
 
 	UpdateSound();
+}
+
+/*
+================
+idWeapon::ApplyPresentationTransform
+
+openD3 (GAME-01): shift active first-person weapon lights (flashlight, muzzle
+flash, weapon GUI light, nozzle glow) in lockstep with draw-time view
+interpolation and late look without mutating authoritative renderLight_t state.
+================
+*/
+void idWeapon::ApplyPresentationTransform( const idVec3 &fromOrg, const idMat3 &fromAxis, const idVec3 &toOrg, const idMat3 &toAxis, bool hasRotation ) {
+	if ( muzzleFlashHandle == -1 && guiLightHandle == -1 && nozzleGlowHandle == -1 ) {
+		return;
+	}
+	const idVec3 orgDelta = toOrg - fromOrg;
+	const idMat3 rot = hasRotation ? ( fromAxis.Transpose() * toAxis ) : mat3_identity;
+	auto updateLight = [&]( int handle, const renderLight_t &auth ) {
+		if ( handle == -1 ) {
+			return;
+		}
+		renderLight_t tmp = auth;
+		if ( hasRotation ) {
+			tmp.origin = toOrg + ( auth.origin - fromOrg ) * rot;
+			tmp.axis = auth.axis * rot;
+		} else {
+			tmp.origin = auth.origin + orgDelta;
+		}
+		gameRenderWorld->UpdateLightDef( handle, &tmp );
+	};
+	updateLight( muzzleFlashHandle, muzzleFlash );
+	updateLight( guiLightHandle, guiLight );
+	updateLight( nozzleGlowHandle, nozzleGlow );
+	presentationLightsDirty = true;
+}
+
+/*
+================
+idWeapon::RestorePresentationTransform
+================
+*/
+void idWeapon::RestorePresentationTransform( void ) {
+	if ( !presentationLightsDirty ) {
+		return;
+	}
+	presentationLightsDirty = false;
+	if ( muzzleFlashHandle != -1 ) {
+		gameRenderWorld->UpdateLightDef( muzzleFlashHandle, &muzzleFlash );
+	}
+	if ( guiLightHandle != -1 ) {
+		gameRenderWorld->UpdateLightDef( guiLightHandle, &guiLight );
+	}
+	if ( nozzleGlowHandle != -1 ) {
+		gameRenderWorld->UpdateLightDef( nozzleGlowHandle, &nozzleGlow );
+	}
 }
 
 /*

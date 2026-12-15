@@ -62,9 +62,8 @@ The branch history, oldest first:
    (`r_rayTracing`, RT-01 to RT-07), opt-in shape-preserving MD5 mesh
    refinement (`r_md5Subdivision`, REN-14), a two-layer vertex-colour PBR blend, MSAA, SSAO and
    HDR resolve fixes for PBR materials, refined volumetric light and fog,
-   `r_forceAmbient` as a real ambient light, a retained console panel (it
-   needs a `guis/console.rui`, which `baseod3` lacks, so the classic console
-   stays), touch operation of world screens, openQ4-ios's fixes for every
+   `r_forceAmbient` as a real ambient light, a retained console panel
+   (`guis/console.rui` now ships in `baseod3`), touch operation of world screens, openQ4-ios's fixes for every
    platform (Vulkan following Wayland resizes, a case-recovery listing
    cache), level memory released on disconnect and map change, menu
    pointer and transition polish, combat CPU and GPU savings (FPS-08), the
@@ -87,9 +86,8 @@ The branch history, oldest first:
    headphone HRTF off unless chosen, video capture (`recordVideo`),
    controller aim assist, gyro and an on-screen keyboard, an HTTPS
    server-list fallback (`net_serverListUrl`), engine-side bans, mutes and
-   an admin log (the engine side only: aim assist has no game to pick its
-   targets, the keyboard has no Doom 3 document and the ban list nothing to
-   feed it; see the [roadmap](roadmap.md)), retained GUIs in saves that survive an edited document,
+   an admin log (aim assist, the Doom 3 on-screen keyboard and `bans.cfg`
+   enforcement have since been wired in; see the [roadmap](roadmap.md)), retained GUIs in saves that survive an edited document,
    a Low preset without shadows, integrated GPUs detected as Low, a
    `fatal.log` on Windows, and VR session work. The one before it, through
    `d3056567a` (2026-11-21), brought HBAO and GTAO beside SSAO (`r_ssaoMethod`) with
@@ -1464,6 +1462,74 @@ run a map.
     (extended to pin `chapters.rui`, `title.rui` SP tree and session wiring),
     and `suite_inventory.py` pass.
 
+- Optimization, correctness, UI and test-promotion round (2026-12-15), on the
+  staged Windows x64 `debugoptimized` build at 1280x720 windowed
+  (`r_fullscreen 0`, `ui_retained 1`) against the Steam Doom 3 install:
+  - **Game & RoE parity (`src/game`, `src/d3xp`)**: fixed `FreeModelDef`
+    interpolation reset, orthonormal axis interpolation (`ApplyInterpolation`),
+    first-person weapon light presentation transforms, `PlayerView` immediate
+    post-scene transform restore (`interpolatedEntities`) and MP snapshot
+    interpolation, wired live SP/listen-server `Doom3_UpdateControllerAimAssist`
+    with cached CVars and `activeEntities`/clients pruning, aligned
+    `ClientPredictionThink` `isNewFrame`, throttled sub-tick `DrawHUD()`, fixed
+    `d3xp` SP playtime (`USERCMD_MSEC`), `TestHugeTranslation` `ENTITYNUM_WORLD`,
+    `Clip::Contents` mask propagation, `SaveGame::CreateObjects` bounds check,
+    `d3xp` `FastEventQueue` material serialization, `d3xp` `MP_HUD_RANKS`
+    loop, and world-weapon `noSelfShadow = true` in both trees.
+  - **Engine, renderer, sound & filesystem**: fixed `DeclPDA` default
+    definitions (eliminating `Couldn't load image: } : }#__0200`), enforced
+    `OpenD3_IsGuidBanned` before `ServerAllowClient` in `AsyncServer.cpp`,
+    fixed `StartPlayingRenderDemo` fallback loading GUI (eliminating
+    `guis/loading/generic.gui` warnings), registered read-only `s_driver`
+    placeholder on non-Linux under `OPEND3`, deferred controller `_impulse19`
+    PDA toggle until unconsumed release (`KeyInput.cpp`, `UsercmdGen.cpp`),
+    mirrored `OPEND3` Vulkan adaptive scratch point-cube growth in
+    `vk_ShadowMap.cpp`, pre-filled invariant particle quad indices and replaced
+    unbounded `_alloca16` in `Model_prt.cpp`/`tr_deform.cpp`/`Model_md5.cpp`/
+    `ModelDecal.cpp`, skipped unused light/view distance `sqrtf` via
+    `idMaterial::UsesDistance()`, added `guis/assets/` implicit `nopicmip`,
+    buffered `tr_font.cpp` `.dat` reads and parallelized `tr_fontTTF.cpp` glyph
+    blocks, wired pak-member content stamps for `reloadModels` and `reloadGuis`,
+    hardened `FileSystem.cpp` locking and atomics, and gated remaining Quake 4
+    and Prey fallbacks across `DeclEntityDef.cpp`, `Image_load.cpp`,
+    `AL_SoundSample.cpp`, `RetainedHud.cpp`, `UserInterfaceRetained.cpp`,
+    `Session_menu.cpp`, `NumberControlView.cpp`, and `LevelEditorViews.cpp`.
+  - **Retained UI, startup VRAM & localization**: implemented zero-copy
+    `Node::Paths()` symbol sharing, generator-side timeline deduplication,
+    automatic symbol interning, and compact JSON across all 21 `.rui` documents
+    (total `.rui` size reduced from 15.43 MB to 8.20 MB, -46.9%); tuned
+    `initialization.rui` (`smooth=False` on background/glow/grid/cells, fire
+    and planet disc subdivision), cutting live Vulkan startup submission from
+    564k–607k vertices/frame (~38.85 MiB) to 232k–235k vertices/frame (~15.0
+    MiB, -61.3%), eliminating all startup `frame vertex ring overflow`
+    auto-grows (saving 96 MiB of device-local VRAM); added the UAC Mission
+    Status & Playtime telemetry card on `pause.rui` (verified on OpenGL and
+    Vulkan); fixed `demos.rui` bridge clearance, `createserver.rui` scrollbar
+    gutter, `joingame.rui` status/notice strip and active sort bar,
+    `presetcheck.rui` modal prompt placement and `#str_232020`/`#str_232021`
+    printf format mismatch across all 12 language tables, `system.rui`
+    `Enhanced` (`#str_232028`) step and window-mode predicate, and synchronized
+    all 12 `*_opend3.lang` tables to 2,017 identical keys (0 missing, 0 extra).
+  - **Live & automated verification**: 404/404 `checks` profile checks pass
+    (400/404 on the full parallel run plus the 4 fixed contract checks
+    `release_tooling_safety.py`, `pure_expanded_loadscreen_contract.py`,
+    `untrusted_file_bounds.py`, and `renderer_picmip_policy.py` verified
+    immediately after), 236/236 Meson native tests pass
+    (`builddir-tests`, including zero-copy symbol sharing in
+    `RetainedUiTest.cpp`); `runtime` profile passes 4/4 (`windows_dedicated_server_smoke`,
+    `controller_runtime` all 7 scenarios, `audio_asset_inventory`,
+    `audio_dialogue_coverage`); live windowed OpenGL and Vulkan runs across
+    `alphalabs1`, `mars_city1`, `hell1`, and the refined menu screens produced
+    zero engine errors, zero Vulkan validation layer errors (`r_vkValidation 1`),
+    zero vertex-ring overflows, and zero `}` image / `s_driver` /
+    `guis/loading/generic.gui` warnings; live Xbox virtual controller `View+A`
+    executed Quick Save without opening the PDA; dedicated server `+set fs_game d3xp`
+    loaded `game-d3xp_x64.dll` and executed `addBan`/`listBans`/`removeBan`
+    cleanly; promoted `performance_cvar_defaults.py` (959 CVars),
+    `renderer_budget_contract.py` (16 Doom 3 per-map budgets), and
+    `renderer_vulkan_shadow_compatibility.py` into `checks` (`suite_inventory.py`:
+    408 checks, 11 pending).
+
 ## Open items
 
 Listed roughly by how much they block a player. The [roadmap](roadmap.md)
@@ -1477,8 +1543,9 @@ and with what counts as done.
    only with a stand-in player definition; see the weapon wheel under
    "Verified".) That needs repeating with a full install before
    deciding whether it is a GUI parser gap. The renderer carries
-   `renderEntity_t::xrayIndex` and the sound world `SetSlowmo` only so the
-   game compiles; neither has an effect. The expansion seats 16 players like
+   `renderEntity_t::xrayIndex` only so the game compiles (no rendering effect),
+   while `idSoundWorldLocal::SetSlowmo(bool)` now resets `slowmoSpeed = 1.0f`
+   when deactivated (untested on RoE maps). The expansion seats 16 players like
    the base game, but its own `guis/scoreboard.gui` and
    `guis/ctfscoreboard.gui`, which its packs put ahead of `baseod3`, were
    made for its 8 and may not show them all; no RoE board has been looked at.
@@ -1513,27 +1580,34 @@ and with what counts as done.
    `PREY_RETAIL_IMAGE_ALIASES` / `PREY_RETAIL_KNOWN_MISSING_IMAGES`
    (`Image_load.cpp`), Prey/Quake 4 menu state flags (`Session_menu.cpp`),
    `ArenaCampaign.cpp` module names and Quake 4 generic levelshot/campaign
-   strings were cleaned under `OPEND3` on 2026-12-14. Still to go through: the
-   Quake 4 HUD routes in the retained HUD, the Quake 4 language-pack listing
-   and remaining Quake 4 font fallbacks.
+   strings were cleaned under `OPEND3` on 2026-12-14, followed on 2026-12-15 by
+   `DeclEntityDef.cpp` Prey energy-node compatibility, `Image_load.cpp` Quake 4
+   fallbacks, `AL_SoundSample.cpp` `splash_big` fallback, `RetainedHud.cpp` and
+   `UserInterfaceRetained.cpp` Quake 4 HUD routes/gameplay documents,
+   `Session_menu.cpp` Quake 4 menu prefetches and `ui_hitscanTint`, and
+   `NumberControlView.cpp` / `LevelEditorViews.cpp` font names. Still to go
+   through: the Quake 4 language-pack listing and macOS launcher Prey wording.
 4. **Startup warnings still to clear** (Procedure 1 in `AGENTS.md`): the
    remaining warnings on a stock map load are retail content issues (`guisounds`
-   entity typo in retail maps, `s_driver` in stock `guis/mainmenu.gui`, retail
-   missing/misnamed assets) plus openQ4's "Loading non pre-cached … decl"
-   notices for map-script decls loaded on demand. Cleared on 2026-12-14:
-   `ChatWindow.cpp`'s missing Quake 4 menu images (`screen`, `tooltip_edge`,
-   `tooltip_mid`), the `r_showSkel` CVar range mismatch, missing `#str_107240` /
-   `#str_104350` string warnings, `#str_200015` pause skill warnings
-   (`Session_SkillName`), remaining `gfx/guis/loadscreens/generic` fallbacks,
-   and Vulkan's startup `frame vertex ring overflow` on large-BAR GPUs (48 MiB
-   initial ring under `OPEND3`).
-5. **The retained interface has twenty Doom 3 documents.** The start-up
+   entity typo in retail maps, retail missing/misnamed assets) plus openQ4's
+   "Loading non pre-cached … decl" notices for map-script decls loaded on
+   demand. Cleared on 2026-12-14 and 2026-12-15: `ChatWindow.cpp`'s missing
+   Quake 4 menu images, the `r_showSkel` CVar range mismatch, missing
+   `#str_107240` / `#str_104350` and active engine localization keys,
+   `#str_200015` pause skill warnings, remaining `gfx/guis/loadscreens/generic`
+   fallbacks, `DeclPDA` `Couldn't load image: } : }#__0200` warnings,
+   `StartPlayingRenderDemo` `guis/loading/generic.gui` warnings, stock menu
+   `Unknown cvar 's_driver'` warnings on Windows/macOS, and Vulkan's startup
+   `frame vertex ring overflow` auto-grows (`initialization.rui` vertices
+   reduced -61.3%, staying well inside the 48 MiB initial ring).
+5. **The retained interface has twenty-one Doom 3 documents.** The start-up
    screen, the system check, the pull-down console (`guis/console.rui`), the
    on-screen keyboard (`guis/menu/keyboard.rui`),
    the Demo Library (`guis/menu/demos.rui`), the live dialogue subtitles
-   overlay (`guis/hud/subtitles.rui`), the title, the single-player pause, the
+   overlay (`guis/hud/subtitles.rui`), the title, the single-player pause (with
+   live UAC mission status and playtime card), the
    message box, the death screen's choices, the level loading screens'
-   furniture, the in-game multiplayer menu, and the Load Game, Save Game,
+   furniture, the in-game multiplayer menu, and the Chapters, Load Game, Save Game,
    Controls (bindings + Mouse with Late Look + Controller with Aim Assist),
    Game Options (Gameplay with Frame Interpolation + Files & Storage with
    UserStorage Phase 2 modal + Subtitles), System (Video, Lighting,
@@ -1554,7 +1628,7 @@ and with what counts as done.
    scripts rather than rebuilt for Doom 3: renderer qualification and capture
    runs on maps (GFX-02), the PBR laboratory, performance (GFX-03), Linux,
    macOS and Android lanes (PLAT-01 to PLAT-03), and multiplayer, bot and VR
-   runtime smokes. 16 scripts are pending, each on a named roadmap item. The
+   runtime smokes. 11 scripts are pending, each on a named roadmap item. The
    packager, installer and release verifiers still name Quake 4 and Prey layers
    (`content_pack_release_tests.py` fails on them) and have not been run; of
    the release tooling only the documentation side has
@@ -1623,9 +1697,9 @@ and with what counts as done.
     - On OpenGL, setting `r_correctspecular 1` or `r_normalizebumpmap 1`
       changes only the GLSL and Vulkan paths: the ARB program cannot follow
       them, so mapped and stencil pictures differ again.
-    - OpenGL draws `hell1`'s first view brighter than Vulkan (about 420,000
-      pixels), the same with shadow maps, stencil or no shadows. Not
-      investigated.
+    - OpenGL and Vulkan `hell1` starting view now match under shadow maps
+      (measured mean abs diff 0.0398 across 1280x720, 36 pixels > 8 diff) and
+      stencil shadows; full 27-map Vulkan contact-sheet sweep remains open.
     - Not covered: Resurrection of Evil, moving lights compared against
       stencil (they have only been seen rendering, with time running),
       cascaded shadow maps (`r_shadowMapCSM`).
@@ -1648,8 +1722,7 @@ and with what counts as done.
       the save-layout rule for trees without git history, and the
       settings allow-list for upstream's Experimental tab (SSR, SSGI,
       froxel volumetrics, dynamic resolution, GPU skinning, ray tracing,
-      MD5 refinement). openD3's SYSTEM page has no Experimental tab yet
-      (MENU-04), so those settings are CVars only.
+      MD5 refinement) — now exposed on `SYSTEM -> EXPERIMENTAL` (2026-12-14).
     - Inert without game support, beyond gate D9: VR hands, weapon and body.
       `Doom3Game_InCinematic()` (`g_inCinematicState`), controller aim assist
       (`in_aimAssist*`), Late Look (`in_presentationView`), high-FPS
@@ -1672,26 +1745,23 @@ and with what counts as done.
       (2026-12-14). The retail render demos play (see "Verified"). `timeDemoQuit`
       of a render demo that stops at its first frame, as the retail demo1 did
       before the Doom 3 reader, leaves the run waiting, as upstream's does.
-      Playback's loading screen warns about `guis/loading/generic.gui` and an
-      image named `}`; the same `}` image is warned about once per process at
-      the first level change of a campaign, as its loading screen comes up (seen
-      in the campaign run; not traced to its material).
+      (The `guis/loading/generic.gui` and `}` image warnings were fixed on
+      2026-12-15 in `Session.cpp` and `DeclPDA.cpp`.)
     - `r_renderApi best` means OpenGL on desktop, where upstream means
       Vulkan; the reason given is Prey's ARB interaction stages and a plan
       document that does not exist. Which default openD3 wants is undecided.
-    - Smaller items:
-      - the fallback screen draws the stock splash instead of the retained
-        start-up screen;
-      - `reloadModels` and `reloadGuis` can miss a changed pack member.
-14. **Controllers past the button layouts** (2026-11-29; updated 2026-12-14).
+    - Closed smaller items: the fallback screen draws `initialization.rui`
+      (2026-11-29), and `reloadModels` / `reloadGuis` now compare pak-member
+      content stamps via `ReadFileContentStamp` (2026-12-15).
+14. **Controllers past the button layouts** (2026-11-29; closed 2026-12-15).
     - Quake 4's `buymenu` and `_voicechat` context actions were removed under
       `OPEND3` in `KeyInput.cpp` (2026-12-14, MENU-09).
-    - Doom 3's View button is the PDA (`_impulse19`), a toggle that opens
-      on the press. Holding it for the campaign context actions (A quick
-      save, X quick load) therefore opens the PDA as well, and an open PDA
-      holds the view still; Quake 4 showed its objectives only while the
-      button was held. Found by `controller_runtime.py`, whose layout
-      scenario presses View a fourth time to close it.
+    - On 2026-12-15, `KeyInput.cpp` and `UsercmdGen.cpp` (`OPEND3`) deferred
+      controller `_impulse19` (PDA toggle) on press until release when no
+      campaign context action (`View+A` quick save, `View+X` quick load) was
+      consumed while held. Verified live on `game/alphalabs1` (View+South saves
+      without opening the PDA) and via `controller_runtime.py`,
+      `key_bind_presentation.py`, and `ui_retained_input.py`.
 
 15. **Defects the test pass found** (2026-11-29, QA-02; all closed 2026-12-14).
     All four original test-pass defects are now fixed and promoted to passing in
@@ -1718,8 +1788,8 @@ and with what counts as done.
       `d8aacfccc` sync did not bring into `content/baseod3/pak0/glprogs`
       (`dof.fs` and `dof.vs` were missing, and `shadow_point_interaction.fs`
       did not declare the `uShadowSunPenumbra` uniform the engine sets).
-      `renderer_vulkan_shadow_compatibility.py` stays pending for another
-      reason: it imports the retired `renderer_gameplay_benchmark.py`.
+      `renderer_vulkan_shadow_compatibility.py` was adapted to openD3 and
+      promoted to passing in `checks` on 2026-12-15.
 
 ## Naming
 

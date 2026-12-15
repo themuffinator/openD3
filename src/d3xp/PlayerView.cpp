@@ -724,26 +724,48 @@ void idPlayerView::RenderPlayerView( idUserInterface *hud ) {
 	// (in_presentationView): purely draw-time pose adjustment, restored
 	// immediately after RenderScene so simulation, saves, demos and MP stay
 	// authoritative.
-	const bool presValid = ( !camera && !pm_thirdPerson.GetBool() && player->health > 0 && !gameLocal.inCinematic &&
+	static idCVar *presValidCvar = NULL;
+	static idCVar *presYawCvar = NULL;
+	static idCVar *presPitchCvar = NULL;
+	static idCVar *presAlphaCvar = NULL;
+	if ( cvarSystem != NULL && presAlphaCvar == NULL ) {
+		presValidCvar = cvarSystem->Find( "in_presentationViewValid" );
+		presYawCvar = cvarSystem->Find( "in_presentationViewYaw" );
+		presPitchCvar = cvarSystem->Find( "in_presentationViewPitch" );
+		presAlphaCvar = cvarSystem->Find( "com_presentationAlpha" );
+	}
+
+	const bool thirdPerson = pm_thirdPerson.GetBool();
+	if ( thirdPerson != player->interpPrevThirdPerson ) {
+		player->interpPrevThirdPerson = thirdPerson;
+		player->ResetInterpolationView();
+	}
+
+	const bool presValid = ( !camera && !thirdPerson && player->health > 0 && !gameLocal.inCinematic &&
 		 !player->objectiveSystemOpen && !player->GuiActive() && !player->weaponWheel.IsShown() &&
 		 ( !gameLocal.isMultiplayer || !player->spectating ) &&
-		 cvarSystem != NULL && cvarSystem->GetCVarBool( "in_presentationViewValid" ) );
+		 presValidCvar != NULL && presValidCvar->GetBool() );
 
 	bool appliedViewTransform = false;
+	bool appliedViewRotation = false;
 	const idVec3 authViewOrigin = mutableView->vieworg;
 	const idMat3 authViewAxis = mutableView->viewaxis;
 
+	idWeapon *viewWeapon = player->weapon.GetEntity();
 	idWeapon *transformedWeapon = NULL;
 	int transformedWeaponHandle = -1;
 	idVec3 authWeaponOrigin = vec3_origin;
 	idMat3 authWeaponAxis = mat3_identity;
 	bool weaponDirty = false;
+	bool weaponLightsDirty = false;
 
-	const float interpAlpha = ( g_interpolate.GetBool() && cvarSystem != NULL )
-		? idMath::ClampFloat( 0.0f, 1.0f, cvarSystem->GetCVarFloat( "com_presentationAlpha" ) )
+	const bool interpEnabled = g_interpolate.GetBool();
+	const float interpAlpha = ( interpEnabled && presAlphaCvar != NULL )
+		? idMath::ClampFloat( 0.0f, 1.0f, presAlphaCvar->GetFloat() )
 		: 1.0f;
-	const bool doWorldInterp = ( g_interpolate.GetBool() && interpAlpha < 0.999f && !camera && !gameLocal.inCinematic &&
+	const bool doWorldInterp = ( interpEnabled && interpAlpha < 0.999f && !camera && !gameLocal.inCinematic &&
 		 !g_stopTime.GetBool() && player->health > 0 && ( !gameLocal.isMultiplayer || !player->spectating ) );
+	gameLocal.RestoreInterpolatedEntities();
 	if ( doWorldInterp ) {
 		if ( player->interpPrevViewValid ) {
 			const int dt = gameLocal.time - player->interpPrevViewTime;
@@ -765,42 +787,58 @@ void idPlayerView::RenderPlayerView( idUserInterface *hud ) {
 						q.Slerp( player->interpPrevViewAxis.ToQuat(), authViewAxis.ToQuat(), interpAlpha );
 						mutableView->viewaxis = q.ToMat3();
 						appliedViewTransform = true;
+						appliedViewRotation = true;
 					}
 				}
 			}
 		}
 
-		idWeapon *w = player->weapon.GetEntity();
-		if ( appliedViewTransform && !pm_thirdPerson.GetBool() && w != NULL ) {
-			const int handle = w->GetModelDefHandle();
-			renderEntity_t *we = w->GetRenderEntity();
+		if ( appliedViewTransform && !thirdPerson && viewWeapon != NULL ) {
+			const int handle = viewWeapon->GetModelDefHandle();
+			renderEntity_t *we = viewWeapon->GetRenderEntity();
 			if ( handle != -1 && we != NULL && we->hModel != NULL ) {
 				authWeaponOrigin = we->origin;
 				authWeaponAxis = we->axis;
-				const idMat3 rot = authViewAxis.Transpose() * mutableView->viewaxis;
-				we->origin = mutableView->vieworg + ( authWeaponOrigin - authViewOrigin ) * rot;
-				we->axis = authWeaponAxis * rot;
-				transformedWeapon = w;
+				if ( appliedViewRotation ) {
+					const idMat3 rot = authViewAxis.Transpose() * mutableView->viewaxis;
+					we->origin = mutableView->vieworg + ( authWeaponOrigin - authViewOrigin ) * rot;
+					we->axis = authWeaponAxis * rot;
+				} else {
+					we->origin = authWeaponOrigin + ( mutableView->vieworg - authViewOrigin );
+				}
+				transformedWeapon = viewWeapon;
 				transformedWeaponHandle = handle;
 				weaponDirty = true;
 			}
 		}
 
-		for ( idEntity *ent = gameLocal.activeEntities.Next(); ent != NULL; ent = ent->activeNode.Next() ) {
-			if ( ent == player || ent == w ) {
-				continue;
+		// Interpolate active world entities (or snapshotEntities on MP clients),
+		// keeping player body, head, and world weapon consistent so player
+		// shadows/mirrors/third-person never detach at the neck.
+		if ( gameLocal.isClient ) {
+			for ( idEntity *ent = gameLocal.snapshotEntities.Next(); ent != NULL; ent = ent->snapshotNode.Next() ) {
+				if ( ent == viewWeapon ) {
+					continue;
+				}
+				if ( ent->ApplyInterpolation( interpAlpha, gameLocal.time ) ) {
+					gameLocal.interpolatedEntities.Append( ent );
+				}
 			}
-			ent->ApplyInterpolation( interpAlpha, gameLocal.time );
-		}
-	} else {
-		for ( idEntity *ent = gameLocal.activeEntities.Next(); ent != NULL; ent = ent->activeNode.Next() ) {
-			ent->RestoreInterpolation();
+		} else {
+			for ( idEntity *ent = gameLocal.activeEntities.Next(); ent != NULL; ent = ent->activeNode.Next() ) {
+				if ( ent == viewWeapon ) {
+					continue;
+				}
+				if ( ent->ApplyInterpolation( interpAlpha, gameLocal.time ) ) {
+					gameLocal.interpolatedEntities.Append( ent );
+				}
+			}
 		}
 	}
 
-	if ( presValid ) {
-		const float presYaw = cvarSystem->GetCVarFloat( "in_presentationViewYaw" );
-		const float presPitch = cvarSystem->GetCVarFloat( "in_presentationViewPitch" );
+	if ( presValid && presYawCvar != NULL && presPitchCvar != NULL ) {
+		const float presYaw = presYawCvar->GetFloat();
+		const float presPitch = presPitchCvar->GetFloat();
 		const float deltaYaw = idMath::AngleNormalize180( presYaw - SHORT2ANGLE( player->usercmd.angles[ YAW ] ) );
 		const float deltaPitch = idMath::AngleNormalize180( presPitch - SHORT2ANGLE( player->usercmd.angles[ PITCH ] ) );
 		if ( ( idMath::Fabs( deltaYaw ) > 1e-4f || idMath::Fabs( deltaPitch ) > 1e-4f ) &&
@@ -811,16 +849,16 @@ void idPlayerView::RenderPlayerView( idUserInterface *hud ) {
 			drawAngles.pitch = idMath::ClampFloat( -89.0f, 89.0f, drawAngles.pitch + deltaPitch );
 			mutableView->viewaxis = drawAngles.ToMat3();
 			appliedViewTransform = true;
+			appliedViewRotation = true;
 
-			idWeapon *w = player->weapon.GetEntity();
-			if ( w != NULL ) {
-				const int handle = w->GetModelDefHandle();
-				renderEntity_t *we = w->GetRenderEntity();
+			if ( viewWeapon != NULL ) {
+				const int handle = viewWeapon->GetModelDefHandle();
+				renderEntity_t *we = viewWeapon->GetRenderEntity();
 				if ( handle != -1 && we != NULL && we->hModel != NULL ) {
 					if ( transformedWeapon == NULL ) {
 						authWeaponOrigin = we->origin;
 						authWeaponAxis = we->axis;
-						transformedWeapon = w;
+						transformedWeapon = viewWeapon;
 						transformedWeaponHandle = handle;
 					}
 					const idMat3 rot = preLateAxis.Transpose() * mutableView->viewaxis;
@@ -837,6 +875,10 @@ void idPlayerView::RenderPlayerView( idUserInterface *hud ) {
 		if ( we != NULL ) {
 			gameRenderWorld->UpdateEntityDef( transformedWeaponHandle, we );
 		}
+	}
+	if ( appliedViewTransform && !thirdPerson && viewWeapon != NULL ) {
+		viewWeapon->ApplyPresentationTransform( authViewOrigin, authViewAxis, mutableView->vieworg, mutableView->viewaxis, appliedViewRotation );
+		weaponLightsDirty = true;
 	}
 
 	const renderView_t *view = mutableView;
@@ -868,6 +910,10 @@ void idPlayerView::RenderPlayerView( idUserInterface *hud ) {
 			gameRenderWorld->UpdateEntityDef( transformedWeaponHandle, we );
 		}
 	}
+	if ( weaponLightsDirty && viewWeapon != NULL ) {
+		viewWeapon->RestorePresentationTransform();
+	}
+	gameLocal.RestoreInterpolatedEntities();
 
 	if ( net_clientLagOMeter.GetBool() && lagoMaterial && gameLocal.isClient ) {
 		renderSystem->SetColor4( 1.0f, 1.0f, 1.0f, 1.0f );

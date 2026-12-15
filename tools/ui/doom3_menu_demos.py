@@ -16,20 +16,26 @@ build_doom3_menus.py writes the document.
 from __future__ import annotations
 
 from doom3_menu_kit import (
-    FACE_AN, FACE_BANK, FACE_DEFAULT, FULL, NO_POINTER, U, Document, box, colour, dialog, group, keyword, label,
-    length, number, path, picture, rgb, solid, stroke, token, typeface, vector,
+    FACE_AN, FACE_BANK, FACE_DEFAULT, FULL, NO_POINTER, U, Document, add_tab_cycle_events, box, colour, dialog, group,
+    keyword, label, length, number, path, picture, rgb, solid, stroke, token, typeface, vector,
 )
 from doom3_menu_options import apply_bar
 from doom3_menu_pages import (
-    EDGE, LIST_W, LOAD_BRIDGE, LOAD_FLAIRS, PLACEHOLDER, ROW_H, ROWS, WHOLE, glow_button,
+    EDGE, LIST_W, PLACEHOLDER, ROW_H, ROWS, WHOLE, glow_button,
     page_frame, page_shell, pager_row, row_parts, scroll_bar, title_and_rule,
 )
 from doom3_menu_prompts import STANDARD, VERB_DELETE
 
-# Load plate with a centered bottom notch for the BACK bar (same notch style as CONTROLS / GAME OPTIONS).
+# Load plate with a centered bottom notch for the BACK bar (same notch style as CHAPTERS / CONTROLS).
 DEMOS_PLATE = [
     (72, 45), (554, 45), (586, 77), (586, 182), (578, 190), (578, 356), (556, 378),
     (412, 378), (397, 363), (239, 363), (224, 378), (82, 378), (50, 346), (50, 67),
+]
+# Trailing-side bridge meeting MULTIPLAYER (nav_third) cleanly clear of the centered BACK bar.
+DEMOS_BRIDGE = [(434, 380), (546, 380), (530, 396), (514, 396), (498, 412), (442, 412)]
+DEMOS_FLAIRS = [
+    [(580, 191), (587, 184), (587, 265), (580, 272)],
+    [(104, 380), (210, 380), (217, 387), (111, 387)],
 ]
 
 STR = {
@@ -288,10 +294,13 @@ def demos_document() -> dict:
     can_del = {"state": "demos.canDelete"}
     doc.events["onSecondary"] = [{"op": "if", "condition": {"op": "&&", "args": [can_del, {"op": "!", "args": [{"state": "deleteModal.visible"}]}]},
                                   "then": [{"op": "call", "event": "deleteAsk"}]}]
+    add_tab_cycle_events(doc, "demos.filter", [(idx, f"demoFilter{idx}") for _id, _k, idx, _w in FILTERS],
+                         guard={"op": "!", "args": [{"state": "deleteModal.visible"}]})
     doc.events["onBack"] = [{"op": "if", "condition": {"state": "deleteModal.visible"},
                              "then": [{"op": "call", "event": "deleteCancel"}],
                              "else": [{"op": "call", "event": "pageClose"}]}]
 
     owner = apply_bar(doc, STR["back"], 202, STR["hint"])
-    return page_frame(doc, page_shell(doc, DEMOS_PLATE, LOAD_BRIDGE, LOAD_FLAIRS), content, owner, [delete_modal],
-                      on_canvas=True, back="back", prompts=[*STANDARD, ("secondary", VERB_DELETE, {"when": can_del})])
+    return page_frame(doc, page_shell(doc, DEMOS_PLATE, DEMOS_BRIDGE, DEMOS_FLAIRS), content, owner, [delete_modal],
+                      on_canvas=True, back="back", prompts=[*STANDARD, ("secondary", VERB_DELETE, {"when": can_del})],
+                      initial_focus="demo_filter_all")

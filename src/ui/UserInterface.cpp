@@ -1187,8 +1187,16 @@ void idUserInterfaceManagerLocal::ReloadGuis( bool all, bool levelLoad ) {
 		// InitFromFile may replace the owned source string while parsing.
 		const idStr sourcePath = gui->GetSourceFile();
 		if ( !all ) {
-			fileSystem->ReadFile( sourcePath, NULL, &ts );
-			if ( ts <= gui->GetTimeStamp() ) {
+			fileSystem->ReadFileContentStamp( sourcePath, NULL, &ts );
+			const ID_TIME_T loaded = gui->GetTimeStamp();
+			if ( ts == FILE_NOT_FOUND_TIMESTAMP ) {
+				continue;
+			}
+			if ( FS_IsPakMemberContentStamp( ts ) || FS_IsPakMemberContentStamp( loaded ) ) {
+				if ( ts == loaded ) {
+					continue;
+				}
+			} else if ( ts <= loaded ) {
 				continue;
 			}
 		}
@@ -1496,8 +1504,8 @@ bool idUserInterfaceLocal::InitFromFile( const char *qpath, bool rebuild, bool c
 
 	idParserSourceObserver sourceObserver( &src, levelLoadCache.get(), LegacyLevelLoadCache::SourceRead );
 
-	//Load the timestamp so reload guis will work correctly
-	fileSystem->ReadFile(qpath, NULL, &timeStamp);
+	//Load the timestamp/content-stamp so reloadGuis detects loose and pk4 changes
+	fileSystem->ReadFileContentStamp(qpath, NULL, &timeStamp);
 
 	if (!UI_LegacyObservationLoad(this,src,qpath)) src.LoadFile( definition );
 

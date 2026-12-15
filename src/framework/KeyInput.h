@@ -312,6 +312,13 @@ public:
 	static bool			MenuConfirmSwapped( void );
 	static int			MenuControllerKey( int keyNum );
 	static int			GetUsercmdAction( int keyNum );
+#if defined( OPEND3 )
+	// openD3: View/Back on a controller toggles the PDA (_impulse19) on tap,
+	// while holding it opens the campaign context layer (Quick Save / Quick Load)
+	// without popping the PDA up first.
+	static int			ConsumeDeferredContextTapAction( int keyNum );
+	static void			ClearDeferredContextTap( void );
+#endif
 	static bool			GetOverstrikeMode( void );
 	static void			SetOverstrikeMode( bool state );
 	static void			ClearStates( void );

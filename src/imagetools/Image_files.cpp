@@ -1866,16 +1866,26 @@ static bool R_ImageHasRetailProgramDDSName( const char *imageProgram ) {
 
 #if defined( OPEND3 )
 static bool R_NormalCompressionEnabled( void ) {
-	if ( cvarSystem == NULL || cvarSystem->Find( "image_useNormalCompression" ) == NULL ) {
+	if ( cvarSystem == NULL ) {
 		return false;
 	}
-	return cvarSystem->GetCVarInteger( "image_useNormalCompression" ) > 0;
+	static idCVar *normalCompressionVar = NULL;
+	if ( normalCompressionVar == NULL ) {
+		normalCompressionVar = cvarSystem->Find( "image_useNormalCompression" );
+		if ( normalCompressionVar == NULL ) {
+			return false;
+		}
+	}
+	return normalCompressionVar->GetInteger() > 0;
 }
 #endif
 
-static bool R_TryResolvePreferredDDSImageSource( const idStr &candidateName, idStr &ddsName, ID_TIME_T *timestamp, bool allowPrecompressedDDS, bool *precompressedDDS, const char **rejectReason = NULL, bool bumpUsage = false ) {
+static bool R_TryResolvePreferredDDSImageSource( const idStr &candidateName, idStr &ddsName, ID_TIME_T *timestamp, bool allowPrecompressedDDS, bool *precompressedDDS, const char **rejectReason = NULL, bool bumpUsage = false, fsFileOrigin_t *resolvedOrigin = NULL ) {
 	if ( rejectReason != NULL ) {
 		*rejectReason = "no such file";
+	}
+	if ( resolvedOrigin != NULL ) {
+		*resolvedOrigin = FS_FILE_ORIGIN_NOT_FOUND;
 	}
 
 	ID_TIME_T ddsTimestamp = FILE_NOT_FOUND_TIMESTAMP;
@@ -1901,13 +1911,17 @@ static bool R_TryResolvePreferredDDSImageSource( const idStr &candidateName, idS
 		// (High and Ultra keep normal maps uncompressed to avoid 4x4 RXGB
 		// block stepping on bevels and specular highlights). User-added
 		// dds/ packs (FS_FILE_ORIGIN_ADDED) stay eligible regardless.
-		if ( bumpUsage && !R_NormalCompressionEnabled() &&
-			 fileSystem != NULL &&
-			 fileSystem->GetFileOrigin( candidateName.c_str() ) == FS_FILE_ORIGIN_SHIPPED ) {
-			if ( rejectReason != NULL ) {
-				*rejectReason = "shipped DXT/RXGB normal map ignored because image_useNormalCompression is 0";
+		if ( bumpUsage && !R_NormalCompressionEnabled() && fileSystem != NULL ) {
+			const fsFileOrigin_t origin = fileSystem->GetFileOrigin( candidateName.c_str() );
+			if ( resolvedOrigin != NULL ) {
+				*resolvedOrigin = origin;
 			}
-			return false;
+			if ( origin == FS_FILE_ORIGIN_SHIPPED ) {
+				if ( rejectReason != NULL ) {
+					*rejectReason = "shipped DXT/RXGB normal map ignored because image_useNormalCompression is 0";
+				}
+				return false;
+			}
 		}
 #else
 		(void)bumpUsage;
@@ -2308,33 +2322,41 @@ static bool R_ResolvePreferredDDSImageSourceUntaped( const char *cname, idStr &d
 			continue;
 		}
 		const char *rejectReason = NULL;
-		if ( R_TryResolvePreferredDDSImageSource( candidates[i], ddsName, timestamp, allowPrecompressedDDS, precompressedDDS, &rejectReason, bumpUsage ) ) {
+		fsFileOrigin_t resolvedOrigin = FS_FILE_ORIGIN_NOT_FOUND;
+		if ( R_TryResolvePreferredDDSImageSource( candidates[i], ddsName, timestamp, allowPrecompressedDDS, precompressedDDS, &rejectReason, bumpUsage, &resolvedOrigin ) ) {
 			idStr replacedInput;
 			const bool retailProgramDDS = ( origins[i] == R_RETAIL_PROGRAM_DDS_ORIGIN )
 #if defined( OPEND3 )
 				|| ( strchr( cname, '(' ) != NULL && R_ImageNameHasDDSShadowPrefix( candidates[i] ) )
 #endif
 				;
-			if ( retailProgramDDS &&
-				 fileSystem->GetFileOrigin( candidates[i].c_str() ) == FS_FILE_ORIGIN_SHIPPED &&
-				 R_RetailProgramInputReplaced( cname, replacedInput ) ) {
-				ddsName.Clear();
-				if ( timestamp != NULL ) {
-					*timestamp = FILE_NOT_FOUND_TIMESTAMP;
+			if ( retailProgramDDS ) {
+				const fsFileOrigin_t origin = ( resolvedOrigin != FS_FILE_ORIGIN_NOT_FOUND )
+					? resolvedOrigin : fileSystem->GetFileOrigin( candidates[i].c_str() );
+				if ( origin == FS_FILE_ORIGIN_SHIPPED &&
+					 R_RetailProgramInputReplaced( cname, replacedInput ) ) {
+					ddsName.Clear();
+					if ( timestamp != NULL ) {
+						*timestamp = FILE_NOT_FOUND_TIMESTAMP;
+					}
+					if ( precompressedDDS != NULL ) {
+						*precompressedDDS = false;
+					}
+					if ( retailResultSuperseded != NULL ) {
+						*retailResultSuperseded = true;
+					}
+					if ( logMisses ) {
+#if defined( OPEND3 )
+						idStr reason = "retail precomputed result, but its input ";
+#else
+						idStr reason = "Quake 4's own result, but its input ";
+#endif
+						reason += replacedInput;
+						reason += " comes from outside the shipped packs";
+						rejections += va( "   %-64s [%s] %s\n", candidates[i].c_str(), origins[i].c_str(), reason.c_str() );
+					}
+					continue;
 				}
-				if ( precompressedDDS != NULL ) {
-					*precompressedDDS = false;
-				}
-				if ( retailResultSuperseded != NULL ) {
-					*retailResultSuperseded = true;
-				}
-				if ( logMisses ) {
-					idStr reason = "Quake 4's own result, but its input ";
-					reason += replacedInput;
-					reason += " comes from outside the shipped packs";
-					rejections += va( "   %-64s [%s] %s\n", candidates[i].c_str(), origins[i].c_str(), reason.c_str() );
-				}
-				continue;
 			}
 			return true;
 		}

@@ -129,6 +129,10 @@ struct q4ImplicitGuiAtlasMaterialPrefix_t {
 
 static const q4ImplicitGuiAtlasMaterialPrefix_t Q4_IMPLICIT_GUI_ATLAS_NOPICMIP_PREFIXES[] = {
 	{ "gfx/guis/", sizeof( "gfx/guis/" ) - 1 },
+#if defined( OPEND3 )
+	// OPEND3: Doom 3 GUI textures live under guis/assets/ and must not blur when image_picmip > 0.
+	{ "guis/assets/", sizeof( "guis/assets/" ) - 1 },
+#endif
 	{ "fonts/", sizeof( "fonts/" ) - 1 },
 };
 
@@ -338,6 +342,7 @@ void idMaterial::CommonInit() {
 	subviewClass = SC_MIRROR;
 	directPortalDistance = -1;
 	refCount = 0;
+	usesDistance = false;
 	portalSky = false;
 // jmarshall - quake 4
 	materialType = nullptr;
@@ -983,6 +988,7 @@ int idMaterial::ParseTerm( idLexer &src ) {
 	}
 	if ( !token.Icmp( "parm12" ) || !token.Icmp( "distance" ) ) {
 		pd->registersAreConstant = false;
+		usesDistance = true;
 		return EXP_REG_PARM12;
 	}
 	if ( !token.Icmp( "global0" ) ) {

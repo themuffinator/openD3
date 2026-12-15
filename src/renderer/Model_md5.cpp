@@ -1992,7 +1992,8 @@ void idRenderModelMD5::LoadModel() {
 	joints.SetNum( num );
 	defaultPose.SetGranularity( 1 );
 	defaultPose.SetNum( num );
-	poseMat3 = ( idJointMat * )_alloca16( num * sizeof( *poseMat3 ) );
+	OPEND3_ALLOC16_SCRATCH( idJointMat, poseMat3Scratch, num );
+	poseMat3 = poseMat3Scratch;
 
 	// parse num meshes
 	parser.ExpectTokenString( "numMeshes" );
@@ -2215,8 +2216,8 @@ void idRenderModelMD5::LoadModel() {
 	loadedSubdivCreaseAngle = requestedCreaseAngle;
 	loadedSubdivStrength = requestedStrength;
 
-	// set the timestamp for reloadmodels
-	fileSystem->ReadFile( sourceName, NULL, &timeStamp );
+	// set the timestamp/content-stamp for reloadmodels
+	fileSystem->ReadFileContentStamp( sourceName, NULL, &timeStamp );
 	purged = false;
 	R_WriteGeneratedRenderModelCache( *this, sourceName.c_str(),
 		MD5_MODEL_GENERATED_CACHE_PARSER_VERSION, cacheSettings.c_str() );

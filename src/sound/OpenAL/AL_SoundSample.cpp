@@ -773,6 +773,10 @@ then fall back to the shipped splash from the same sound family.
 */
 static void SoundSample_AppendMissingQ4StockFallback( idList< idStr >& variants, const idStr& baseName )
 {
+#if defined( OPEND3 )
+	(void)variants;
+	(void)baseName;
+#else
 	idStr canonicalName = baseName;
 	canonicalName.BackSlashesToSlashes();
 	canonicalName.StripFileExtension();
@@ -780,6 +784,7 @@ static void SoundSample_AppendMissingQ4StockFallback( idList< idStr >& variants,
 	{
 		SoundSample_AppendUniqueSampleVariant( variants, "sound/ambience/water/splash_small02" );
 	}
+#endif
 }
 
 static bool openD3_CanUploadSampleToOpenAL()
@@ -1088,29 +1093,17 @@ void idSoundSample_OpenAL::LoadResource()
 
 	for( int i = 0; i < sampleVariants.Num(); i++ )
 	{
-		idStr sampleName = sampleVariants[ i ];
-		idStr generatedName = "generated/";
-		generatedName.Append( sampleName );
+		const idStr& sampleName = sampleVariants[ i ];
 
 		{
 			idStr ext;
 			sampleName.ExtractFileExtension( ext );
-			ext.ToLower();
 			const bool preferRoQ = ( ext.Icmp( "roq" ) == 0 );
-
-			idStr wavName = sampleName;
-			wavName.SetFileExtension( ".wav" );
-
-			idStr oggName = sampleName;
-			oggName.SetFileExtension( ".ogg" );
-
-			idStr roqName = sampleName;
-			roqName.SetFileExtension( ".roq" );
-
-			generatedName.SetFileExtension( ".idwav" );
 
 			if( preferRoQ )
 			{
+				idStr roqName = sampleName;
+				roqName.SetFileExtension( ".roq" );
 				loaded = LoadRoQ( roqName );
 			}
 			else
@@ -1120,16 +1113,37 @@ void idSoundSample_OpenAL::LoadResource()
 
 			if( !loaded )
 			{
+				idStr oggName = sampleName;
+				oggName.SetFileExtension( ".ogg" );
 				loaded = LoadOgg( oggName );
 			}
 
 			if( !loaded )
 			{
-				loaded = LoadGeneratedSample( generatedName ) || LoadWav( wavName );
+#if defined( OPEND3 )
+				// OPEND3: Doom 3 ships .ogg/.wav directly and has no BFG .idwav
+				// generated/ cache; try .wav before probing generated/.idwav.
+				idStr wavName = sampleName;
+				wavName.SetFileExtension( ".wav" );
+				loaded = LoadWav( wavName );
+#else
+				idStr generatedName = "generated/";
+				generatedName.Append( sampleName );
+				generatedName.SetFileExtension( ".idwav" );
+				loaded = LoadGeneratedSample( generatedName );
+				if( !loaded )
+				{
+					idStr wavName = sampleName;
+					wavName.SetFileExtension( ".wav" );
+					loaded = LoadWav( wavName );
+				}
+#endif
 			}
 
 			if( !loaded && !preferRoQ )
 			{
+				idStr roqName = sampleName;
+				roqName.SetFileExtension( ".roq" );
 				loaded = LoadRoQ( roqName );
 			}
 
@@ -1143,9 +1157,13 @@ void idSoundSample_OpenAL::LoadResource()
 			{
 				idStr appendedOgg = sampleName;
 				appendedOgg.Append( ".ogg" );
-				idStr appendedWav = sampleName;
-				appendedWav.Append( ".wav" );
-				loaded = LoadOgg( appendedOgg ) || LoadWav( appendedWav );
+				loaded = LoadOgg( appendedOgg );
+				if( !loaded )
+				{
+					idStr appendedWav = sampleName;
+					appendedWav.Append( ".wav" );
+					loaded = LoadWav( appendedWav );
+				}
 			}
 #endif
 		}

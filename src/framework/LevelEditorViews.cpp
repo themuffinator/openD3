@@ -154,7 +154,11 @@ public:
 }
 
 void DrawLabel( idDeviceContext *dc, const idRectangle &rect, const char *text ) {
+#if defined( OPEND3 )
+	dc->SetFont( dc->FindFont( "fonts/english" ) );
+#else
 	dc->SetFont( dc->FindFont( "fonts/lowpixel" ) );
+#endif
 	idRectangle label( rect.x + 4, rect.y + 2, rect.w - 8, 14 );
 	dc->DrawText( text, 0.15f, 0, idVec4( 0.72f, 0.76f, 0.63f, 1.0f ), label, false );
 }

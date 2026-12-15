@@ -648,11 +648,109 @@ void idMD5Anim::GetInterpolatedFrame( frameBlend_t &frame, idJointQuat *joints, 
 		return;
 	}
 
+	frame1 = &componentFrames[ frame.frame1 * numAnimatedComponents ];
+
+	// Fast path when both frames match or backlerp is 0: unpack frame1 directly
+	// without allocating blendJoints/lerpIndex, computing a second CalcW(), or
+	// invoking SIMDProcessor->BlendJoints with weight 0.
+	if ( frame.frame1 == frame.frame2 || frame.backlerp == 0.0f ) {
+		for ( i = 0; i < numIndexes; i++ ) {
+			int j = index[i];
+			jointPtr = &joints[j];
+			infoPtr = &jointInfo[j];
+
+			animBits = infoPtr->animBits;
+			if ( animBits ) {
+				jointframe1 = frame1 + infoPtr->firstComponent;
+
+				switch( animBits & (ANIM_TX|ANIM_TY|ANIM_TZ) ) {
+					case 0:
+						break;
+					case ANIM_TX:
+						jointPtr->t.x = jointframe1[0];
+						jointframe1++;
+						break;
+					case ANIM_TY:
+						jointPtr->t.y = jointframe1[0];
+						jointframe1++;
+						break;
+					case ANIM_TZ:
+						jointPtr->t.z = jointframe1[0];
+						jointframe1++;
+						break;
+					case ANIM_TX|ANIM_TY:
+						jointPtr->t.x = jointframe1[0];
+						jointPtr->t.y = jointframe1[1];
+						jointframe1 += 2;
+						break;
+					case ANIM_TX|ANIM_TZ:
+						jointPtr->t.x = jointframe1[0];
+						jointPtr->t.z = jointframe1[1];
+						jointframe1 += 2;
+						break;
+					case ANIM_TY|ANIM_TZ:
+						jointPtr->t.y = jointframe1[0];
+						jointPtr->t.z = jointframe1[1];
+						jointframe1 += 2;
+						break;
+					case ANIM_TX|ANIM_TY|ANIM_TZ:
+						jointPtr->t.x = jointframe1[0];
+						jointPtr->t.y = jointframe1[1];
+						jointPtr->t.z = jointframe1[2];
+						jointframe1 += 3;
+						break;
+				}
+
+				switch( animBits & (ANIM_QX|ANIM_QY|ANIM_QZ) ) {
+					case 0:
+						break;
+					case ANIM_QX:
+						jointPtr->q.x = jointframe1[0];
+						jointPtr->q.w = jointPtr->q.CalcW();
+						break;
+					case ANIM_QY:
+						jointPtr->q.y = jointframe1[0];
+						jointPtr->q.w = jointPtr->q.CalcW();
+						break;
+					case ANIM_QZ:
+						jointPtr->q.z = jointframe1[0];
+						jointPtr->q.w = jointPtr->q.CalcW();
+						break;
+					case ANIM_QX|ANIM_QY:
+						jointPtr->q.x = jointframe1[0];
+						jointPtr->q.y = jointframe1[1];
+						jointPtr->q.w = jointPtr->q.CalcW();
+						break;
+					case ANIM_QX|ANIM_QZ:
+						jointPtr->q.x = jointframe1[0];
+						jointPtr->q.z = jointframe1[1];
+						jointPtr->q.w = jointPtr->q.CalcW();
+						break;
+					case ANIM_QY|ANIM_QZ:
+						jointPtr->q.y = jointframe1[0];
+						jointPtr->q.z = jointframe1[1];
+						jointPtr->q.w = jointPtr->q.CalcW();
+						break;
+					case ANIM_QX|ANIM_QY|ANIM_QZ:
+						jointPtr->q.x = jointframe1[0];
+						jointPtr->q.y = jointframe1[1];
+						jointPtr->q.z = jointframe1[2];
+						jointPtr->q.w = jointPtr->q.CalcW();
+						break;
+				}
+			}
+		}
+
+		if ( frame.cycleCount ) {
+			joints[ 0 ].t += totaldelta * ( float )frame.cycleCount;
+		}
+		return;
+	}
+
 	blendJoints = (idJointQuat *)_alloca16( baseFrame.Num() * sizeof( blendPtr[ 0 ] ) );
 	lerpIndex = (int *)_alloca16( baseFrame.Num() * sizeof( lerpIndex[ 0 ] ) );
 	numLerpJoints = 0;
 
-	frame1 = &componentFrames[ frame.frame1 * numAnimatedComponents ];
 	frame2 = &componentFrames[ frame.frame2 * numAnimatedComponents ];
 
 	for ( i = 0; i < numIndexes; i++ ) {

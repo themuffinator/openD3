@@ -501,7 +501,14 @@ struct NumberControlView::Impl {
 			return el;
 		};
 
-		if (auto* title = makeLabel(*root, "lowpixel")) colorUi.title = title->GetObserverPtr();
+#if defined( OPEND3 )
+		const char* const kHeaderFont = "bank";
+		const char* const kMonoFont = "an";
+#else
+		const char* const kHeaderFont = "lowpixel";
+		const char* const kMonoFont = "profont";
+#endif
+		if (auto* title = makeLabel(*root, kHeaderFont)) colorUi.title = title->GetObserverPtr();
 		if (auto* chip = makeEl(*root, "q4-node")) {
 			colorUi.activeChip = chip->GetObserverPtr();
 			Property(chip, "position", "absolute");
@@ -510,8 +517,8 @@ struct NumberControlView::Impl {
 			Property(chip, "border-color", "rgba(255,255,255,210)");
 			Property(chip, "pointer-events", "none");
 		}
-		if (auto* mode = makeLabel(*root, "lowpixel")) colorUi.modeLabel = mode->GetObserverPtr();
-		if (auto* budget = makeLabel(*root, "profont")) {
+		if (auto* mode = makeLabel(*root, kHeaderFont)) colorUi.modeLabel = mode->GetObserverPtr();
+		if (auto* budget = makeLabel(*root, kMonoFont)) {
 			colorUi.budgetLabel = budget->GetObserverPtr();
 			Property(budget, "text-align", "right");
 		}
@@ -576,7 +583,7 @@ struct NumberControlView::Impl {
 			Property(btn, "position", "absolute");
 			Property(btn, "box-sizing", "border-box");
 			Property(btn, "border-width", "1px");
-			if (auto* lbl = makeLabel(*btn, "lowpixel")) {
+			if (auto* lbl = makeLabel(*btn, kHeaderFont)) {
 				colorUi.actionLabels[i] = lbl->GetObserverPtr();
 				Property(lbl, "left", "0px");
 				Property(lbl, "top", "0px");

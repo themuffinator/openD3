@@ -258,7 +258,7 @@ bool SessionMenuCommand(const std::string& command) {
 		"mpBrowser","mpCreate","mpSettings","joinCreate",
 		"createBrowser","createGameTypeNext","createRateNext","mpRateNext","mpName",
 		// Doom 3's in-game multiplayer menu.
-		"mpReady","mpSpectate","mpTeamToggle","mpChat","mpChatMode","mpClick","mpVoteType","mpVoteItem","mpSystem",
+		"mpReady","mpSpectate","mpTeamRed","mpTeamBlue","mpTeamToggle","mpChat","mpChatMode","mpClick","mpVoteType","mpVoteItem","mpSystem",
 		"soundForward","soundBack","soundApply","soundError","soundLocked",
 #endif
         "campaigns","campaignNew","campaignChapters","campaignArena","campaignBack","campaignHome",
@@ -930,7 +930,12 @@ struct idUserInterfaceRetained::Impl {
 		const auto chosen = std::find_if(cues.begin(),cues.end(),[](const ControlCue& cue) { return cue.kind == ControlCue::Kind::Activate; });
 		const auto& cue = chosen != cues.end() ? *chosen : cues.front();
 		const bool activate = cue.kind == ControlCue::Kind::Activate;
+#if defined( OPEND3 )
+		// OPEND3: Doom 3's stock menu click and hover shaders.
+		const char* shader = activate ? "guisounds_menuclickup" : "guisounds_menumousein";
+#else
 		const char* shader = activate ? "main_menu_selection" : "main_menu_mouseover";
+#endif
 		idSoundWorld* world = soundSystem != NULL ? soundSystem->GetPlayingSoundWorld() : NULL;
 		if (world) world->PlayShaderDirectly(shader,1);
 		if (cvarSystem->GetCVarBool("ui_retainedTrace")) {
@@ -3307,19 +3312,21 @@ constexpr const char* QuickChatDocument = "guis/hud/quick_chat.rui";
 constexpr const char* ViewEffectsDocument = "guis/hud/view_effects.rui";
 std::vector<const char*> GameplayDocuments(bool multiplayer) {
 	std::vector<const char*> documents;
+#if defined( OPEND3 )
+	// OPEND3: only Doom 3's weapon wheels are retained gameplay HUD documents;
+	// skip Quake 4 HUD sources, quick chat, and view_effects.
+	(void)multiplayer;
+	if (idRemasteredHud::Enabled()) for (const char* wheel : WheelDocuments) documents.push_back(wheel);
+#else
 	if (idRemasteredHud::Enabled()) {
 		for (const char* source : multiplayer ? std::span<const char* const>(MultiplayerHudSources) :
 				std::span<const char* const>(SinglePlayerHudSources))
 			if (const char* document = idRemasteredHud::DocumentFor(source)) documents.push_back(document);
 	}
-#if defined( OPEND3 )
-	// openD3: both wheel styles in either mode, and no quick chat document.
-	if (idRemasteredHud::Enabled()) for (const char* wheel : WheelDocuments) documents.push_back(wheel);
-#else
 	if (multiplayer) { documents.push_back(WheelDocuments[0]); documents.push_back(QuickChatDocument); }
 	else for (const char* wheel : WheelDocuments) documents.push_back(wheel);
-#endif
 	documents.push_back(ViewEffectsDocument);
+#endif
 	return documents;
 }
 }

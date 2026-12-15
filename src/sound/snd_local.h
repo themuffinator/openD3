@@ -394,6 +394,7 @@ public:
 	virtual void			WriteToSaveGame( idFile* savefile );
 	virtual void			ReadFromSaveGame( idFile* savefile );
 
+	virtual void			SetSlowmo( bool active );
 	virtual void			SetSlowmoSpeed( float speed );
 	virtual void			SetEnviroSuit( bool active );
 	virtual void			SetUnderwater( bool active );

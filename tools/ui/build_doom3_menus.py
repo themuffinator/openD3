@@ -23,7 +23,7 @@ from pathlib import Path
 from doom3_menu_kit import (
     CANVAS_H, CANVAS_W, DECEL, FACE_BANK, FACE_DEFAULT, FULL, NO_POINTER, U, Document, absolute, box, colour,
     dialog, edge_glow, font, footer_link, group, keyword, label, lead, length, menu_item, mid, nav_button, number,
-    path, picture, render, solid, stroke, token, track, trail, transform, typeface, vector, walk, held, nav_modes, SLIDE, far, pinned,
+    path, picture, render, rgb, solid, stroke, token, track, trail, transform, typeface, vector, walk, held, nav_modes, SLIDE, far, pinned,
 )
 
 from doom3_menu_chapters import chapters_document
@@ -346,7 +346,8 @@ def single_player_list(doc: Document) -> dict:
     cont_row = group("sp_continue-row", {**box(4, 4, 171, 19), "opacity": number(1), "display": keyword("none")}, [cont_item, item_flash("sp_continue")])
     doc.bind("sp_continue-row.display", "sp_continue-row", "display", {"op": "select", "args": [{"state": "menu_continue"}, "block", "none"]})
 
-    ng_item = menu_item(doc, "sp_newgame", STR["newgame"], absolute(left=0, top=0), 171, event="newGameToggle", hint=STR["newgame.hint"], inset=10)
+    ng_item = menu_item(doc, "sp_newgame", STR["newgame"], absolute(left=0, top=0), 171, event="newGameToggle", hint=STR["newgame.hint"], inset=10,
+                        navigation={"right": "ng_skill1"})
     # Active branch indicator when LEVEL OF DIFFICULTY is unfolded beside NEW GAME.
     ng_open_mark = vector("sp_newgame-open", {**FULL, **NO_POINTER, "display": keyword("none")}, [
         path("tint", [(0, 0), (U * 166, 0), (U * 171, U * 5), (U * 171, U * 19), (0, U * 19)], fill=solid(token("chrome.fill.hover", 0.35))),
@@ -687,12 +688,48 @@ def home_document(pause: bool) -> dict:
     # footer links and the hint line stand on the bottom edge; the logo
     # stays with the planet, centred.
     frame_top, frame_bottom = frame(doc)
+    top_children = [frame_top]
+    if pause:
+        # Pause mission status & playtime telemetry card (GAME-04): displays
+        # pause_level, pause_detail (skill), pause_stats (mission/total playtime),
+        # and pause_saved (newest save age) published by PublishRetainedPauseState.
+        for key in ("pause_level", "pause_detail", "pause_stats", "pause_saved"):
+            doc.state[key] = {"type": "string", "initial": ""}
+        card_w, card_h = 268.0, 56.0
+        card_shape = [(0, 0), (U * (card_w - 10), 0), (U * card_w, U * 10), (U * card_w, U * card_h),
+                      (U * 8, U * card_h), (0, U * (card_h - 8))]
+        card_bg = vector("pause-status-bg", {**FULL, **NO_POINTER}, [
+            path("fill", card_shape, fill=solid(rgb("#040E14", 0.62))),
+            path("rim", card_shape, stroke=stroke(solid(token("plate.outline", 0.45)), 1.0, minimum=1)),
+            path("accent", [(0, 0), (U * 3, 0), (U * 3, U * (card_h - 8)), (0, U * (card_h - 8))], fill=solid(token("chrome.bar", 0.85))),
+            path("rule", [(U * 9, U * 21), (U * (card_w - 10), U * 21), (U * (card_w - 10), U * 22), (U * 9, U * 22)],
+                 fill=solid(token("rule.title", 0.55))),
+        ])
+        lvl_lbl = label("pause-level", "#str_04339", {**box(10, 5, 180, 14), **typeface(FACE_DEFAULT, 0.22, 14, token("text.active")),
+                                                     "overflow": keyword("hidden"), **NO_POINTER})
+        skill_lbl = label("pause-detail", "#str_04339", {**box(192, 6, 66, 12), **typeface(FACE_BANK, 0.21, 12, token("text.action"), "right"),
+                                                         "overflow": keyword("hidden"), **NO_POINTER})
+        stats_lbl = label("pause-stats", "#str_04339", {**box(10, 25, 248, 13), **typeface(FACE_BANK, 0.21, 13, token("text.value")),
+                                                        "overflow": keyword("hidden"), **NO_POINTER})
+        saved_lbl = label("pause-saved", "#str_04339", {**box(10, 39, 248, 12), **typeface(FACE_BANK, 0.19, 12, token("text.dim")),
+                                                        "overflow": keyword("hidden"), **NO_POINTER})
+        doc.bind("pause-level.text", "pause-level", "text", {"state": "pause_level"})
+        doc.bind("pause-detail.text", "pause-detail", "text", {"state": "pause_detail"})
+        doc.bind("pause-stats.text", "pause-stats", "text", {"state": "pause_stats"})
+        doc.bind("pause-saved.text", "pause-saved", "text", {"state": "pause_saved"})
+        status_card = group("pause-status", {**box(20, 22, card_w, card_h), **NO_POINTER, "opacity": number(1), "display": keyword("none")},
+                            [card_bg, lvl_lbl, skill_lbl, stats_lbl, saved_lbl])
+        doc.bind("pause-status.display", "pause-status", "display",
+                 {"op": "select", "args": [{"op": "!=", "args": [{"state": "pause_level"}, ""]}, "block", "none"]})
+        top_children.append(status_card)
     # The band chain's clock: a property no one sees (`chain` above).
     band_clock = group("band-clock", {**absolute(left=0, top=0, width=0, height=0), **NO_POINTER, "display": keyword("none"),
                                       "opacity": number(0)}, [])
-    stage = group("stage", pinned("bottom"), [frame_bottom, canvas, lead_side, trail_side, lead_lists, hint, band_clock])
+    # Keep lead_side ahead of canvas in DOM order so nav_first (SINGLE PLAYER /
+    # SAVE GAME) is the primary leading focus stop rather than nav_second (LOAD GAME).
+    stage = group("stage", pinned("bottom"), [frame_bottom, lead_side, canvas, trail_side, lead_lists, hint, band_clock])
     furniture = group("furniture", {**FULL, "opacity": number(0)}, [
-        group("stage-top", {**pinned("top"), **NO_POINTER}, [frame_top]), group("stage-middle", {**pinned("middle"), **NO_POINTER}, [logo]),
+        group("stage-top", {**pinned("top"), **NO_POINTER}, top_children), group("stage-middle", {**pinned("middle"), **NO_POINTER}, [logo]),
         stage])
     glow = edge_glow(doc)
     root = group("screen", {**FULL, "font-family": font(FACE_DEFAULT), "font-size": length(18), "color": colour([1, 1, 1, 1])},
@@ -712,15 +749,20 @@ def home_document(pause: bool) -> dict:
                                     track("logo", "opacity", [(0, number(1)), (1500, number(1))])])
     # Back from a page: the furniture is in place, the nav buttons and the
     # hint line are the home's again, and the logo returns in 600 ms.
-    doc.timeline("returnHome", 600, [track("furniture", "opacity", [(0, number(1)), (50, number(1)), (600, number(1))]),
-                                     track("logo", "opacity", [(0, number(0)), (600, number(1))]),
-                                     track("nav_first", "opacity", [(0, number(1)), (50, number(1))]),
-                                     track("nav_second", "opacity", [(0, number(1)), (50, number(1))]),
-                                     track("hint-line", "opacity", [(0, number(1)), (50, number(1))])])
+    return_tracks = [track("furniture", "opacity", [(0, number(1)), (50, number(1)), (600, number(1))]),
+                     track("logo", "opacity", [(0, number(0)), (600, number(1))]),
+                     track("nav_first", "opacity", [(0, number(1)), (50, number(1))]),
+                     track("nav_second", "opacity", [(0, number(1)), (50, number(1))]),
+                     track("hint-line", "opacity", [(0, number(1)), (50, number(1))])]
+    depart_tracks = [track("logo", "opacity", [(0, number(1)), (600, number(0))]),
+                     track("hint-line", "opacity", [(0, number(0)), (50, number(0)), (600, number(0))])]
+    if pause:
+        return_tracks.append(track("pause-status", "opacity", [(0, number(0)), (300, number(1)), (600, number(1))]))
+        depart_tracks.append(track("pause-status", "opacity", [(0, number(1)), (200, number(0)), (600, number(0))]))
+    doc.timeline("returnHome", 600, return_tracks)
     # A page opens: the logo is hidden while any page plate is open (section
     # 8.4), and the page shows its own hints.
-    doc.timeline("depart", 600, [track("logo", "opacity", [(0, number(1)), (600, number(0))]),
-                                 track("hint-line", "opacity", [(0, number(0)), (50, number(0)), (600, number(0))])])
+    doc.timeline("depart", 600, depart_tracks)
     # The page presents 50 ms after the choice and draws the button that
     # opened it itself, as the way back.
     # Credits take the whole screen: the menu's furniture leaves for them.
@@ -735,11 +777,11 @@ def home_document(pause: bool) -> dict:
     ambient = [{"op": "playTimeline", "timeline": "logoShimmer"}, {"op": "playTimeline", "timeline": "edgeGlow"}]
     # The band takes the standing of whichever list is still open behind the
     # page that closed; the top bar gives the flare its corner back.
-    back = [{"op": "call", "event": "navRest"}]
+    back = [{"op": "call", "event": "navRest"}, {"op": "focus", "control": "nav_first"}]
     for name, mode in (("mp", "navThirdOpen"), ("sp", "navFirstOpen"), ("opt", "navOptions")):
         if name == "opt" or not pause:
             back = [{"op": "if", "condition": {"state": f"{name}.open"}, "then": [{"op": "call", "event": mode}], "else": back}]
-    doc.events["open"] = [{"op": "playTimeline", "timeline": "open"}, *ambient]
+    doc.events["open"] = [{"op": "playTimeline", "timeline": "open"}, *ambient, {"op": "focus", "control": "nav_first"}]
     doc.events["returnHome"] = [{"op": "playTimeline", "timeline": "returnHome"}, {"op": "playTimeline", "timeline": "barIn"}, *back, *ambient]
     doc.events["depart"] = [{"op": "playTimeline", "timeline": "depart"}, {"op": "playTimeline", "timeline": "barOut"},
                             {"op": "call", "event": "navPage"}]

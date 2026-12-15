@@ -334,6 +334,7 @@ struct Node {
 	// Shared immutable copy of paths when sourced from a document symbol so
 	// VectorGeometry references the symbol once instead of deep-copying per node.
 	std::shared_ptr<const std::vector<VectorPath>> sharedPaths;
+	const std::vector<VectorPath>& Paths() const { return sharedPaths ? *sharedPaths : paths; }
 	// Alpha mask of this completed subtree, in the node's border-box space.
 	// An explicitly empty mask hides the subtree; absence leaves it unmasked.
 	std::optional<std::vector<VectorPath>> mask;

@@ -274,36 +274,40 @@ static bool R_LoadQuake4FontSlot( fontInfoEx_t &font, const char *fontName, cons
 	return true;
 }
 
-static bool R_ReadPreyFontGlyph( idFile *fontFile, glyphInfo_t &glyph,
+static bool R_ReadPreyFontGlyphFromMemory( const byte *&cursor, const byte *end, glyphInfo_t &glyph,
 		char shaderName[PREY_FONTDAT_SHADER_NAME_BYTES + 1] ) {
-	int height = 0;
-	int top = 0;
-	int bottom = 0;
-	int pitch = 0;
-	int xSkip = 0;
-	int imageWidth = 0;
-	int imageHeight = 0;
-	float s = 0.0f;
-	float t = 0.0f;
-	float s2 = 0.0f;
-	float t2 = 0.0f;
-	int serializedMaterialPointer = 0;
-
-	if ( fontFile->ReadInt( height ) != sizeof( int ) ||
-			fontFile->ReadInt( top ) != sizeof( int ) ||
-			fontFile->ReadInt( bottom ) != sizeof( int ) ||
-			fontFile->ReadInt( pitch ) != sizeof( int ) ||
-			fontFile->ReadInt( xSkip ) != sizeof( int ) ||
-			fontFile->ReadInt( imageWidth ) != sizeof( int ) ||
-			fontFile->ReadInt( imageHeight ) != sizeof( int ) ||
-			fontFile->ReadFloat( s ) != sizeof( float ) ||
-			fontFile->ReadFloat( t ) != sizeof( float ) ||
-			fontFile->ReadFloat( s2 ) != sizeof( float ) ||
-			fontFile->ReadFloat( t2 ) != sizeof( float ) ||
-			fontFile->ReadInt( serializedMaterialPointer ) != sizeof( int ) ||
-			fontFile->Read( shaderName, PREY_FONTDAT_SHADER_NAME_BYTES ) != PREY_FONTDAT_SHADER_NAME_BYTES ) {
+	const size_t glyphBytes = sizeof( int ) * 8 + sizeof( float ) * 4 + PREY_FONTDAT_SHADER_NAME_BYTES;
+	if ( static_cast<size_t>( end - cursor ) < glyphBytes ) {
 		return false;
 	}
+
+	auto readInt = [&]() -> int {
+		int v = 0;
+		memcpy( &v, cursor, sizeof( v ) );
+		cursor += sizeof( v );
+		return LittleLong( v );
+	};
+	auto readFloat = [&]() -> float {
+		float v = 0.0f;
+		memcpy( &v, cursor, sizeof( v ) );
+		cursor += sizeof( v );
+		return LittleFloat( v );
+	};
+
+	const int height = readInt();
+	const int top = readInt();
+	const int bottom = readInt();
+	const int pitch = readInt();
+	const int xSkip = readInt();
+	const int imageWidth = readInt();
+	const int imageHeight = readInt();
+	const float s = readFloat();
+	const float t = readFloat();
+	const float s2 = readFloat();
+	const float t2 = readFloat();
+	const int serializedMaterialPointer = readInt();
+	memcpy( shaderName, cursor, PREY_FONTDAT_SHADER_NAME_BYTES );
+	cursor += PREY_FONTDAT_SHADER_NAME_BYTES;
 
 	shaderName[PREY_FONTDAT_SHADER_NAME_BYTES] = '\0';
 	glyph.width = static_cast<float>( imageWidth );
@@ -354,14 +358,17 @@ static const idMaterial *R_FindPreyGlyphMaterial( const char *fontName, const ch
 
 static bool R_LoadPreyFontSlot( fontInfoEx_t &font, const char *fontName, const q4FontSlotSpec_t &slotSpec ) {
 	idStr fontDataName = va( "%s/fontImage_%i.dat", fontName, slotSpec.pointSize );
-	if ( fileSystem->ReadFile( fontDataName.c_str(), NULL, NULL ) != PREY_FONTDAT_SIZE ) {
+	void *fileData = NULL;
+	const int fileLen = fileSystem->ReadFile( fontDataName.c_str(), &fileData, NULL );
+	if ( fileLen != PREY_FONTDAT_SIZE || fileData == NULL ) {
+		if ( fileData != NULL ) {
+			fileSystem->FreeFile( fileData );
+		}
 		return false;
 	}
 
-	idFile *fontFile = fileSystem->OpenFileRead( fontDataName.c_str(), true );
-	if ( fontFile == NULL ) {
-		return false;
-	}
+	const byte *cursor = static_cast<const byte *>( fileData );
+	const byte *const end = cursor + fileLen;
 
 	fontInfo_t loadedSlot = {};
 	char shaderNames[GLYPHS_PER_FONT][PREY_FONTDAT_SHADER_NAME_BYTES + 1] = {};
@@ -371,7 +378,7 @@ static bool R_LoadPreyFontSlot( fontInfoEx_t &font, const char *fontName, const 
 
 	for ( int glyphIndex = 0; glyphIndex < GLYPHS_PER_FONT; ++glyphIndex ) {
 		glyphInfo_t &glyph = loadedSlot.glyphs[glyphIndex];
-		if ( !R_ReadPreyFontGlyph( fontFile, glyph, shaderNames[glyphIndex] ) ) {
+		if ( !R_ReadPreyFontGlyphFromMemory( cursor, end, glyph, shaderNames[glyphIndex] ) ) {
 			valid = false;
 			break;
 		}
@@ -383,13 +390,10 @@ static bool R_LoadPreyFontSlot( fontInfoEx_t &font, const char *fontName, const 
 		loadedSlot.descender = Max( loadedSlot.descender, glyph.height - glyph.horiBearingY );
 	}
 
-	float serializedGlyphScale = 0.0f;
-	char serializedFontName[PREY_FONTDAT_FONT_NAME_BYTES];
 	if ( valid ) {
-		valid = fontFile->ReadFloat( serializedGlyphScale ) == sizeof( float ) &&
-			fontFile->Read( serializedFontName, sizeof( serializedFontName ) ) == sizeof( serializedFontName );
+		valid = static_cast<size_t>( end - cursor ) >= sizeof( float ) + PREY_FONTDAT_FONT_NAME_BYTES;
 	}
-	fileSystem->CloseFile( fontFile );
+	fileSystem->FreeFile( fileData );
 	if ( !valid ) {
 		return false;
 	}
@@ -405,18 +409,25 @@ static bool R_LoadPreyFontSlot( fontInfoEx_t &font, const char *fontName, const 
 		}
 	}
 
-	(void)serializedGlyphScale;
-	(void)serializedFontName;
 	*R_FontSlotForIndex( font, slotSpec.slot ) = loadedSlot;
 	R_SetFontSlotMaxExtents( font, slotSpec.slot, extents );
 	return true;
 }
 
 static bool R_LoadFontSlot( fontInfoEx_t &font, const char *fontName, const q4FontSlotSpec_t &slotSpec ) {
+#if defined( OPEND3 )
+	// OPEND3: Doom 3 ships fontImage_<pt>.dat rather than Quake 4's .fontdat.
+	// Probe the Doom 3 layout first to avoid failed VFS opens on every font.
+	if ( R_LoadPreyFontSlot( font, fontName, slotSpec ) ) {
+		return true;
+	}
+	return R_LoadQuake4FontSlot( font, fontName, slotSpec );
+#else
 	if ( R_LoadQuake4FontSlot( font, fontName, slotSpec ) ) {
 		return true;
 	}
 	return R_LoadPreyFontSlot( font, fontName, slotSpec );
+#endif
 }
 
 }
@@ -435,19 +446,22 @@ TrueType text sits where the bitmap text did.
 bool R_ReadLegacyFontSlotMetrics( const char *fontName, int pointSize, legacyFontSlotMetrics_t &out ) {
 	memset( &out, 0, sizeof( out ) );
 	idStr fontDataName = va( "%s/fontImage_%i.dat", fontName, pointSize );
-	if ( fileSystem->ReadFile( fontDataName.c_str(), NULL, NULL ) != PREY_FONTDAT_SIZE ) {
-		return false;
-	}
-	idFile *fontFile = fileSystem->OpenFileRead( fontDataName.c_str(), true );
-	if ( fontFile == NULL ) {
+	void *fileData = NULL;
+	const int fileLen = fileSystem->ReadFile( fontDataName.c_str(), &fileData, NULL );
+	if ( fileLen != PREY_FONTDAT_SIZE || fileData == NULL ) {
+		if ( fileData != NULL ) {
+			fileSystem->FreeFile( fileData );
+		}
 		return false;
 	}
 
+	const byte *cursor = static_cast<const byte *>( fileData );
+	const byte *const end = cursor + fileLen;
 	bool valid = true;
 	for ( int glyphIndex = 0; glyphIndex < GLYPHS_PER_FONT; ++glyphIndex ) {
 		glyphInfo_t glyph;
 		char shaderName[PREY_FONTDAT_SHADER_NAME_BYTES + 1];
-		if ( !R_ReadPreyFontGlyph( fontFile, glyph, shaderName ) ) {
+		if ( !R_ReadPreyFontGlyphFromMemory( cursor, end, glyph, shaderName ) ) {
 			valid = false;
 			break;
 		}
@@ -456,7 +470,7 @@ bool R_ReadLegacyFontSlotMetrics( const char *fontName, int pointSize, legacyFon
 		out.advance[glyphIndex] = glyph.horiAdvance;
 		out.maxHeight = Max( out.maxHeight, glyph.height );
 	}
-	fileSystem->CloseFile( fontFile );
+	fileSystem->FreeFile( fileData );
 	return valid && out.maxHeight > 0.0f;
 }
 

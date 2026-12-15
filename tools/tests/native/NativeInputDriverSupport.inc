@@ -11,6 +11,8 @@ struct idKeyInput {
     static void PreliminaryJoystickEvent(int){effects.push_back("pre-joystick");}
     static bool IsDown(int key){return down[key];}
     static int GetUsercmdAction(int){return 1;}
+    static int ConsumeDeferredContextTapAction(int){return 0;}
+    static void ClearDeferredContextTap(){}
     static void ExecKeyBinding(int){effects.push_back("binding");}
     // The summary card's Next Game reads the fire binding; no card covers a menu here.
     static bool KeyIsBoundTo(int,const char*){return false;}

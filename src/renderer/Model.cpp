@@ -1676,6 +1676,9 @@ void idRenderModelStatic::LoadModelDeferredFinish( bool &outNeedsFinish, idStr &
 	if ( R_TryReadGeneratedRenderModelCache( *this, fileName.c_str(),
 			STATIC_MODEL_GENERATED_CACHE_PARSER_VERSION, cacheSettings.c_str() ) ) {
 		if ( name.Icmp( fileName ) == 0 && fastLoad == requestedFastLoad ) {
+			if ( reloadable && timeStamp == 0 ) {
+				fileSystem->ReadFileContentStamp( name.c_str(), NULL, &timeStamp );
+			}
 			return;
 		}
 		fileSystem->DiscardGeneratedCache( GENERATED_CACHE_RENDER_MODEL, fileName.c_str(),
@@ -1709,6 +1712,12 @@ void idRenderModelStatic::LoadModelDeferredFinish( bool &outNeedsFinish, idStr &
 		common->Warning( "Couldn't load model: '%s'", name.c_str() );
 		MakeDefaultModel();
 		return;
+	}
+
+	if ( reloadable ) {
+		// Record a content stamp for pk4 members (or OS mtime for loose files)
+		// so reloadModels detects updates inside replacement archives too.
+		fileSystem->ReadFileContentStamp( name.c_str(), NULL, &timeStamp );
 	}
 
 	// it is now available for use

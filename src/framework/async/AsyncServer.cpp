@@ -35,6 +35,9 @@ If you have questions concerning this license or the applicable additional terms
 #include "Rcon2Protocol.h"
 
 #include "../Session_local.h"
+#if defined( OPEND3 )
+#include "../Doom3GameCompat.h"
+#endif
 #include "../../sys/NetworkEndpoint.h"
 
 #include <cstdint>
@@ -3200,7 +3203,16 @@ void idAsyncServer::ProcessConnectMessage( const netadr_t from, const idBitMsg &
 		}
 	}
 	char reason[MAX_STRING_CHARS] = {};
-	allowReply_t reply = game->ServerAllowClient( numClients, Sys_NetAdrToString( from ), guid, password, reason );
+	allowReply_t reply = ALLOW_YES;
+#if defined( OPEND3 )
+	if ( guid[0] != '\0' && OpenD3_IsGuidBanned( guid ) ) {
+		reply = ALLOW_NO;
+		idStr::Copynz( reason, "#str_07239", sizeof( reason ) );
+	}
+#endif
+	if ( reply == ALLOW_YES ) {
+		reply = game->ServerAllowClient( numClients, Sys_NetAdrToString( from ), guid, password, reason );
+	}
 	idCrypto::SecureZero( password, sizeof( password ) );
 	if ( reply != ALLOW_YES ) {
 		common->DPrintf( "game denied connection for %s\n", Sys_NetAdrToString( from ) );

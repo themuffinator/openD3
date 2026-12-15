@@ -1183,12 +1183,48 @@ void idWeaponWheel::UpdateGui( int nowMs ) {
 	}
 	const float lightUp = reduced ? 1.0f : WheelClamp01( ( since - 40.0f ) / 160.0f );
 
+	// Precomputed GUI key names for each point to avoid ~180 idStr heap
+	// concatenations per draw frame while the wheel is open.
+	struct wheelPointKeys_t {
+		char n[8], brand[12], glow[12], f[8], e[8], pip[12], a[8], h[8], w[8], k[8], in[8];
+		char icon[12], image[12], wide[12], label[12], i[8], alt[12], altwide[16], alt_a[12];
+		char ammo[12], t[8], halo[12];
+	};
+	static wheelPointKeys_t pointKeys[WEAPONWHEEL_POINTS];
+	static bool pointKeysInit = false;
+	if ( !pointKeysInit ) {
+		for ( int p = 0; p < WEAPONWHEEL_POINTS; p++ ) {
+			idStr::snPrintf( pointKeys[p].n, sizeof( pointKeys[p].n ), "p%d_n", p );
+			idStr::snPrintf( pointKeys[p].brand, sizeof( pointKeys[p].brand ), "p%d_brand", p );
+			idStr::snPrintf( pointKeys[p].glow, sizeof( pointKeys[p].glow ), "p%d_glow", p );
+			idStr::snPrintf( pointKeys[p].f, sizeof( pointKeys[p].f ), "p%d_f", p );
+			idStr::snPrintf( pointKeys[p].e, sizeof( pointKeys[p].e ), "p%d_e", p );
+			idStr::snPrintf( pointKeys[p].pip, sizeof( pointKeys[p].pip ), "p%d_pip", p );
+			idStr::snPrintf( pointKeys[p].a, sizeof( pointKeys[p].a ), "p%d_a", p );
+			idStr::snPrintf( pointKeys[p].h, sizeof( pointKeys[p].h ), "p%d_h", p );
+			idStr::snPrintf( pointKeys[p].w, sizeof( pointKeys[p].w ), "p%d_w", p );
+			idStr::snPrintf( pointKeys[p].k, sizeof( pointKeys[p].k ), "p%d_k", p );
+			idStr::snPrintf( pointKeys[p].in, sizeof( pointKeys[p].in ), "p%d_in", p );
+			idStr::snPrintf( pointKeys[p].icon, sizeof( pointKeys[p].icon ), "p%d_icon", p );
+			idStr::snPrintf( pointKeys[p].image, sizeof( pointKeys[p].image ), "p%d_image", p );
+			idStr::snPrintf( pointKeys[p].wide, sizeof( pointKeys[p].wide ), "p%d_wide", p );
+			idStr::snPrintf( pointKeys[p].label, sizeof( pointKeys[p].label ), "p%d_label", p );
+			idStr::snPrintf( pointKeys[p].i, sizeof( pointKeys[p].i ), "p%d_i", p );
+			idStr::snPrintf( pointKeys[p].alt, sizeof( pointKeys[p].alt ), "p%d_alt", p );
+			idStr::snPrintf( pointKeys[p].altwide, sizeof( pointKeys[p].altwide ), "p%d_altwide", p );
+			idStr::snPrintf( pointKeys[p].alt_a, sizeof( pointKeys[p].alt_a ), "p%d_alt_a", p );
+			idStr::snPrintf( pointKeys[p].ammo, sizeof( pointKeys[p].ammo ), "p%d_ammo", p );
+			idStr::snPrintf( pointKeys[p].t, sizeof( pointKeys[p].t ), "p%d_t", p );
+			idStr::snPrintf( pointKeys[p].halo, sizeof( pointKeys[p].halo ), "p%d_halo", p );
+		}
+		pointKeysInit = true;
+	}
+
 	// the points
 	const int inHand = owner->idealWeapon;
 	const idLangDict *language = common->GetLanguageDict();
 	for ( int p = 0; p < WEAPONWHEEL_POINTS; p++ ) {
-		// va() keeps a small ring of buffers, so the keys are built as idStr
-		const idStr key = va( "p%d", p );
+		const wheelPointKeys_t &pk = pointKeys[p];
 		const int slot = ShownSlotForPoint( p );
 		const bool owned = SlotOwned( slot );
 		const bool usable = PickForPoint( p ) >= 0;
@@ -1213,10 +1249,10 @@ void idWeaponWheel::UpdateGui( int nowMs ) {
 			idVec3 nodeColor = owned ? ( usable ? st.owned : st.dry ) : st.chalk;
 			nodeColor.Lerp( nodeColor, st.hot, Max( h, flash ) );
 			const float nodeAlpha = points[p].numSlots == 0 ? 0.2f : ( owned ? 0.5f + 0.5f * h : 0.15f + 0.3f * h );
-			SetColor( ( key + "_n" ).c_str(), nodeColor.x, nodeColor.y, nodeColor.z, a * Min( 1.0f, nodeAlpha * ( owned ? ember : 1.0f ) + flash ) );
-			PublishFloat( ( key + "_brand" ).c_str(), holdsInHand ? a * ( 0.55f + 0.3f * ember ) : 0.0f );
+			SetColor( pk.n, nodeColor.x, nodeColor.y, nodeColor.z, a * Min( 1.0f, nodeAlpha * ( owned ? ember : 1.0f ) + flash ) );
+			PublishFloat( pk.brand, holdsInHand ? a * ( 0.55f + 0.3f * ember ) : 0.0f );
 			// the lit point burns: an ember glow behind its icon, dull red where it cannot be taken
-			PublishFloat( ( key + "_glow" ).c_str(), a * Min( 1.0f, ( usable ? 0.8f : 0.35f ) * h * ember + 0.7f * flash ) );
+			PublishFloat( pk.glow, a * Min( 1.0f, ( usable ? 0.8f : 0.35f ) * h * ember + 0.7f * flash ) );
 		} else {
 			// cell: a faint plate and hairline; owned cells firmer, the lit one bright
 			idVec3 fill = hudPlate;
@@ -1233,33 +1269,32 @@ void idWeaponWheel::UpdateGui( int nowMs ) {
 			}
 			fill.Lerp( fill, hudFlash, white * 0.6f );
 			edge.Lerp( edge, hudFlash, white );
-			SetColor( ( key + "_f" ).c_str(), fill.x, fill.y, fill.z, a * Min( 1.0f, Max( fillAlpha, white * 0.4f ) ) );
-			SetColor( ( key + "_e" ).c_str(), edge.x, edge.y, edge.z, a * Min( 1.0f, Max( edgeAlpha, white * 0.85f ) ) );
+			SetColor( pk.f, fill.x, fill.y, fill.z, a * Min( 1.0f, Max( fillAlpha, white * 0.4f ) ) );
+			SetColor( pk.e, edge.x, edge.y, edge.z, a * Min( 1.0f, Max( edgeAlpha, white * 0.85f ) ) );
 			// the HUD's pip: owned at 40%, in hand at 90%
-			PublishFloat( ( key + "_pip" ).c_str(), owned ? a * ( holdsInHand ? 0.9f : 0.4f ) : 0.0f );
+			PublishFloat( pk.pip, owned ? a * ( holdsInHand ? 0.9f : 0.4f ) : 0.0f );
 		}
 
 		// what the retained documents compose their cells from: the point's
 		// alpha, heat and flash, its kind (0 no weapon, 1 not found, 2 ready,
 		// 3 dry) and whether it holds the weapon in hand
-		PublishFloat( ( key + "_a" ).c_str(), a );
-		PublishFloat( ( key + "_h" ).c_str(), h );
-		PublishFloat( ( key + "_w" ).c_str(), white );
-		PublishFloat( ( key + "_k" ).c_str(), slot < 0 ? 0.0f : ( !owned ? 1.0f : ( usable ? 2.0f : 3.0f ) ) );
-		PublishFloat( ( key + "_in" ).c_str(), holdsInHand ? 1.0f : 0.0f );
+		PublishFloat( pk.a, a );
+		PublishFloat( pk.h, h );
+		PublishFloat( pk.w, white );
+		PublishFloat( pk.k, slot < 0 ? 0.0f : ( !owned ? 1.0f : ( usable ? 2.0f : 3.0f ) ) );
+		PublishFloat( pk.in, holdsInHand ? 1.0f : 0.0f );
 
 		// icon (or the weapon's name where no retail icon is installed)
-		idStr icon = slot >= 0 ? slotIcons[slot] : idStr();
-		idStr label;
-		if ( slot >= 0 && !icon.Length() ) {
-			label = slotDefs[slot]->dict.GetString( "inv_name", slotDefs[slot]->GetName() );
-			label = language->GetString( label );
+		const char *iconStr = ( slot >= 0 ) ? slotIcons[slot].c_str() : "";
+		const char *labelStr = "";
+		if ( slot >= 0 && iconStr[0] == '\0' ) {
+			labelStr = language->GetString( slotDefs[slot]->dict.GetString( "inv_name", slotDefs[slot]->GetName() ) );
 		}
-		PublishString( ( key + "_icon" ).c_str(), icon.c_str() );
+		PublishString( pk.icon, iconStr );
 		// the retained route turns a key ending in "icon" into a bare name; images go by path
-		PublishString( ( key + "_image" ).c_str(), icon.c_str() );
-		PublishFloat( ( key + "_wide" ).c_str(), ( slot >= 0 && slotIconWide[slot] ) ? 1.0f : 0.0f );
-		PublishString( ( key + "_label" ).c_str(), label.c_str() );
+		PublishString( pk.image, iconStr );
+		PublishFloat( pk.wide, ( slot >= 0 && slotIconWide[slot] ) ? 1.0f : 0.0f );
+		PublishString( pk.label, labelStr );
 		idVec3 iconColor;
 		float iconAlpha;
 		if ( slot < 0 ) {
@@ -1279,7 +1314,7 @@ void idWeaponWheel::UpdateGui( int nowMs ) {
 			iconColor.Lerp( iconColor, st.hot, h );
 			iconAlpha = ( 0.5f + 0.5f * h ) * ( hell ? ( h > 0.0f ? ember : 1.0f ) : breathe );
 		}
-		SetColor( ( key + "_i" ).c_str(), iconColor.x, iconColor.y, iconColor.z, a * Min( 1.0f, iconAlpha + white * 0.3f ) );
+		SetColor( pk.i, iconColor.x, iconColor.y, iconColor.z, a * Min( 1.0f, iconAlpha + white * 0.3f ) );
 
 		// the partner of a pair, small
 		int partner = -1;
@@ -1289,20 +1324,20 @@ void idWeaponWheel::UpdateGui( int nowMs ) {
 				partner = other;
 			}
 		}
-		PublishString( ( key + "_alt" ).c_str(), partner >= 0 ? slotIcons[partner].c_str() : "" );
-		PublishFloat( ( key + "_altwide" ).c_str(), ( partner >= 0 && slotIconWide[partner] ) ? 1.0f : 0.0f );
-		PublishFloat( ( key + "_alt_a" ).c_str(), ( partner >= 0 && slotIcons[partner].Length() ) ? a * ( 0.3f + 0.25f * h ) : 0.0f );
+		PublishString( pk.alt, partner >= 0 ? slotIcons[partner].c_str() : "" );
+		PublishFloat( pk.altwide, ( partner >= 0 && slotIconWide[partner] ) ? 1.0f : 0.0f );
+		PublishFloat( pk.alt_a, ( partner >= 0 && slotIcons[partner].Length() ) ? a * ( 0.3f + 0.25f * h ) : 0.0f );
 
 		// ammunition
 		const int rounds = SlotRounds( slot );
-		PublishString( ( key + "_ammo" ).c_str(), ( owned && rounds >= 0 ) ? va( "%d", rounds ) : "" );
+		PublishString( pk.ammo, ( owned && rounds >= 0 ) ? va( "%d", rounds ) : "" );
 		idVec3 textColor = usable ? st.digit : st.dry;
 		textColor.Lerp( textColor, st.hot, h );
-		SetColor( ( key + "_t" ).c_str(), textColor.x, textColor.y, textColor.z, a * ( 0.4f + 0.6f * h ) );
+		SetColor( pk.t, textColor.x, textColor.y, textColor.z, a * ( 0.4f + 0.6f * h ) );
 
 		// the soul cube's spiked halo turns when it is charged, as on the HUD
 		const bool charged = owned && SlotHasAmmo( slot ) && !idStr::Icmp( slotDefs[slot]->GetName(), "weapon_soulcube" );
-		PublishFloat( ( key + "_halo" ).c_str(), charged ? a * 0.6f : 0.0f );
+		PublishFloat( pk.halo, charged ? a * 0.6f : 0.0f );
 	}
 
 	// the centre names the lit point

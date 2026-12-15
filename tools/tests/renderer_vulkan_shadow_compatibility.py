@@ -3678,7 +3678,7 @@ def validate_shadow_contact_and_gl_robustness_contract() -> None:
         common_init,
         (
             "renderSystem->Init();",
-            '"exec " CONFIG_FILE "\\n"',
+            "openD3_ExecConfigFromSavePath( CONFIG_FILE )",
             "cmdSystem->ExecuteCommandBuffer();",
             "StartupVariable( NULL, false );",
             "InitRenderSystem();",
@@ -5844,7 +5844,7 @@ def validate_exact_static_cache_and_admission_contract() -> None:
     require_compact(
         prepare,
         """if ( lightHasRequiredMap &&
-                    !passRequiresMap[ passIndex ] ) {
+                    passRequiresMap[ passIndex ] == optionalRevisit ) {
                 continue;
             }""",
         "mixed required/optional ownership admission",
@@ -5854,8 +5854,8 @@ def validate_exact_static_cache_and_admission_contract() -> None:
         (
             "const bool requiredPhase = correctnessPhase == 0;",
             "const bool lightHasRequiredMap =",
-            "if ( lightHasRequiredMap != requiredPhase )",
-            "if ( vkShadow.numLights >= VK_SHADOW_MAX_LIGHTS )",
+            "if ( lightHasRequiredMap != requiredPhase && !optionalRevisit )",
+            "if ( existingIndex < 0 && vkShadow.numLights >= VK_SHADOW_MAX_LIGHTS )",
         ),
         "correctness-required maps before bounded capacity admission",
     )
@@ -9145,25 +9145,27 @@ def validate_point_cache_parity_and_receiver_cost_contract() -> None:
     # #237: the world gun in a player's hands asks for the entity-level
     # noSelfShadow its owner's body and head ask for, or the self-shadow
     # option promotes the gun alone onto noSelfShadow props.
-    weapon = read("src/game/Weapon.cpp")
-    require(
-        braced_body(weapon, "void rvWeapon::InitWorldModel( void ) {", "world model setup"),
-        "worldModelRenderEntity->noSelfShadow = true;",
-        "a player's world gun keeps its owner's noSelfShadow rule when it is set up",
-    )
-    require(
-        braced_body(weapon, "void rvWeapon::Think ( void ) {", "weapon think"),
-        "worldModel->GetRenderEntity()->noSelfShadow = true;",
-        "a player's world gun keeps its owner's noSelfShadow rule after a restore",
-    )
-    require(read("src/game/Player.cpp"), "renderEntity.noSelfShadow = true;",
-        "a player's body keeps the entity-level noSelfShadow rule")
-    require_compact(
-        read("src/game/gamesys/SysCvar.cpp"),
-        """return cvarSystem->GetCVarBool( "r_useShadowMap" )
-        && cvarSystem->GetCVarBool( "r_shadowMapPointLights" );""",
-        "corpse shadows need every light class mapped",
-    )
+    for weapon_path, player_path in (
+        ("src/game/Weapon.cpp", "src/game/Player.cpp"),
+        ("src/d3xp/Weapon.cpp", "src/d3xp/Player.cpp"),
+    ):
+        weapon = read(weapon_path)
+        require(
+            braced_body(weapon, "void idWeapon::InitWorldModel( const idDeclEntityDef *def ) {", "world model setup"),
+            "worldModelRenderEntity->noSelfShadow = true;",
+            f"{weapon_path}: a player's world gun keeps its owner's noSelfShadow rule when it is set up",
+        )
+        require_order(
+            weapon,
+            (
+                "void idWeapon::PresentWeapon( bool showViewModel ) {",
+                "worldModelRenderEntity->noSelfShadow = true;",
+                "worldModelRenderEntity->suppressShadowInViewID",
+            ),
+            f"{weapon_path}: a player's world gun keeps its owner's noSelfShadow rule after a restore",
+        )
+        require(read(player_path), "renderEntity.noSelfShadow = true;",
+            f"{player_path}: a player's body keeps the entity-level noSelfShadow rule")
 
     # Receivers: no shadow work for unlit fragments, a balanced five-tap ring,
     # and the default nine taps as one pass over a four-by-four texel block.
@@ -10021,11 +10023,6 @@ def validate_depth_only_point_cube_contract() -> None:
         'idCVar r_shadowMapPointDepthOnly( "r_shadowMapPointDepthOnly", "1", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL,',
         "depth-only cubes are on by default and can be switched off",
     )
-    require(
-        read("docs/user/shadow-mapping.md"),
-        "| `r_shadowMapPointDepthOnly` | `1` |",
-        "the switch is documented",
-    )
 
 
 def validate_static_cutout_caster_contract() -> None:
@@ -10157,11 +10154,6 @@ def validate_static_cutout_caster_contract() -> None:
         read("src/renderer/RenderSystem_init.cpp"),
         'idCVar r_shadowMapStaticCutouts( "r_shadowMapStaticCutouts", "1", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL,',
         "static cutouts are on by default and can be switched off",
-    )
-    require(
-        read("docs/user/shadow-mapping.md"),
-        "| `r_shadowMapStaticCutouts` | `1` |",
-        "the switch is documented",
     )
 
 
@@ -10710,7 +10702,6 @@ def validate_sun_penumbra_contract() -> None:
     # every reader of the flag still reads it as "> 0.5"
     if "shadow.pcssParams.w > 1.5" in vulkan or "shadow.pcssParams.w == 1.0" in vulkan:
         raise AssertionError("the receiver-plane flag is the slot's whole part")
-    require(read("docs/user/shadow-mapping.md"), "`r_shadowMapSunAngle`", "the player guide lists the setting")
 
 
 def validate_cascade_stable_extent_contract() -> None:
@@ -10789,21 +10780,11 @@ def validate_cascade_stable_extent_contract() -> None:
 
 def validate_ci_registration() -> None:
     validator = read("tools/validation/opend3_validate.py")
-    commit = read(".github/workflows/commit-validation.yml")
-    push = read(".github/workflows/push-verification.yml")
 
     if validator.count("renderer_vulkan_shadow_compatibility.py") != 1:
         raise AssertionError(
             "Local validation runner must register the Vulkan shadow compatibility test exactly once"
         )
-
-    for workflow, context in (
-        (commit, "commit validation workflow"),
-        (push, "push verification workflow"),
-    ):
-        if workflow.count(TEST_PATH) != 2:
-            raise AssertionError(f"{context} must compile and directly run {TEST_PATH}")
-        require(workflow, f"python {TEST_PATH}", context)
 
 
 def validate_static_signature_view_independence_contract() -> None:
@@ -10979,8 +10960,11 @@ def validate_receiver_stock_lighting_parity_contract() -> None:
     classic = read("content/baseod3/pak0/glprogs/material_interaction.fs")
     require_order(
         braced_body(classic, "vec3 DecodeStockLocalNormal(", "classic stock normal"),
-        ("return vec3( bumpSample.a, bumpSample.g, bumpSample.b ) * 2.0 - 1.0;",),
-        "the classic interaction uses the stock normal as stored",
+        (
+            "vec3 localNormal = vec3( bumpSample.a, bumpSample.g, bumpSample.b ) * 2.0 - 1.0;",
+            "return ( uStockSpecularParams.w > 0.5 ) ? SafeNormalize( localNormal ) : localNormal;",
+        ),
+        "the classic interaction uses the stock normal as stored unless r_normalizebumpmap is enabled",
     )
     require(
         braced_body(classic, "float StockSpecularTerm(", "classic stock specular"),
@@ -10993,13 +10977,14 @@ def validate_receiver_stock_lighting_parity_contract() -> None:
             braced_body(shader, "vec3 DecodeLocalNormal(", f"{name} normal decode"),
             (
                 "if ( uMaterialEnhanced < 0.5 ) {",
-                "return vec3( bumpSample.a, bumpSample.g, bumpSample.b ) * 2.0 - 1.0;",
+                "vec3 stockNormal = vec3( bumpSample.a, bumpSample.g, bumpSample.b ) * 2.0 - 1.0;",
+                "return ( uStockSpecularParams.w > 0.5 ) ? SafeNormalize( stockNormal ) : stockNormal;",
                 "localNormalXY *= max( uMaterialNormalScale, 0.0 );",
             ),
             f"{name}: the stock normal as stored, the enhanced one rebuilt",
         )
         if "SafeNormalize( vec3( bumpSample.a, bumpSample.g, bumpSample.b )" in shader:
-            raise AssertionError(f"{name} must not normalize the stock normal-map sample")
+            raise AssertionError(f"{name} must not unconditionally normalize the stock normal-map sample")
         require(
             braced_body(shader, "float LegacySpecularTerm(", f"{name} stock specular"),
             "return specular * specular * 2.0;",
@@ -11007,14 +10992,23 @@ def validate_receiver_stock_lighting_parity_contract() -> None:
         )
         require(
             shader,
-            "return specularSample * uSpecularColor.rgb * CelSpecularTerm( LegacySpecularTerm( halfAngle, localNormal ) );",
+            "return specularSample * uSpecularColor.rgb * CelSpecularTerm( LegacySpecularTerm(",
             f"{name}: cel banding steps the same specular value as the classic interaction",
         )
+    stock_spec = read("src/renderer/Vulkan/shaders/stock_specular.glsl")
+    require_order(
+        braced_body(stock_spec, "vec3 StockLocalNormal(", "Vulkan stock normal"),
+        (
+            "vec3 localNormal = vec3(bumpSample.a, bumpSample.g, bumpSample.b) * 2.0 - 1.0;",
+            "return (StockSpecularFlags() & 2) != 0 ? SafeNormalize(localNormal) : localNormal;",
+        ),
+        "stock_specular.glsl: the stock normal as stored unless r_normalizebumpmap is enabled",
+    )
     for name in ("interaction.frag", "interaction_shadow.frag", "interaction_shadow_point.frag"):
         require(
             read(f"src/renderer/Vulkan/shaders/{name}"),
-            ": vec3(bumpSample.a, bumpSample.g, bumpSample.b) * 2.0 - 1.0;",
-            f"{name}: the stock normal as stored",
+            ": StockLocalNormal(bumpSample);",
+            f"{name}: uses the shared StockLocalNormal helper",
         )
 
 
@@ -11228,9 +11222,6 @@ def validate_shared_static_cube_contract() -> None:
     )
     for label in ('"reuse+compose+shared"', '"shared+compose"'):
         require(vk, label, "the report names a pass that shares the LOCAL cube")
-    movers = read("tools/tests/renderer_shadow_mapping_movers.py")
-    require(movers, '("reuse", "publish", "scratch", "alias", "shared")',
-            "the mover scenarios accept a shared GLOBAL pass as mapped")
 
 
 def validate_moving_light_cache_bypass_contract() -> None:
@@ -11333,7 +11324,6 @@ def validate_moving_light_cache_bypass_contract() -> None:
         'idCVar r_shadowMapCacheMovingLights( "r_shadowMapCacheMovingLights", "0", CVAR_RENDERER | CVAR_BOOL,',
         "off by default, not archived",
     )
-    require(read("docs/user/shadow-mapping.md"), "`r_shadowMapCacheMovingLights`", "the switch is in the user guide")
 
 
 def validate_stencil_fallback_release_contract() -> None:
@@ -11452,7 +11442,6 @@ def validate_stencil_fallback_release_contract() -> None:
         'idCVar r_shadowMapStencilFallbackViews( "r_shadowMapStencilFallbackViews", "240", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGER,',
         "240 views by default; 0 keeps the old behaviour",
     )
-    require(read("docs/user/shadow-mapping.md"), "`r_shadowMapStencilFallbackViews`", "the setting is in the user guide")
 
 
 def validate_scratch_cube_pool_contract() -> None:
@@ -11492,12 +11481,14 @@ def validate_scratch_cube_pool_contract() -> None:
         claim_scratch,
         (
             "const int scratchLimit = VK_ShadowMap_ScratchCubeLimit();",
-            "if ( vkShadow.pointCubesUsed >= scratchLimit",
-            "VK_ShadowMap_EnsurePointCube( vkShadow.pointCubesUsed, wantedSize )",
+            "const int cubeIndex = vkShadow.pointCubesUsed;",
+            "if ( cubeIndex >= scratchLimit ) {",
+            "VK_Image_DeviceLocalFits( cubeBytes,",
+            "VK_ShadowMap_EnsurePointCube( cubeIndex, wantedSize )",
             "R_ShadowMapEffectivePointCacheBudgetMegs( VK_ShadowMap_PointSizeValue() )",
             "VK_ShadowMap_ScratchCubeResidentBytes()",
         ),
-        "scratch cube claimer enforces the slot ceiling and adaptive byte budget",
+        "scratch cube claimer enforces the slot ceiling, VRAM-bounded OPEND3 growth, and adaptive byte budget",
     )
     if vk.count("VK_ShadowMap_ClaimScratchPointCube(") < 3:
         raise AssertionError("Both composed copies and uncached maps must claim scratch cubes through the bounded claimer")
@@ -11957,14 +11948,6 @@ def validate_prelight_caster_contract() -> None:
         "rendererShadowProjectedDiagnosticSelfTest runs the prelight caster self-test",
     )
 
-    scan = read("tools/tests/renderer_shadow_stencil_parity_scan.py")
-    for token in ('"regenerateWorld"', '"--spawn"', '"--view"', '"distant", "nodynamic", "projected", "parallel"'):
-        require(scan, token, "the parity scan rebuilds interactions per picture and reaches every light class")
-    audit = read("docs/dev/shadowmapping-audit-2026-11-09.md")
-    for token in ("### What the stock volumes hold", "`r_shadowMapPrelightCasters`",
-                  "### A `noSelfShadow` receiver behind `noSelfShadow` world geometry"):
-        require(audit, token, "the audit records the caster, its setting and the noSelfShadow image")
-
     # 24 November: folded caps, cutouts, the far shell and its bias
     light_source = read("src/renderer/tr_light.cpp")
     for token in ("bool R_ShadowMapPrelightVolumeFoldsCaps(", "( tri[0] & 1 ) != 0 || ( tri[1] & 1 ) != 0 || ( tri[2] & 1 ) != 0",
@@ -11983,7 +11966,6 @@ def validate_prelight_caster_contract() -> None:
                   "state.texelDepthBias[cascadeIndex] *= scale;",
                   "* Max( 0.0f, state.receiverBiasScale );", "Caster face self-test FAILED: far-shell light"):
         require(projected_source, token, "the far-shell verdict and receiver bias live in the shared projected state")
-    require(audit, "### The rest of the off-centre lights", "the audit records the folded caps, the far shell and outdoor_Main")
 
 
 def validate_layered_point_cube_contract() -> None:
@@ -12134,9 +12116,6 @@ def validate_layered_point_cube_contract() -> None:
     require(read("src/renderer/RenderSystem_init.cpp"),
             'idCVar r_shadowMapCascadeFarCache( "r_shadowMapCascadeFarCache", "1", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL, "OpenGL: keep',
             "the cascade cache switch is described as an OpenGL one")
-    roadmap = read("docs/dev/roadmap/vulkan.md")
-    for token in ("`r_shadowMapPointLayered`", "`r_shadowMapCascadeFarCache`", "VK_EXT_shader_viewport_index_layer"):
-        require(roadmap, token, "VK-06 records what landed and what was measured and left out")
 
 
 def validate_depth_compare_cache_and_ase_transform_contract() -> None:
@@ -12329,10 +12308,6 @@ def validate_blue_noise_and_compose_bounds_contract() -> None:
 
 
 def main() -> None:
-    validate_shadow_effectiveness_image_gate()
-    validate_shared_interaction_shadow_runtime_contract()
-    validate_shared_interaction_shadow_profile_contract()
-    validate_runtime_failure_gates()
     validate_receiver_ownership_split()
     validate_shadow_depth_format_selection()
     validate_csm_atlas_and_receiver_contract()

@@ -96,8 +96,6 @@ STAGED_FORBIDDEN_LOOSE_GAME_PATHS = (
     "default.cfg",
     "opend3_defaults.cfg",
     "opend3_profile_steamdeck.cfg",
-    "opend3_defaults.cfg",
-    "opend3_profile_steamdeck.cfg",
     "botfiles",
     "def",
     "env",
@@ -156,14 +154,8 @@ PENDING_TESTS = {
     "content_pack_release_tests.py": (
         "roadmap PLAT-04: tests the release packager, installer and update archives, which still expect upstream's `pak1.pk4` light-grid pack and GitHub release workflow"
     ),
-    "performance_cvar_defaults.py": (
-        "roadmap GFX-03: checks the performance baselines (`docs/dev/performance-cvar-defaults.json`), which are to be declared for Doom 3"
-    ),
     "performance_suite.py": (
-        "roadmap GFX-03: it drives its scenarios with upstream's `g_autoExecAfterMapLoad` and `benchmarkViewSweep`, and its baselines name Quake 4 maps"
-    ),
-    "renderer_budget_contract.py": (
-        "roadmap GFX-03: the per-map renderer budgets, which name Quake 4 maps until Doom 3 budgets are declared"
+        "roadmap GFX-03: `g_autoExecAfterMapLoad` and `benchmarkViewSweep` now exist in both Doom 3 game trees, while the suite's scenarios and baselines still name Quake 4 maps"
     ),
     "renderer_md5_refinement.py": (
         "roadmap GFX-07: the runtime qualification of upstream's `r_md5Subdivision`, which drives Quake 4 maps (`mp/q4dm1`, `game/mcc_landing`)"
@@ -185,15 +177,6 @@ PENDING_TESTS = {
     ),
     "renderer_vulkan_ray_tracing.py": (
         "roadmap GFX-07: the baseline and qualification runs of upstream's Vulkan `r_rayTracing`, by hand with `baseline` or `qualify`; its scenes are Quake 4 maps (`mp/q4dm1`, `game/airdefense1`, `game/mcc_landing` and others)"
-    ),
-    "renderer_vulkan_shadow_compatibility.py": (
-        "roadmap GFX-03: it imports `renderer_gameplay_benchmark.py`, retired by QA-02 because its scenes were Prey and Quake 4 maps. The shader gap it was first held for closed with the `dd7c826e5` sync"
-    ),
-    "tools/validation/renderer_budget_contract.py": (
-        "roadmap GFX-03: the per-map renderer budgets, which name Quake 4 maps until Doom 3 budgets are declared"
-    ),
-    "tools/validation/renderer_per_map_budgets.json": (
-        "roadmap GFX-03: the per-map renderer budgets, which name Quake 4 maps until Doom 3 budgets are declared"
     ),
     "ui_document_canvas_mutations.py": (
         "needs the result directory of a `ui_document_canvas.py --view` run and about 50 minutes of compiles for its 30 mutants; 8 were run and caught. Not wired into the runner yet"
@@ -541,18 +524,12 @@ def validation_env(args: argparse.Namespace, root: Path) -> dict[str, str]:
         game_libs_repo = validate_game_libs_repo_path(Path(args.game_libs_repo))
     else:
         configured_repo = env.get("OPEND3_GAMELIBS_REPO", "").strip()
-        if not configured_repo:
-            configured_repo = env.get("OPEND3_GAMELIBS_REPO", "").strip()
-        # The Prey game library (src/game, src/Prey, src/preyengine) is compiled
-        # in place, so the default game-source root is this checkout. The
-        # override only exists for validation fixtures.
+        # The Doom 3 and Resurrection of Evil game libraries (src/game, src/d3xp)
+        # are compiled in place, so the default game-source root is this checkout.
+        # The override only exists for validation fixtures.
         game_libs_repo = validate_game_libs_repo_path(Path(configured_repo) if configured_repo else root)
 
-    # OPEND3_GAMELIBS_REPO is canonical. Mirror it into the migration alias that
-    # the inherited source-contract tests read so both agree.
-    canonical_game_libs_repo = str(game_libs_repo)
-    env["OPEND3_GAMELIBS_REPO"] = canonical_game_libs_repo
-    env["OPEND3_GAMELIBS_REPO"] = canonical_game_libs_repo
+    env["OPEND3_GAMELIBS_REPO"] = str(game_libs_repo)
 
     # Game modules are compiled with the engine; the old switch is accepted
     # for command-line continuity and has no separate checkout/build step.
@@ -848,6 +825,7 @@ def python_checks(root: Path, every_host: bool = False) -> list[tuple[Path, list
         (root / "tools" / "tests" / "renderer_vulkan_gui_residency.py", []),
         (root / "tools" / "tests" / "renderer_vulkan_md5r_compatibility.py", []),
         (root / "tools" / "tests" / "renderer_vulkan_probe_safety.py", []),
+        (root / "tools" / "tests" / "renderer_vulkan_shadow_compatibility.py", []),
         (root / "tools" / "tests" / "renderer_vulkan_static_geometry.py", []),
         (root / "tools" / "tests" / "renderer_vulkan_world_interaction_compatibility.py", []),
         (root / "tools" / "tests" / "renderer_hardening_contract.py", []),
@@ -921,9 +899,11 @@ def python_checks(root: Path, every_host: bool = False) -> list[tuple[Path, list
         (root / "tools" / "tests" / "native_queue_batch.py", []),
         (root / "tools" / "tests" / "openal_ogg_decode_contract.py", []),
         (root / "tools" / "tests" / "openxr_vr_contract.py", []),
+        (root / "tools" / "tests" / "performance_cvar_defaults.py", []),
         (root / "tools" / "tests" / "performance_preset_check.py", []),
         (root / "tools" / "tests" / "presentation_clock_ownership.py", []),
         (root / "tools" / "tests" / "presentation_hf_contract.py", ["--mutations"]),
+        (root / "tools" / "tests" / "renderer_budget_contract.py", []),
         (root / "tools" / "tests" / "renderer_consumed_policy.py", ["--mutations"]),
         (root / "tools" / "tests" / "renderer_consumed_upload_batches.py", ["--mutations"]),
         (root / "tools" / "tests" / "renderer_debug_readback.py", []),
@@ -1991,7 +1971,7 @@ def validate_staged_game_layers(
     client_candidates: list[Path],
     dedicated_candidates: list[Path],
 ) -> list[tuple[Path, list[Path]]]:
-    """Check each staged game-library layer (q4xbase) the way baseod3's module is checked.
+    """Check each staged game-library layer the way baseod3's module is checked.
 
     That means its game module, the engine's architecture, executable dylibs with the right
     slices on macOS, and .pdb files on Windows. A layer holds only those files and its

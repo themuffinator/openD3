@@ -379,6 +379,14 @@ public:
 	idMat3					interpPrevViewAxis;
 	int						interpPrevViewTime;
 	bool					interpPrevViewValid;
+	bool					interpPrevThirdPerson;
+	// openD3: transient draw-time HUD and controller-feel caches; never serialized.
+	idUserInterface *		lastHudGui;
+	int						lastHudUpdateFrame;
+	int						lastHudUpdateTime;
+	int						lastHudLevelMeter;
+	int						lastControllerFeelWeapon;
+	int						lastControllerFeelValue;
 	void					CaptureInterpolationView( int tickTime ) {
 								if ( renderView != NULL ) {
 									interpPrevViewOrigin = renderView->vieworg;
@@ -864,6 +872,8 @@ ID_INLINE bool idPlayer::SelfSmooth( void ) {
 ID_INLINE void idPlayer::SetSelfSmooth( bool b ) {
 	selfSmooth = b;
 }
+
+void Doom3_ResetControllerAimAssist( bool force = false );
 
 #endif /* !__GAME_PLAYER_H__ */
 

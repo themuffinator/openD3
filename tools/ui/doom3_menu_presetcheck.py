@@ -243,11 +243,14 @@ def preset_check_document() -> dict:
 
     modal = dialog(doc, "check", "#str_232000", PLACEHOLDER, [], initial="check_apply", back="checkPickLater",
                    width=PLATE_W, height=PLATE_H, top=PLATE_TOP, contents=parts, animate=False)
+    # Keep the prompt bar inside the modal subtree so [ESC] BACK / [ENTER] SELECT
+    # remain clickable rather than blocked by the modal backdrop.
+    modal["children"].append(group("stage-low", pinned("bottom"), [prompt_bar(doc, STANDARD)]))
     nodes = {node["id"]: node for node in walk(modal)}
     assert "check_apply" in nodes and "check-title" in nodes
     doc.events["onBack"] = [{"op": "call", "event": "checkPickLater"}]
     doc.events["onActivate"] = [{"op": "call", "event": "checkShow"}, {"op": "focus", "control": "check_apply"},
                                 {"op": "playTimeline", "timeline": "edgeGlow"}]
     root = group("screen", {**FULL, "font-family": font(FACE_DEFAULT), "font-size": length(18), "color": colour([1, 1, 1, 1])},
-                 [modal, group("stage-low", pinned("bottom"), [prompt_bar(doc, STANDARD)]), edge_glow(doc)])
+                 [modal, edge_glow(doc)])
     return doc.build(root)

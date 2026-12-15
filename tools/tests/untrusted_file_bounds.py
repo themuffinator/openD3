@@ -95,8 +95,8 @@ def validate_models() -> None:
     if model_load.count("ParseMesh( parser, defaultPose.Num(), poseMat3 );") + \
             model_load.count("R_ParseMD5MeshData( parser, defaultPose.Num(), parsedMeshes[i] );") != 2:
         raise AssertionError("both md5mesh load paths must read their meshes through the bounded parser")
-    # numJoints sizes a stack allocation.
-    require_before(md5, "if ( num < 0 || num > 4096 ) {", "poseMat3 = ( idJointMat * )_alloca16(", "md5mesh joint count")
+    # numJoints sizes a stack/scratch allocation.
+    require_before(md5, "if ( num < 0 || num > 4096 ) {", "OPEND3_ALLOC16_SCRATCH( idJointMat, poseMat3Scratch, num );", "md5mesh joint count")
 
     md3 = read("src/renderer/Model_md3.cpp")
     # Every offset and count was used as the file gave it.
