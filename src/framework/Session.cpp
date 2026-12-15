@@ -4595,6 +4595,7 @@ void idSessionLocal::Clear() {
 	insideUpdateScreen = false;
 	insidePacifierUpdate = false;
 	startupLoadingHandoff = false;
+	insideMapLoadTransition = false;
 	opend3::NativeInputBeforeSessionChange();
 	insideExecuteMapChange = false;
 	stopDepth = 0;
@@ -5349,6 +5350,7 @@ void idSessionLocal::StopInternal( bool preserveWipe, bool forShutdown ) {
 		insideUpdateScreen = false;
 		opend3::NativeInputBeforeSessionChange();
 		insideExecuteMapChange = false;
+		insideMapLoadTransition = false;
 		retainedLoadingActive = false;
 		loadingAssetQueueActive = false;
 		loadingAssetQueueTotal = 0;
@@ -5878,6 +5880,7 @@ void idSessionLocal::BeginStartView( bool reveal ) {
 	const bool fresh = !RetainedUI_HasInitializationView();
 	sessionStartView = true;
 	sessionStartViewRunStart = 0;
+	Sys_GrabMouseCursor( false );
 	// Built now, it opens with its entrance. Afterwards it is already up: one
 	// built again across a module reload comes back as it is.
 	Session_BeginBlockingLoadPresentationFrame();
@@ -9202,6 +9205,13 @@ void idSessionLocal::ExecuteMapChange( bool noFadeWipe ) {
 		explicit startupHandoffScope_t( bool &flag ) : active( flag ) {}
 		~startupHandoffScope_t() { active = false; }
 	} startupHandoffScope( startupLoadingHandoff );
+	struct mapLoadTransitionScope_t {
+		bool &active;
+		explicit mapLoadTransitionScope_t( bool &flag ) : active( flag ) { active = true; }
+		~mapLoadTransitionScope_t() { active = false; }
+	} mapLoadTransitionScope( insideMapLoadTransition );
+	// Release mouse grab before any fade wipe or loading screen begins.
+	Sys_GrabMouseCursor( false );
 	// A game start that already shows that view (Create Server's, past its
 	// module reload) hands it over the same way.
 	startupLoadingHandoff = ( !mapSpawned && guiActive == NULL && !IsDedicatedServer() && RetainedUI_HasInitializationView() ) ||
@@ -9324,6 +9334,7 @@ void idSessionLocal::ExecuteMapChange( bool noFadeWipe ) {
 	insideExecuteMapChange = true;
 	startupLoadingHandoff = false;
 	EndStartView();
+	Sys_GrabMouseCursor( false );
 	LoadingPresentation_Begin( "map" );
 	mapChangeLoadScope.presentationActive = true;
 
@@ -9705,6 +9716,7 @@ void idSessionLocal::ExecuteMapChange( bool noFadeWipe ) {
 	// stop drawing the laoding screen
 	opend3::NativeInputBeforeSessionChange();
 	insideExecuteMapChange = false;
+	insideMapLoadTransition = false;
 	retainedLoadingActive = false;
 
 	// openD3: Doom 3 raised the process's working set for the load and reset it
@@ -11279,6 +11291,23 @@ bool idSessionLocal::QueryNativeInputPublication(opend3::NativeSessionPublicatio
 bool opend3::Session_QueryNativeInputPublication(NativeSessionPublication& out) noexcept {
     return sessLocal.QueryNativeInputPublication(out);
 }
+bool idSessionLocal::IsLoadingOrInitScreen() const {
+	if ( insideExecuteMapChange || insideMapLoadTransition || startupLoadingHandoff || loadingSaveGame ) {
+		return true;
+	}
+	if ( StartViewActive() || guiLoadingHold != NULL ) {
+		return true;
+	}
+	if ( !mapSpawned && readDemo == NULL && !IsGUIActive() ) {
+		return true;
+	}
+	return false;
+}
+
+bool Session_IsLoadingOrInitScreen( void ) {
+	return sessLocal.IsLoadingOrInitScreen();
+}
+
 bool idSessionLocal::IsGUIActive() const {
 	return guiActive != NULL || guiTest != NULL || RetainedUI_IsOpen();
 }
@@ -12769,9 +12798,9 @@ void idSessionLocal::Frame() {
 		return;
 	}
 
-	// if the console is down, we don't need to hold
-	// the mouse cursor
-	if ( console->Active() || com_editorActive ) {
+	// if the console is down, an editor is active, or we are on a loading/init
+	// screen, we don't need to hold the mouse cursor
+	if ( console->Active() || com_editorActive || IsLoadingOrInitScreen() ) {
 		Sys_GrabMouseCursor( false );
 	} else {
 		Sys_GrabMouseCursor( true );

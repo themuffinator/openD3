@@ -27,6 +27,7 @@ along with Doom 3 Source Code.  If not, see <http://www.gnu.org/licenses/>.
 #endif
 
 #include "../../framework/NativeInputDispatch.h"
+#include "SDL3MousePolicy.h"
 #include "SDL3WindowPolicy.h"
 #if defined(OPEND3_SDL3_POSIX_HOST)
 #if defined(__APPLE__)
@@ -1416,23 +1417,64 @@ static void SDL3_InvalidateMenuMouseRouting(void) {
 	s_menuMouseRouteActive = false;
 }
 
-static void SDL3_UpdateCursorVisibility(void) {
+static bool SDL3_IsLoadingOrInitScreen(void) {
+	if (common == NULL || !common->IsInitialized() || openD3_IsInitializationActive()) {
+		return true;
+	}
+	if (session != NULL && Session_IsLoadingOrInitScreen()) {
+		return true;
+	}
+	if (session == NULL && RetainedUI_HasInitializationView()) {
+		return true;
+	}
+	return false;
+}
+
+static opend3::sdl3::MousePolicyInput SDL3_BuildMousePolicyInput(bool useLiveWindowFocus) {
+	opend3::sdl3::MousePolicyInput input{};
+	const SDL_WindowFlags windowFlags = s_sdlWindow != NULL ? SDL_GetWindowFlags(s_sdlWindow) : 0;
+	const bool consoleActive = console != NULL && console->Active();
+	const bool routeMenuMouse = SDL3_ShouldRouteMenuMouse();
+	const bool loadingOrInit = SDL3_IsLoadingOrInitScreen();
+	const bool liveMouseFocus = (windowFlags & SDL_WINDOW_MOUSE_FOCUS) != 0;
+
+	input.ownsSystemPointer = SDL3_OwnsSystemPointer();
+	input.activeApp = useLiveWindowFocus ? Sys_SDL_IsGameWindowFocused() : win32.activeApp;
+	input.fullscreen = win32.cdsFullscreen;
+	if (useLiveWindowFocus) {
+		input.pointerInsideWindow = liveMouseFocus;
+	} else if (loadingOrInit && !routeMenuMouse) {
+		input.pointerInsideWindow = s_menuMouseInsideWindow || liveMouseFocus;
+	} else {
+		input.pointerInsideWindow = s_menuMouseInsideWindow;
+	}
+	input.mouseCaptured = SDL3_IsMouseCaptured();
+	input.mouseReleased = win32.mouseReleased;
+	input.movingWindow = win32.movingWindow;
+	input.routeMenuMouse = routeMenuMouse;
+	input.retainedPreviewOpen = RetainedUI_IsOpen() && !consoleActive;
+	input.loadingOrInitScreen = loadingOrInit;
+	input.editorActive = com_editorActive;
+	return input;
+}
+
+static void SDL3_UpdateCursorVisibilityImpl(bool useLiveWindowFocus) {
 	if (!s_sdlWindow) {
 		return;
 	}
 
-	if (SDL3_IsMouseCaptured()) {
-		(void)SDL_HideCursor();
-		return;
-	}
-
-	if (SDL3_ShouldRouteMenuMouse() && win32.activeApp && (win32.cdsFullscreen || s_menuMouseInsideWindow) &&
-		!(RetainedUI_IsOpen() && !(console && console->Active()))) {
+	const opend3::sdl3::MousePolicyDecision decision =
+		opend3::sdl3::EvaluateMousePolicy(SDL3_BuildMousePolicyInput(useLiveWindowFocus));
+	if (decision.shouldHideCursor) {
 		(void)SDL_HideCursor();
 		return;
 	}
 
 	(void)SDL_ShowCursor();
+}
+
+static void SDL3_UpdateCursorVisibility(void) {
+	SDL3_UpdateCursorVisibilityImpl(false);
 }
 
 static int SDL3_ConsumeMouseDelta(float delta, float &remainder) {
@@ -6876,6 +6918,7 @@ static bool SDL3_ApplyScreenParms(glimpParms_t parms) {
 	}
 	s_screenParmTransitionActive = false;
 	SDL3_RefreshWindowPlacement();
+	SDL3_UpdateCursorVisibility();
 	SDL3_PrintWaylandWindowState(parms.fullScreen ? "fullscreen change" : "windowed change");
 
 	return true;
@@ -7243,6 +7286,9 @@ void Sys_SDL_KeepWindowResponsive(void) {
 	lastPumpMsec = now;
 	pumping = true;
 	SDL_PumpEvents();
+	if (SDL3_IsLoadingOrInitScreen()) {
+		SDL3_UpdateCursorVisibilityImpl(true);
+	}
 	pumping = false;
 }
 
@@ -8155,9 +8201,10 @@ static void SDL3_PrintMouseCaptureDiagnosticsLine(const char *label) {
 	const bool mouseGrab = hasWindow && SDL_GetWindowMouseGrab(s_sdlWindow);
 	const bool keyboardGrab = hasWindow && SDL_GetWindowKeyboardGrab(s_sdlWindow);
 	const bool captured = SDL3_IsMouseCaptured();
+	const bool cursorVisible = SDL_CursorVisible();
 
 	common->Printf(
-		"SDL3 mouse capture diagnostics %s: window=%s videoDriver=%s nativeWayland=%s in_mouse=%s relative=%s grab=%s captured=%s kbdGrab=%s\n",
+		"SDL3 mouse capture diagnostics %s: window=%s videoDriver=%s nativeWayland=%s in_mouse=%s relative=%s grab=%s captured=%s kbdGrab=%s active=%s loadingOrInit=%s menuRoute=%s cursor=%s\n",
 		label != NULL ? label : "state",
 		hasWindow ? "yes" : "no",
 		s_sdlVideoDriverName,
@@ -8166,7 +8213,11 @@ static void SDL3_PrintMouseCaptureDiagnosticsLine(const char *label) {
 		relativeMode ? "on" : "off",
 		mouseGrab ? "on" : "off",
 		captured ? "yes" : "no",
-		keyboardGrab ? "on" : "off");
+		keyboardGrab ? "on" : "off",
+		win32.activeApp ? "yes" : "no",
+		SDL3_IsLoadingOrInitScreen() ? "yes" : "no",
+		SDL3_ShouldRouteMenuMouse() ? "yes" : "no",
+		cursorVisible ? "visible" : "hidden");
 }
 
 static void SDL3_MouseCaptureDiagnostics_f(const idCmdArgs &args) {
@@ -8204,7 +8255,6 @@ void IN_DeactivateMouseIfWindowed(void) {
 void IN_Frame(void) {
 	win32.mouseGrabbed = SDL3_IsMouseCaptured();
 
-	bool shouldGrab = true;
 	const bool routeMenuMouse = SDL3_ShouldRouteMenuMouse();
 	const bool consoleActive = console != NULL && console->Active();
 	idUserInterface *activeMenuGui = routeMenuMouse ? SDL3_GetActiveMenuGui() : NULL;
@@ -8217,39 +8267,24 @@ void IN_Frame(void) {
 		s_trackedConsoleActive = consoleActive;
 	}
 
+	opend3::sdl3::MousePolicyInput policyInput = SDL3_BuildMousePolicyInput(false);
 #if !defined(OPEND3_SDL3_POSIX_HOST)
 	if (win32.printScreenFocusReleaseUntil != 0) {
 		const uint32_t now = static_cast<uint32_t>(GetTickCount());
 		if (static_cast<int32_t>(win32.printScreenFocusReleaseUntil - now) > 0) {
-			shouldGrab = false;
+			policyInput.printScreenReleased = true;
 		} else {
 			win32.printScreenFocusReleaseUntil = 0;
 		}
 	}
 #endif
 
-	if (!SDL3_OwnsSystemPointer()) {
-		// Covers disabled mouse input and, beyond the focus test below, a window
-		// that is hidden or minimized and therefore has no pointer to confine.
-		shouldGrab = false;
-	}
-	if (routeMenuMouse) {
-		shouldGrab = false;
-	}
+	bool shouldGrab = opend3::sdl3::EvaluateMousePolicy(policyInput).shouldGrab;
 	if (!win32.activeApp) {
 		// Fullscreen must not bypass compositor focus. Session::Frame requests a
 		// grab every tick during gameplay, including frames already queued after
 		// focus loss, so keep relative mode disabled until focus is restored.
 		shouldGrab = false;
-	}
-
-	if (!win32.cdsFullscreen) {
-		if (win32.mouseReleased) {
-			shouldGrab = false;
-		}
-		if (win32.movingWindow) {
-			shouldGrab = false;
-		}
 	}
 
 	if (shouldGrab != win32.mouseGrabbed) {
@@ -8290,6 +8325,7 @@ void Sys_GrabMouseCursor(bool grabIt) {
 		// normal fullscreen gameplay captured, but focus/background transitions
 		// use this API specifically to hand the pointer back to the compositor.
 		IN_DeactivateMouse();
+		SDL3_UpdateCursorVisibility();
 		return;
 	}
 	if (wasMouseReleased != win32.mouseReleased) {

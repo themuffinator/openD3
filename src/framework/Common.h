@@ -202,6 +202,8 @@ void				openD3_BeginPresentationFrame( void );
 void				openD3_BeginPacedPresentationFrame( void );
 // Main-thread cooperative startup redraw; true while startup owns presentation.
 bool                openD3_UpdateInitialization( void );
+// True while startup, engine reload, or game-module reload owns the screen.
+bool                openD3_IsInitializationActive( void );
 // The presentation cap the throttle actually paces to. Callers that budget work
 // against a frame period must use this rather than com_maxfps directly, or their
 // budget and the throttle's period disagree and they sleep away the difference.

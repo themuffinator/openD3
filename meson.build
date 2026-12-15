@@ -323,6 +323,10 @@ if get_option('build_native_tests')
     files('tools/tests/native/ApplePlatformPolicyTest.cpp'),
     include_directories: root_include_dir, install: false)
   test('opend3-apple-platform-policy', apple_platform_policy_test, timeout: 30)
+  sdl3_mouse_policy_test = executable('opend3-sdl3-mouse-policy-test',
+    files('tools/tests/native/SDL3MousePolicyTest.cpp'),
+    include_directories: root_include_dir, install: false)
+  test('opend3-sdl3-mouse-policy', sdl3_mouse_policy_test, timeout: 30)
   apple_mobile_core_test = executable('opend3-apple-mobile-core-test',
     files('tools/tests/native/AppleMobileCoreTest.cpp'),
     include_directories: root_include_dir, install: false)

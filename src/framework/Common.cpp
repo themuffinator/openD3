@@ -975,6 +975,19 @@ bool openD3_AcceptingLoadingContinueInput( void ) {
 	return commonLoadingContinueInputActive;
 }
 
+namespace {
+thread_local int commonInitializationPhaseDepth = 0;
+
+struct CommonInitializationPhaseGuard {
+	CommonInitializationPhaseGuard() { ++commonInitializationPhaseDepth; }
+	~CommonInitializationPhaseGuard() {
+		if ( commonInitializationPhaseDepth > 0 ) {
+			--commonInitializationPhaseDepth;
+		}
+	}
+};
+}
+
 // com_speeds times
 int				time_gameFrame;
 int				time_gameDraw;
@@ -6171,6 +6184,8 @@ void Com_ReloadEngine_f( const idCmdArgs &args ) {
 	}
 
 	common->Printf( "============= ReloadEngine start =============\n" );
+	CommonInitializationPhaseGuard reloadInitGuard;
+	Sys_GrabMouseCursor( false );
 	fileSystem->SetIsFileLoadingAllowed( true );
 	if ( !menu ) {
 		if ( idAsyncNetwork::serverDedicated.GetInteger() != 1 ) {
@@ -6248,6 +6263,8 @@ void Com_ReloadGameModule_f( const idCmdArgs &args ) {
 	const idStr previousModule = cvarSystem->GetCVarString( "com_activeGameModule" );
 
 	common->Printf( "============= ReloadGameModule start =============\n" );
+	CommonInitializationPhaseGuard reloadModuleInitGuard;
+	Sys_GrabMouseCursor( false );
 	fileSystem->SetIsFileLoadingAllowed( true );
 
 #ifndef ID_DEDICATED
@@ -7877,6 +7894,10 @@ struct InitializationScope {
 };
 }
 
+bool openD3_IsInitializationActive( void ) {
+	return initializationActive || initializationDrawing || commonInitializationPhaseDepth > 0;
+}
+
 bool openD3_UpdateInitialization( void ) {
 	// Thread-local ownership is checked before touching shared renderer/UI state.
 	if ( !initializationActive ) return false;
@@ -9262,6 +9283,7 @@ idCommonLocal::InitGame
 =================
 */
 void idCommonLocal::InitGame( void ) {
+	CommonInitializationPhaseGuard initGameGuard;
 	// A game-module reload rebuilds declarations before it replays archived cfgs.
 	// Canonicalize the pending multiplayer mode at the start of that rebuild;
 	// doing this only in LoadGameDLL is too late for the decl checksum.

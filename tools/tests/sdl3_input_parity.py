@@ -149,9 +149,16 @@ def validate_keyboard_and_mouse_contract() -> None:
     require(mouse_capture_diag, "IN_DeactivateMouse();", "SDL3 mouse capture diagnostic cleanup")
     require(source, "relative=%s grab=%s captured=%s", "SDL3 mouse capture diagnostic state")
     require(input_frame, "if (!win32.activeApp)", "SDL3 fullscreen inactive-window capture gate")
+    require(input_frame, "opend3::sdl3::EvaluateMousePolicy(policyInput).shouldGrab", "SDL3 mouse policy capture gate")
     require(grab_mouse, "if (grabIt && !win32.activeApp)", "SDL3 per-frame inactive-window capture rejection")
     require(grab_mouse, "if (!grabIt)", "SDL3 explicit mouse release")
     require(grab_mouse, "IN_DeactivateMouse();", "SDL3 fullscreen/compositor mouse release")
+    require(grab_mouse, "SDL3_UpdateCursorVisibility();", "SDL3 cursor visibility refresh on release")
+    loading_init = function_body(source, "static bool SDL3_IsLoadingOrInitScreen(void) {")
+    require(loading_init, "openD3_IsInitializationActive()", "SDL3 init screen mouse policy query")
+    require(loading_init, "Session_IsLoadingOrInitScreen()", "SDL3 session loading/init screen mouse policy query")
+    keep_responsive = function_body(source, "void Sys_SDL_KeepWindowResponsive(void) {")
+    require(keep_responsive, "SDL3_UpdateCursorVisibilityImpl(true);", "SDL3 live cursor visibility refresh during blocking loads")
 
     for token in (
         "SDL3_ClearInputQueues();",

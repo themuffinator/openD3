@@ -286,6 +286,7 @@ public:
 
 	virtual bool		IsMultiplayer();
 	virtual bool		IsLoadingSaveGame() const { return loadingSaveGame; }
+	bool				IsLoadingOrInitScreen() const;
 	virtual bool		IsGUIActive() const;
 	bool				IsMapSpawned() const { return mapSpawned; }
 	// A dedicated server presents nothing: openD3-ded, and this client while it
@@ -750,6 +751,7 @@ public:
 	// screen takes over: the startup view keeps presenting instead of a fade
 	// to black and a black hold.
 	bool				startupLoadingHandoff;
+	bool				insideMapLoadTransition;	// true from ExecuteMapChange start through map load completion
 
 	bool				loadingSaveGame;	// currently loading map from a SaveGame
 	idFile *			savegameFile;		// this is the savegame file to load from

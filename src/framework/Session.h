@@ -220,6 +220,11 @@ extern	idSession *	session;
 // screen covering GetActiveGUI(). Platform cursor code follows this one.
 idUserInterface *	Session_MenuInputGUI( void );
 
+// Engine-only: true while the session is presenting a non-interactive level
+// load or startup/init screen (so platform input releases mouse grab and hides
+// the OS cursor unless an interactive GUI, console, or editor needs it).
+bool				Session_IsLoadingOrInitScreen( void );
+
 // Engine-only: stops the active game and network session for process exit
 // without re-priming main-menu resources that Shutdown() is about to destroy.
 void				Session_StopForShutdown( void );

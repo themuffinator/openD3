@@ -347,7 +347,7 @@ void idAsyncNetwork::RunFrame( void ) {
 		Sys_GrabMouseCursor( false );
 		usercmdGen->InhibitUsercmd( INHIBIT_ASYNC, true );
 	} else {
-		Sys_GrabMouseCursor( true );
+		Sys_GrabMouseCursor( !com_editorActive && !Session_IsLoadingOrInitScreen() );
 		usercmdGen->InhibitUsercmd( INHIBIT_ASYNC, false );
 	}
 
