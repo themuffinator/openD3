@@ -19,8 +19,9 @@ and the retained HUD falls back to the stock one without a warning.
 
 | Screen | Document | Specification |
 | --- | --- | --- |
-| Title screen: frame, logo, nav band, OPTIONS tab, footer links, hint line, edge glow | `guis/menu/title.rui` | 6.2, 6.3, 6.8, 9.2, 9.11 |
-| The difficulty list that rises out of NEW GAME | in `title.rui` | 6.4, 9.4 |
+| Title screen: frame, logo, nav band (`SINGLE PLAYER`, `LOAD GAME`, `MULTIPLAYER`), OPTIONS tab, footer links, hint line, edge glow | `guis/menu/title.rui` | 6.2, 6.3, 6.8, 9.2, 9.11 |
+| SINGLE PLAYER's sub-list (`CONTINUE` when a save exists, `NEW GAME`, `CHAPTERS`) and cascading `LEVEL OF DIFFICULTY` flyout (`RECRUIT`, `MARINE`, `VETERAN`, `NIGHTMARE`) | in `title.rui` | 6.4, 9.4 |
+| Chapters (level selection) page: Doom 3 plate, leading-side bridge and flairs, 27-level campaign list under `LEVEL` and `STATUS` (`Autosave` / `Fresh start` / `Locked`), unlock progress counter, levelshot preview and chamfered details card, fresh-start `DIFFICULTY` stepper (respecting `g_nightmare`), `START CHAPTER`, and bottom-notched `BACK` bar (`SINGLE PLAYER -> CHAPTERS` or `campaignSelect doom3 chapters`) | `guis/menu/chapters.rui` | 6.5 to 6.9 |
 | Exit dialog | in `title.rui` and `pause.rui` | 6.10, 7.4 |
 | Single-player pause: SAVE GAME, LOAD GAME, QUIT CURRENT GAME, RETURN TO GAME, EXIT | `guis/menu/pause.rui` | 9.10 |
 | Quit-current-game dialog | in `pause.rui` | 6.10 |
@@ -586,7 +587,9 @@ its advanced dialog, and the title's Multiplayer Settings panel with its
 skin swatches.
 `tools/ui/doom3_menu_pages.py` holds the page parts and the two pages: the page
 plate with its bridge and flair, the small glow button, the list row and its
-well, the scroll bar and the name field. The home's geometry is the atlas's;
+well, the scroll bar and the name field. `tools/ui/doom3_menu_chapters.py`
+holds the Chapters (level selection) page built from those same parts. The
+home's geometry is the atlas's;
 the page plates are the stock open-state rectangles.
 
 ```
@@ -1020,6 +1023,31 @@ from the window.
   pause, the death screen, the system check and the in-game menu loaded under
   `testGUI` with their rows (DELETE and REFRESH on the west face). No real
   controller was used.
+
+- Single Player menu tree and Chapters page, 2026-12-14, on OpenGL at 1280x720,
+  1024x768 (4:3) and 720x1280 (portrait), with `ui_retained 1`:
+  - Title nav band presents `SINGLE PLAYER`, `LOAD GAME` and `MULTIPLAYER`.
+  - Fresh profile (no saves, `ui_chaptersDoom3 1`): `SINGLE PLAYER` opens the
+    compact 2-row sub-list (`NEW GAME`, `CHAPTERS`); `NEW GAME` unfolds the
+    bridged `LEVEL OF DIFFICULTY` flyout beside it with `MARINE` focused and
+    `NIGHTMARE` locked; Back folds the flyout back into `NEW GAME` while
+    keeping `SINGLE PLAYER` open. `CHAPTERS` unfolds `guis/menu/chapters.rui`
+    showing `1 / 27`, `01 Mars City` unlocked (`Fresh start`) with the Mars
+    City levelshot preview, `02`–`27` dimmed and disabled (`Locked`), and the
+    `DIFFICULTY` stepper stepping `MARINE` -> `VETERAN`; Back plays the 250 ms
+    `pageLeave` shrink-and-fade and returns to the title with `SINGLE PLAYER`
+    open and `CHAPTERS` focused.
+  - Progressed profile (`ui_chaptersDoom3 1023`, `g_nightmare 1`): selecting
+    `05 Alpha Labs Sector 1` and pressing `START CHAPTER` loaded
+    `game/alphalabs1` into live gameplay and wrote `Autosave game/alphalabs1`.
+    Reopening the title populated `menu_continue` so `SINGLE PLAYER` expanded
+    to the 3-row sub-list (`CONTINUE`, `NEW GAME`, `CHAPTERS`), `LEVEL OF
+    DIFFICULTY` unlocked `NIGHTMARE`, and `CHAPTERS` displayed `10 / 27` with
+    `05 Alpha Labs Sector 1` marked in cyan `Autosave` (difficulty stepper
+    disabled for autosave) and `09 EnPro Plant` marked `Fresh start` (EnPro
+    levelshot, difficulty stepper enabled).
+  - Not verified: Resurrection of Evil (`d3xp`), Vulkan, controller input,
+    touch, reduced motion, and non-English languages.
 
 Not verified: Resurrection of Evil, Vulkan, a controller, touch, reduced
 motion, languages other than English, the multiplayer pause, a mod's menu, and

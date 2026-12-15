@@ -309,6 +309,8 @@ public:
 	void SelectCampaign( const char *campaign, bool start = false, bool chapters = false );
 	bool OpenRetainedCampaignSkill();
 	bool OpenRetainedCampaignChapters();
+	idUserInterface *RetainedChaptersPage();
+	void ReturnRetainedChapters();
 	// The active campaign's chapters: every level in campaign order, each
 	// unlocked once the player reaches it (Session.cpp).
 	void RecordCampaignChapter();
@@ -869,6 +871,7 @@ public:
 	// filter shows (indices into demoLibrary, newest first), the first one
 	// its rows show, the selected one (-1: none) and the filter (0: all).
 	idUserInterface *	guiRetainedDemos;
+	idUserInterface *	guiRetainedChapters;
 	idList<int>			retainedDemoRows;
 	int					retainedDemoFirst;
 	int					retainedDemoSelected;

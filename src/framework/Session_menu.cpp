@@ -6052,8 +6052,14 @@ static const char *const STOCK_CAMPAIGN_GUI = "guis/campaign_menu.gui";
 // page's. The stock page shows text as published, the retained one resolves
 // the keys itself.
 static void Session_SetCampaignPageSkill( idUserInterface *gui, int skill, bool resolve ) {
+#if defined( OPEND3 )
+    static const char *descriptions[] = { "#str_04090", "#str_04092", "#str_04094", "#str_04097" };
+    const int maxSkill = cvarSystem->GetCVarBool( "g_nightmare" ) ? 3 : 2;
+    skill = idMath::ClampInt( 0, maxSkill, skill );
+#else
     static const char *descriptions[] = { "#str_200183", "#str_200019", "#str_200184", "#str_200185", "#str_41118" };
     skill = idMath::ClampInt( 0, 4, skill );
+#endif
     gui->SetStateInt( "skill", skill );
     gui->SetStateString( "skill_description", resolve ? common->GetLanguageDict()->GetString( descriptions[skill] ) : descriptions[skill] );
 }
@@ -6065,6 +6071,12 @@ static void Session_HandleCampaignPageRequest( idSessionLocal &session, idUserIn
     const char *campaign = "doom3";
     const bool chaptersBack = !idStr::Icmp( request, "campaignChaptersBack" );
     if ( !idStr::Icmp( request, "campaignSkillBack" ) || chaptersBack ) {
+#if defined( OPEND3 )
+        if ( retained && chaptersBack ) {
+            session.ReturnRetainedChapters();
+            return;
+        }
+#endif
         if ( retained ) session.BeginRetainedCampaignSkill( gui, "", true, chaptersBack ); else session.OpenCampaignSelector( true );
         return;
     }
@@ -6073,8 +6085,16 @@ static void Session_HandleCampaignPageRequest( idSessionLocal &session, idUserIn
         // with; a fresh start takes the page's, where the page has one. The
         // retained CHAPTERS page has none, so the current difficulty stands.
         if ( gui->State().FindKey( "skill" ) != NULL ) {
+#if defined( OPEND3 )
+            const int maxSkill = cvarSystem->GetCVarBool( "g_nightmare" ) ? 3 : 2;
+            cvarSystem->SetCVarInteger( "g_skill", idMath::ClampInt( 0, maxSkill, gui->State().GetInt( "skill", "1" ) ) );
+            if ( gui->State().FindKey( "turbo" ) != NULL ) {
+                cvarSystem->SetCVarBool( "g_turboMode", gui->State().GetBool( "turbo" ) );
+            }
+#else
             cvarSystem->SetCVarInteger( "g_skill", idMath::ClampInt( 0, 4, gui->State().GetInt( "skill", "1" ) ) );
             cvarSystem->SetCVarBool( "g_turboMode", gui->State().GetBool( "turbo" ) );
+#endif
         }
         if ( !idStr::Icmp( request, "campaignSkillStart" ) ) {
             session.SelectCampaign( campaign, true );
@@ -8150,18 +8170,65 @@ void idSessionLocal::SelectCampaign( const char *campaign, bool start, bool chap
 #endif
 }
 
+idUserInterface *idSessionLocal::RetainedChaptersPage() {
+#ifndef ID_DEDICATED
+    if ( guiRetainedChapters != NULL && UI_RetainedViewFailed( guiRetainedChapters ) ) {
+        common->Warning( "retained UI: '%s' stopped drawing; the stock screen presents instead", RETAINED_CHAPTERS_GUI );
+        retainedStock.AddUnique( RETAINED_CHAPTERS_GUI );
+        guiRetainedChapters = NULL;
+    }
+    if ( !Session_RetainedScreensEnabled() || mapSpawned ) {
+        return NULL;
+    }
+    if ( guiRetainedChapters == NULL ) {
+        guiRetainedChapters = FindRetainedGui( RETAINED_CHAPTERS_GUI, true, false );
+    }
+    return guiRetainedChapters;
+#else
+    return NULL;
+#endif
+}
+
+void idSessionLocal::ReturnRetainedChapters() {
+#ifndef ID_DEDICATED
+    if ( RetainedPageActive() && guiMainMenu != NULL ) {
+        ReturnRetainedPage();
+        if ( guiRetainedHome != NULL && guiRetainedHome == guiRetainedTitle ) {
+            guiRetainedTitle->HandleNamedEvent( "returnFromChapters" );
+            PumpApplicationActions( guiRetainedTitle );
+        }
+    } else {
+        StartMenu();
+    }
+#endif
+}
+
 // The CHAPTERS page: the active campaign's levels, the chosen one focused.
 bool idSessionLocal::OpenRetainedCampaignChapters() {
 #ifdef ID_DEDICATED
     return false;
 #else
     if ( !Session_RetainedScreensEnabled() ) return false;
+#if defined( OPEND3 )
+    idUserInterface *gui = RetainedChaptersPage();
+    if ( !gui ) return false;
+    Session_SetCampaignPageSkill( gui, cvarSystem->GetCVarInteger( "g_skill" ), false );
+    PublishCampaignChapters( gui );
+    if ( retainedPageHome == NULL && guiRetainedHome != NULL && ( guiActive == guiRetainedHome || guiActive == guiMainMenu ) ) {
+        retainedPageHome = guiRetainedHome;
+        retainedPageHome->HandleNamedEvent( "depart" );
+    }
+    SetGUI( gui, NULL );
+    gui->StateChanged( common->GetPresentationTime() );
+    return true;
+#else
     idUserInterface *gui = FindRetainedGui( RETAINED_CHAPTERS_GUI, true, false );
     if ( !gui ) return false;
     PublishCampaignChapters( gui );
     SetGUI( gui, NULL );
     gui->StateChanged( common->GetPresentationTime() );
     return true;
+#endif
 #endif
 }
 
@@ -8941,7 +9008,8 @@ void idSessionLocal::HandleRetainedSessionRequest( idUserInterface *gui, const c
 #if defined( OPEND3 )
 	if ( request != NULL && gui != NULL && gui == guiActive &&
 			( !idStr::Icmp( request, "loadBack" ) || !idStr::Icmp( request, "saveBack" ) ||
-			  !idStr::Icmp( request, "controlsBack" ) || !idStr::Icmp( request, "gameBack" ) ) &&
+			  !idStr::Icmp( request, "controlsBack" ) || !idStr::Icmp( request, "gameBack" ) ||
+			  !idStr::Icmp( request, "campaignChaptersBack" ) ) &&
 			Session_BeginRetainedPageLeave( gui, request ) ) {
 		return;
 	}
@@ -9240,6 +9308,22 @@ void idSessionLocal::HandleRetainedSessionRequest( idUserInterface *gui, const c
 		return;
 	}
 #if defined( OPEND3 )
+	if ( !idStr::Icmp( request, "campaignChapters" ) ) {
+		if ( mapSpawned || retainedPagePending != NULL ) {
+			return;
+		}
+		if ( idUserInterface *chapters = RetainedChaptersPage() ) {
+			Session_SetCampaignPageSkill( chapters, cvarSystem->GetCVarInteger( "g_skill" ), false );
+			PublishCampaignChapters( chapters );
+			retainedHandoffUntil = now + RETAINED_PAGE_HANDOFF_MSEC;
+			retainedPagePending = chapters;
+			retainedPageAt = retainedHandoffUntil;
+			guiRetainedHome->HandleNamedEvent( "depart" );
+			HandleMainMenuCommands( "play main_menu_selection" );
+			return;
+		}
+		return;
+	}
 	if ( !idStr::Icmp( request, "multiplayerDemos" ) ) {
 		if ( mapSpawned || retainedPagePending != NULL ) {
 			return;
@@ -9560,6 +9644,7 @@ bool idSessionLocal::RetainedPageActive() const {
 		( guiRetainedJoin != NULL && guiActive == guiRetainedJoin ) ||
 		( guiRetainedCreate != NULL && guiActive == guiRetainedCreate ) ||
 		( guiRetainedDemos != NULL && guiActive == guiRetainedDemos ) ||
+		( guiRetainedChapters != NULL && guiActive == guiRetainedChapters ) ||
 #endif
 		( guiRetainedSettingsPage != NULL && guiActive == guiRetainedSettingsPage ) );
 }
@@ -13008,10 +13093,10 @@ void idSessionLocal::PrefetchRetainedNextPages() {
 #ifndef ID_DEDICATED
 #if defined( OPEND3 )
 	// Doom 3's homes open their pages directly: OPTIONS' three pages from
-	// the title and the pause, and the two multiplayer pages from the title.
-	static const char *const leads[][6] = {
-		{ RETAINED_TITLE_GUI, RETAINED_CONTROLS_GUI, RETAINED_GAME_GUI, RETAINED_SYSTEM_GUI, RETAINED_JOIN_GAME_GUI, RETAINED_CREATE_SERVER_GUI },
-		{ RETAINED_PAUSE_GUI, RETAINED_CONTROLS_GUI, RETAINED_GAME_GUI, RETAINED_SYSTEM_GUI, NULL, NULL }
+	// the title and the pause, CHAPTERS and the two multiplayer pages from the title.
+	static const char *const leads[][7] = {
+		{ RETAINED_TITLE_GUI, RETAINED_CHAPTERS_GUI, RETAINED_CONTROLS_GUI, RETAINED_GAME_GUI, RETAINED_SYSTEM_GUI, RETAINED_JOIN_GAME_GUI, RETAINED_CREATE_SERVER_GUI },
+		{ RETAINED_PAUSE_GUI, RETAINED_CONTROLS_GUI, RETAINED_GAME_GUI, RETAINED_SYSTEM_GUI, NULL, NULL, NULL }
 	};
 #else
 	static const char *const leads[][5] = {
@@ -13083,9 +13168,9 @@ void idSessionLocal::WarmRetainedPages() {
 #if defined( OPEND3 )
 	// Doom 3's homes, as PrefetchRetainedNextPages lists them, with the Load
 	// and Save Game pages and the credits, which load with the home.
-	static const char *const leads[][7] = {
-		{ RETAINED_TITLE_GUI, RETAINED_LOADGAME_GUI, RETAINED_CONTROLS_GUI, RETAINED_GAME_GUI, RETAINED_JOIN_GAME_GUI, RETAINED_CREATE_SERVER_GUI, RETAINED_CREDITS_GUI },
-		{ RETAINED_PAUSE_GUI, RETAINED_SAVEGAME_GUI, RETAINED_LOADGAME_GUI, RETAINED_CONTROLS_GUI, RETAINED_GAME_GUI, NULL, NULL }
+	static const char *const leads[][8] = {
+		{ RETAINED_TITLE_GUI, RETAINED_LOADGAME_GUI, RETAINED_CHAPTERS_GUI, RETAINED_CONTROLS_GUI, RETAINED_GAME_GUI, RETAINED_JOIN_GAME_GUI, RETAINED_CREATE_SERVER_GUI, RETAINED_CREDITS_GUI },
+		{ RETAINED_PAUSE_GUI, RETAINED_SAVEGAME_GUI, RETAINED_LOADGAME_GUI, RETAINED_CONTROLS_GUI, RETAINED_GAME_GUI, NULL, NULL, NULL }
 	};
 #else
 	static const char *const leads[][5] = {

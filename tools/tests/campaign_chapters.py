@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
-"""Pin the campaign chapters: Doom 3's levels in campaign order.
+"""Pin the campaign chapters: Doom 3's levels in campaign order and SP menu tree.
 
 Every level of the campaign is a chapter in campaign order; a level start
 records it as reached, a start autosave on disk counts too, and starting a
 chapter loads that autosave or starts the level fresh. The console lists and
-starts them (campaignChapters, campaignChapter <number>), and the engine keeps
-the campaign page verbs a menu would send. openD3 ships no campaign or chapter
-page of its own: upstream's stock campaign_menu.gui and retained campaigns.rui,
-campaign_skill.rui and chapters.rui were Quake 4's and are not checked here.
+starts them (campaignChapters, campaignChapter <number>), the engine keeps
+the campaign page verbs, and openD3's retained title and Chapters pages
+(guis/menu/title.rui, guis/menu/chapters.rui) expose the Single Player tree
+(SINGLE PLAYER -> CONTINUE / NEW GAME -> LEVEL OF DIFFICULTY / CHAPTERS).
 The order must match the level table in docs/user/campaigns.md.
 """
 from __future__ import annotations
 
+import json
 import re
 import sys
 from pathlib import Path
@@ -118,6 +119,61 @@ def main() -> int:
         strings = read(f"content/baseod3/pak0/strings/{language}_opend3.lang")
         for key in STRINGS:
             require(strings, f'\t"{key}"\t"', f"{language}_opend3.lang")
+
+    # Retained Doom 3 Chapters page and reworked Single Player title tree.
+    def load_rui(relative: str) -> dict:
+        lines = [line for line in read(relative).splitlines() if not line.lstrip().startswith("//")]
+        return json.loads("\n".join(lines))
+
+    def collect_ids(node: dict, out: set[str]) -> None:
+        if "id" in node:
+            out.add(node["id"])
+        for child in node.get("children", ()):
+            collect_ids(child, out)
+
+    chapters_doc = load_rui("content/baseod3/pak0/guis/menu/chapters.rui")
+    if chapters_doc.get("id") != "opend3.chapters":
+        raise AssertionError("chapters.rui must have id opend3.chapters")
+    for key in ("chapter.count", "chapter.first", "chapter.selected", "chapter.pick", "chapter.open",
+                "chapter.saved", "chapter.progress", "chapter.shot", "chapter.name", "chapter.detail",
+                "skill", "nightmare"):
+        if key not in chapters_doc.get("state", {}):
+            raise AssertionError(f"chapters.rui missing state {key!r}")
+    chapter_cmds = {a.get("arguments", {}).get("command") for a in chapters_doc.get("actions", {}).values()}
+    for cmd in ("campaignChapterSelect", "campaignChapterStart", "campaignChaptersBack",
+                "campaignSkill0", "campaignSkill1", "campaignSkill2", "campaignSkill3"):
+        if cmd not in chapter_cmds:
+            raise AssertionError(f"chapters.rui missing session action {cmd!r}")
+    chapter_ids: set[str] = set()
+    collect_ids(chapters_doc["root"], chapter_ids)
+    for ident in ("row-0", "row-26", "row-31", "chapter_skill", "chapter_start", "chapter-shot", "chapter-progress"):
+        if ident not in chapter_ids:
+            raise AssertionError(f"chapters.rui missing node {ident!r}")
+
+    title_doc = load_rui("content/baseod3/pak0/guis/menu/title.rui")
+    title_ids: set[str] = set()
+    collect_ids(title_doc["root"], title_ids)
+    for ident in ("nav_first", "sp-list", "sp_continue", "sp_newgame", "sp_chapters", "ng-list", "ng-bridge",
+                  "ng_skill0", "ng_skill1", "ng_skill2", "ng_skill3", "ng_skill3_locked"):
+        if ident not in title_ids:
+            raise AssertionError(f"title.rui missing SP menu tree node {ident!r}")
+    for event_name in ("spOpen", "spClose", "spToggle", "spHide", "returnFromChapters",
+                       "newGameOpen", "newGameClose", "newGameToggle", "chaptersGo", "continueGo"):
+        if event_name not in title_doc.get("events", {}):
+            raise AssertionError(f"title.rui missing SP event {event_name!r}")
+    title_cmds = {a.get("arguments", {}).get("command") for a in title_doc.get("actions", {}).values()}
+    for cmd in ("continue", "campaignChapters", "newGame0", "newGame1", "newGame2", "newGame3"):
+        if cmd not in title_cmds:
+            raise AssertionError(f"title.rui missing SP session action {cmd!r}")
+
+    # Engine publishes chapter.saved/chapter.progress and wires chapters.rui into the title.
+    publish = function_body(session, "void idSessionLocal::PublishCampaignChapters(")
+    require(publish, '"chapter.saved"', "PublishCampaignChapters publishes chapter.saved")
+    require(publish, '"chapter.progress"', "PublishCampaignChapters publishes chapter.progress")
+    require(menu, "RetainedChaptersPage()", "Session_menu caches and loads chapters.rui")
+    require(menu, "ReturnRetainedChapters()", "Session_menu returns from chapters.rui to the title SP menu")
+    require(menu, '"returnFromChapters"', "closing chapters.rui restores the title SP sub-list")
+
     print("campaign_chapters: ok")
     return 0
 

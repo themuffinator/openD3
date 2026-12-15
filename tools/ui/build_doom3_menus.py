@@ -26,6 +26,7 @@ from doom3_menu_kit import (
     path, picture, render, solid, stroke, token, track, trail, transform, typeface, vector, walk, held, nav_modes, SLIDE, far, pinned,
 )
 
+from doom3_menu_chapters import chapters_document
 from doom3_menu_console import console_document
 from doom3_menu_credits import credits_document, mods_panel
 from doom3_menu_death import death_document
@@ -51,6 +52,7 @@ OUTPUTS = {
     "presetcheck": PAK0 / "guis" / "menu" / "presetcheck.rui",
     "loadgame": PAK0 / "guis" / "menu" / "loadgame.rui",
     "savegame": PAK0 / "guis" / "menu" / "savegame.rui",
+    "chapters": PAK0 / "guis" / "menu" / "chapters.rui",
     "controls": PAK0 / "guis" / "menu" / "settings" / "controls.rui",
     "game": PAK0 / "guis" / "menu" / "settings" / "game.rui",
     "system": PAK0 / "guis" / "menu" / "settings" / "system.rui",
@@ -69,6 +71,9 @@ OUTPUTS = {
 
 # Stock strings (strings/english.lang in the installation).
 STR = {
+    "singleplayer": "#str_42000", "singleplayer.hint": "#str_231552",
+    "continue": "#str_42025", "continue.hint": "#str_42028",
+    "chapters": "#str_231280", "chapters.hint": "#str_231576",
     "newgame": "#str_02207", "newgame.hint": "#str_02209", "newgame.close": "#str_02208",
     "savegame": "#str_02179", "savegame.hint": "#str_02211",
     "loadgame": "#str_02187", "loadgame.hint": "#str_02213",
@@ -291,30 +296,146 @@ def options_tab(doc: Document, action: str) -> dict:
                  control=control(doc, STR["options"], ids, event=action, hint=STR["options.hint"]))
 
 
-# --------------------------------------------------------------- the new game list
+# --------------------------------------------------------- single player tree
 
 LIST_ROWS = 4
 
 
-def new_game_list(doc: Document) -> dict:
-    """Section 9.4: the difficulty list rises out of NEW GAME. A tab in
-    chrome.fill.open with a 7 u chamfer on its top-leading corner and a 2 u
-    one on its top-trailing corner (section 6.1) holds a caption (Bank 0.25)
-    and four sub-menu items at a 20 u pitch. There is no page plate: the
-    scene stays visible. Nightmare stays locked, in text.dim, until the game
-    unlocks it (g_nightmare). The list keeps its stock offsets from the
-    leading edge, with the button that owns it (section 3).
+def single_player_list(doc: Document) -> dict:
+    """The SINGLE PLAYER sub-list rising out of the first nav button:
+    CONTINUE (shown only when a save exists, via menu_continue), NEW GAME
+    (opens the cascading LEVEL OF DIFFICULTY flyout beside it) and CHAPTERS
+    (opens the retained Chapters level-selection page).
 
-    Section 8.4 (AnimMainToNG): the tab unfolds upward from the band in 300
-    ms, accel(0.2, 0.8), born as a white flash that settles in 50 + 200 ms;
-    the items arrive from 280 ms, 50 ms apart, each as a flash. Closing has no
-    stagger."""
+    Uses two bottom-anchored tab shapes (46 u for 2 rows, 66 u for 3 rows)
+    switched by menu_continue so NEW GAME and CHAPTERS never shift and the
+    plate folds cleanly down to the nav band in either state."""
+    for state_name, kind, initial in (
+        ("menu_continue", "boolean", False),
+        ("menu_continue_title", "string", ""),
+        ("menu_continue_detail", "string", ""),
+        ("menu_continue_shot", "string", ""),
+    ):
+        doc.state[state_name] = {"type": kind, "initial": initial}
+    doc.state["sp.open"] = {"type": "boolean", "initial": False}
+    doc.state["sp.shown"] = {"type": "boolean", "initial": False}
+
+    h3, h2 = U * 66, U * 46
+    shape3 = [(U * 7, 0), (U * 177, 0), (U * 179, U * 2), (U * 179, h3), (0, h3), (0, U * 7)]
+    shape2 = [(U * 7, 0), (U * 177, 0), (U * 179, U * 2), (U * 179, h2), (0, h2), (0, U * 7)]
+    tab3 = vector("sp-tab-3", {**FULL, **NO_POINTER, "transform": transform()}, [path("tab", shape3, fill=solid(token("chrome.fill.open")))])
+    flash3 = vector("sp-tab-3-flash", {**FULL, **NO_POINTER, "opacity": number(0)}, [path("tab", shape3, fill=solid([1, 1, 1, 1]))])
+    bg3 = group("sp-bg-3", {**box(0, 0, 179, 66), "display": keyword("none"), **NO_POINTER}, [tab3, flash3])
+    tab2 = vector("sp-tab-2", {**FULL, **NO_POINTER, "transform": transform()}, [path("tab", shape2, fill=solid(token("chrome.fill.open")))])
+    flash2 = vector("sp-tab-2-flash", {**FULL, **NO_POINTER, "opacity": number(0)}, [path("tab", shape2, fill=solid([1, 1, 1, 1]))])
+    bg2 = group("sp-bg-2", {**box(0, 20, 179, 46), "display": keyword("block"), **NO_POINTER}, [tab2, flash2])
+    doc.bind("sp-bg-3.display", "sp-bg-3", "display", {"op": "select", "args": [{"state": "menu_continue"}, "block", "none"]})
+    doc.bind("sp-bg-2.display", "sp-bg-2", "display", {"op": "select", "args": [{"state": "menu_continue"}, "none", "block"]})
+
+    enter = [
+        track("sp-tab-3", "transform", held([(0, transform(ty=h3 / 2, sy=0.02), DECEL), (240, transform()), (700, transform())])),
+        track("sp-tab-3-flash", "opacity", held([(0, number(0.7)), (50, number(0.5)), (280, number(0)), (700, number(0))])),
+        track("sp-tab-2", "transform", held([(0, transform(ty=h2 / 2, sy=0.02), DECEL), (240, transform()), (700, transform())])),
+        track("sp-tab-2-flash", "opacity", held([(0, number(0.7)), (50, number(0.5)), (280, number(0)), (700, number(0))])),
+    ]
+
+    item_flash = lambda ident: vector(f"{ident}-arrive", {**FULL, **NO_POINTER, "opacity": number(0)}, [
+        path("flash", [(0, 0), (U * 166, 0), (U * 171, U * 5), (U * 171, U * 19), (0, U * 19)], fill=solid([1, 1, 1, 1]))])
+
+    cont_item = menu_item(doc, "sp_continue", STR["continue"], absolute(left=0, top=0), 171, event="continueGo", hint=STR["continue.hint"], inset=10)
+    cont_row = group("sp_continue-row", {**box(4, 4, 171, 19), "opacity": number(1), "display": keyword("none")}, [cont_item, item_flash("sp_continue")])
+    doc.bind("sp_continue-row.display", "sp_continue-row", "display", {"op": "select", "args": [{"state": "menu_continue"}, "block", "none"]})
+
+    ng_item = menu_item(doc, "sp_newgame", STR["newgame"], absolute(left=0, top=0), 171, event="newGameToggle", hint=STR["newgame.hint"], inset=10)
+    # Active branch indicator when LEVEL OF DIFFICULTY is unfolded beside NEW GAME.
+    ng_open_mark = vector("sp_newgame-open", {**FULL, **NO_POINTER, "display": keyword("none")}, [
+        path("tint", [(0, 0), (U * 166, 0), (U * 171, U * 5), (U * 171, U * 19), (0, U * 19)], fill=solid(token("chrome.fill.hover", 0.35))),
+        path("edge", [(U * 169, U * 5), (U * 171, U * 5), (U * 171, U * 19), (U * 169, U * 19)], fill=solid(token("plate.outline"))),
+    ])
+    doc.bind("sp_newgame-open.display", "sp_newgame-open", "display", {"op": "select", "args": [{"state": "ng.open"}, "block", "none"]})
+    ng_row = group("sp_newgame-row", {**box(4, 24, 171, 19), "opacity": number(1)}, [ng_open_mark, ng_item, item_flash("sp_newgame")])
+
+    ch_item = menu_item(doc, "sp_chapters", STR["chapters"], absolute(left=0, top=0), 171, event="chaptersGo", hint=STR["chapters.hint"], inset=10)
+    ch_row = group("sp_chapters-row", {**box(4, 44, 171, 19), "opacity": number(1)}, [ch_item, item_flash("sp_chapters")])
+
+    rows = [cont_row, ng_row, ch_row]
+    for idx, ident in enumerate(("sp_continue", "sp_newgame", "sp_chapters")):
+        at = 220 + 50 * idx
+        enter += [
+            track(f"{ident}-row", "opacity", held([(0, number(0)), (at - 1, number(0)), (at, number(1)), (700, number(1))])),
+            track(f"{ident}-arrive", "opacity", held([(0, number(0)), (at - 1, number(0)), (at, number(0.7)), (at + 50, number(0.4)), (at + 250, number(0))])),
+        ]
+
+    doc.timeline("spEnter", 700, enter)
+    doc.timeline("spLeave", 260, [
+        track("sp-tab-3", "transform", [(0, transform(), SLIDE), (260, transform(ty=h3 / 2, sy=0.02))]),
+        track("sp-tab-3-flash", "opacity", [(0, number(0)), (260, number(0))]),
+        track("sp-tab-2", "transform", [(0, transform(), SLIDE), (260, transform(ty=h2 / 2, sy=0.02))]),
+        track("sp-tab-2-flash", "opacity", [(0, number(0)), (260, number(0))]),
+        *[track(row["id"], "opacity", [(0, number(0)), (1, number(0)), (260, number(0))]) for row in rows],
+    ], complete="spGone")
+    doc.events["spGone"] = [{"op": "if", "condition": {"op": "!", "args": [{"state": "sp.open"}]},
+                             "then": [{"op": "setState", "values": {"sp.shown": False}}]}]
+    doc.session("soundForward")
+    doc.session("soundBack")
+    doc.events["spOpen"] = [
+        {"op": "call", "event": "newGameHide"},
+        {"op": "setState", "values": {"sp.open": True, "sp.shown": True}},
+        {"op": "action", "action": "soundForward"},
+        {"op": "playTimeline", "timeline": "spEnter"},
+        {"op": "call", "event": "navFirstOpen"},
+        {"op": "if", "condition": {"state": "menu_continue"},
+         "then": [{"op": "focus", "control": "sp_continue"}],
+         "else": [{"op": "focus", "control": "sp_newgame"}]},
+    ]
+    doc.events["spClose"] = [{"op": "if", "condition": {"state": "sp.open"},
+                              "then": [{"op": "call", "event": "newGameHide"},
+                                       {"op": "setState", "values": {"sp.open": False}},
+                                       {"op": "action", "action": "soundBack"},
+                                       {"op": "playTimeline", "timeline": "spLeave"},
+                                       {"op": "call", "event": "navRest"},
+                                       {"op": "focus", "control": "nav_first"}]}]
+    doc.events["spHide"] = [{"op": "call", "event": "newGameHide"},
+                            {"op": "setState", "values": {"sp.open": False, "sp.shown": False}}]
+    doc.events["spToggle"] = [{"op": "if", "condition": {"state": "sp.open"},
+                               "then": [{"op": "call", "event": "spClose"}],
+                               "else": [{"op": "call", "event": "spOpen"}]}]
+    # Returning from CHAPTERS restores the SINGLE PLAYER list with CHAPTERS focused.
+    doc.events["returnFromChapters"] = [
+        {"op": "call", "event": "optionsHide"},
+        {"op": "call", "event": "mpHide"},
+        {"op": "call", "event": "newGameHide"},
+        {"op": "setState", "values": {"sp.open": True, "sp.shown": True}},
+        {"op": "playTimeline", "timeline": "spEnter"},
+        {"op": "call", "event": "navFirstOpen"},
+        {"op": "focus", "control": "sp_chapters"},
+    ]
+    node = group("sp-list", {**box(34, 349, 179, 66), "display": keyword("none")}, [bg3, bg2, *rows])
+    doc.bind("sp-list.display", "sp-list", "display", {"op": "select", "args": [{"state": "sp.shown"}, "block", "none"]})
+    return node
+
+
+def new_game_list(doc: Document) -> dict:
+    """Section 9.4: the difficulty list cascading beside SINGLE PLAYER -> NEW GAME.
+    A tab in chrome.fill.open with a 7 u top-leading and 2 u top-trailing chamfer
+    holds the caption (Bank 0.25) and four difficulty items at a 20 u pitch,
+    bridged to sp_newgame by a 4 u connector. There is no page plate: Mars stays
+    fully visible. Nightmare stays locked in text.dim until g_nightmare is on.
+
+    Unfolds outward from NEW GAME over 220 ms DECEL as a white flash that settles,
+    with rows arriving staggered 45 ms apart; closing folds straight back into
+    NEW GAME over 220 ms while keeping the SINGLE PLAYER list open."""
     doc.state["nightmare"] = {"type": "boolean", "initial": False, "cvar": "g_nightmare"}
-    height = U * 97   # 318 to 415 u
+    doc.state["ng.open"] = {"type": "boolean", "initial": False}
+    doc.state["ng.shown"] = {"type": "boolean", "initial": False}
+    width, height = U * 179, U * 97   # 318 to 415 u, bottom flush with sp-list
     tab_shape = [(U * 7, 0), (U * 177, 0), (U * 179, U * 2), (U * 179, height), (0, height), (0, U * 7)]
+    # 4 u connector bridging sp_newgame (y 373..392 = local y 55..74) to ng-list.
+    bridge = vector("ng-bridge", {**box(-4, 55, 4, 19), **NO_POINTER, "opacity": number(1)}, [
+        path("bridge", [(0, 0), (U * 4, 0), (U * 4, U * 19), (0, U * 19)], fill=solid(token("chrome.fill.open")))])
     tab = vector("ng-tab", {**FULL, **NO_POINTER, "transform": transform()}, [path("tab", tab_shape, fill=solid(token("chrome.fill.open")))])
     tab_flash = vector("ng-tab-flash", {**FULL, **NO_POINTER, "opacity": number(0)}, [path("tab", tab_shape, fill=solid([1, 1, 1, 1]))])
-    caption = label("ng-caption", STR["difficulty"], {**box(2, 1, 170, 13), **typeface(FACE_BANK, 0.25, 13, token("text.dim")),
+    caption = label("ng-caption", STR["difficulty"], {**box(6, 2, 168, 13), **typeface(FACE_BANK, 0.25, 13, token("text.dim")),
                                                       **NO_POINTER, "opacity": number(1)})
     rows = []
     specs = [("ng_skill0", STR["skill0"], "newGame0", STR["skill0.hint"], False),
@@ -322,21 +443,56 @@ def new_game_list(doc: Document) -> dict:
              ("ng_skill2", STR["skill2"], "newGame2", STR["skill2.hint"], False),
              ("ng_skill3", STR["skill3"], "newGame3", STR["skill3.hint"], False),
              ("ng_skill3_locked", STR["skill3"], "newGame3", STR["skill3.locked"], True)]
-    enter = [track("ng-tab", "transform", held([(0, transform(ty=height / 2, sy=0.02), DECEL), (300, transform()), (700, transform())])),
-             track("ng-tab-flash", "opacity", held([(0, number(0.7)), (50, number(0.5)), (300, number(0)), (700, number(0))])),
-             track("ng-caption", "opacity", held([(0, number(0)), (279, number(0)), (280, number(1)), (700, number(1))]))]
+    folded = transform(tx=-width / 2, sx=0.02)
+    enter = [
+        track("ng-bridge", "opacity", held([(0, number(0)), (40, number(1)), (650, number(1))])),
+        track("ng-tab", "transform", held([(0, folded, DECEL), (220, transform()), (650, transform())])),
+        track("ng-tab-flash", "opacity", held([(0, number(0.7)), (50, number(0.45)), (260, number(0)), (650, number(0))])),
+        track("ng-caption", "opacity", held([(0, number(0)), (199, number(0)), (200, number(1)), (650, number(1))])),
+    ]
     for index, (ident, key, action, hint, locked) in enumerate(specs):
         row = min(index, LIST_ROWS - 1)
-        item = menu_item(doc, ident, key, absolute(left=0, top=0), 171, action=doc.session(action), hint=hint, locked=locked)
+        item = menu_item(doc, ident, key, absolute(left=0, top=0), 171, action=doc.session(action), hint=hint, locked=locked,
+                         inset=10, navigation={"left": "sp_newgame"})
         flash = vector(f"{ident}-arrive", {**FULL, **NO_POINTER, "opacity": number(0)},
                        [path("flash", [(0, 0), (U * 166, 0), (U * 171, U * 5), (U * 171, U * 19), (0, U * 19)], fill=solid([1, 1, 1, 1]))])
-        holder = group(f"{ident}-row", {**box(0, 17 + 20 * row, 171, 19), "opacity": number(1), "display": keyword("block")}, [item, flash])
-        enter += arrival(ident, row)
+        holder = group(f"{ident}-row", {**box(4, 17 + 20 * row, 171, 19), "opacity": number(1), "display": keyword("block")}, [item, flash])
+        at = 200 + 45 * row
+        enter += [
+            track(f"{ident}-row", "opacity", held([(0, number(0)), (at - 1, number(0)), (at, number(1)), (650, number(1))])),
+            track(f"{ident}-arrive", "opacity", held([(0, number(0)), (at - 1, number(0)), (at, number(0.7)), (at + 50, number(0.4)), (at + 230, number(0))])),
+        ]
         rows.append(holder)
     doc.bind("ng_skill3-row.display", "ng_skill3-row", "display", {"op": "select", "args": [{"state": "nightmare"}, "block", "none"]})
     doc.bind("ng_skill3_locked-row.display", "ng_skill3_locked-row", "display", {"op": "select", "args": [{"state": "nightmare"}, "none", "block"]})
-    node = group("ng-list", {**box(34, 318, 179, 97), "display": keyword("none")}, [tab, tab_flash, caption, *rows])
-    sub_list(doc, "ng", "ng-tab", ["ng-caption", *[row["id"] for row in rows]], height, enter, "ng_skill1", "nav_first", "navFirstOpen")
+    doc.timeline("ngEnter", 650, enter)
+    doc.timeline("ngLeave", 220, [
+        track("ng-bridge", "opacity", [(0, number(1)), (120, number(0)), (220, number(0))]),
+        track("ng-tab", "transform", [(0, transform(), SLIDE), (220, folded)]),
+        track("ng-tab-flash", "opacity", [(0, number(0)), (220, number(0))]),
+        track("ng-caption", "opacity", [(0, number(0)), (1, number(0)), (220, number(0))]),
+        *[track(row["id"], "opacity", [(0, number(0)), (1, number(0)), (220, number(0))]) for row in rows],
+    ], complete="ngGone")
+    doc.events["ngGone"] = [{"op": "if", "condition": {"op": "!", "args": [{"state": "ng.open"}]},
+                             "then": [{"op": "setState", "values": {"ng.shown": False}}]}]
+    doc.session("soundForward")
+    doc.session("soundBack")
+    doc.events["newGameOpen"] = [
+        {"op": "setState", "values": {"ng.open": True, "ng.shown": True}},
+        {"op": "action", "action": "soundForward"},
+        {"op": "playTimeline", "timeline": "ngEnter"},
+        {"op": "focus", "control": "ng_skill1"},
+    ]
+    doc.events["newGameClose"] = [{"op": "if", "condition": {"state": "ng.open"},
+                                   "then": [{"op": "setState", "values": {"ng.open": False}},
+                                            {"op": "action", "action": "soundBack"},
+                                            {"op": "playTimeline", "timeline": "ngLeave"},
+                                            {"op": "focus", "control": "sp_newgame"}]}]
+    doc.events["newGameHide"] = [{"op": "setState", "values": {"ng.open": False, "ng.shown": False}}]
+    doc.events["newGameToggle"] = [{"op": "if", "condition": {"state": "ng.open"},
+                                    "then": [{"op": "call", "event": "newGameClose"}],
+                                    "else": [{"op": "call", "event": "newGameOpen"}]}]
+    node = group("ng-list", {**box(217, 318, 179, 97), "display": keyword("none")}, [bridge, tab, tab_flash, caption, *rows])
     doc.bind("ng-list.display", "ng-list", "display", {"op": "select", "args": [{"state": "ng.shown"}, "block", "none"]})
     return node
 
@@ -356,7 +512,7 @@ def home_document(pause: bool) -> dict:
     doc = Document("opend3.pause" if pause else "opend3.title")
     for request in ("loadGame", "settings", "quit"):
         doc.session(request)
-    lists = ("options",) if pause else ("options", "newGame", "mp")
+    lists = ("options",) if pause else ("options", "sp", "mp")
 
     def leaving(action: str) -> list:
         """A nav button that opens a page: any open list goes first, in one
@@ -377,9 +533,13 @@ def home_document(pause: bool) -> dict:
         doc.events["saveGameGo"] = leaving("saveGame")
         third = nav_button(doc, "nav_third", STR["quitgame"], third_place, event="quitGameAsk", hint=STR["quitgame.hint"])
     else:
+        doc.session("continue")
+        doc.session("campaignChapters")
         doc.session("multiplayerDemos")
+        doc.events["continueGo"] = leaving("continue")
+        doc.events["chaptersGo"] = leaving("campaignChapters")
         doc.events["mpDemosGo"] = leaving("multiplayerDemos")
-        first = nav_button(doc, "nav_first", STR["newgame"], first_place, event="newGameToggle", hint=STR["newgame.hint"])
+        first = nav_button(doc, "nav_first", STR["singleplayer"], first_place, event="spToggle", hint=STR["singleplayer.hint"])
         third = nav_button(doc, "nav_third", STR["multiplayer"], third_place, event="mpToggle", hint=STR["multiplayer.hint"])
     second = nav_button(doc, "nav_second", STR["loadgame"], {**SECOND_PLACE, "opacity": number(1)}, event="loadGameGo", hint=STR["loadgame.hint"])
     doc.events["loadGameGo"] = leaving("loadGame")
@@ -460,15 +620,18 @@ def home_document(pause: bool) -> dict:
                  link("link_credits", STR["credits"], 522, 65, action=doc.session("credits"), hint=STR["credits.hint"])]
     links.append(link("link_exit", STR["exit"], 594, 40, event="exitAsk", hint=STR["exit.hint"]))
 
-    leading = [first, options_tab(doc, "optionsToggle"), options_list(doc)]
+    leading = [first, options_tab(doc, "optionsToggle")]
+    leading_lists = [options_list(doc)]
     if not pause:
-        leading.append(new_game_list(doc))
+        leading_lists.append(single_player_list(doc))
+        leading_lists.append(new_game_list(doc))
         trailing_list = multiplayer_list(doc)
-        # One list at a time: a list that opens drops the others in one frame.
+        # One top-level list at a time: a list that opens drops the others in one frame.
         for name in lists:
             doc.events[f"{name}Open"][0:0] = [{"op": "call", "event": f"{other}Hide"} for other in lists if other != name]
     # Zero-height holders carry the anchors: their own boxes take no pointer.
     lead_side = group("lead-side", {**absolute(left=0, top=0, height=0), "width": length(50, "%")}, leading)
+    lead_lists = group("lead-lists", {**absolute(left=0, top=0, height=0), "width": length(100, "%")}, leading_lists)
     on_canvas = {**absolute(top=0, width=CANVAS_W, height=0), "left": length(50, "%"), "margin-left": length(-CANVAS_W / 2)}
     logo = group("canvas-middle", on_canvas, [
         picture("logo", LOGO, {**box(212, 155, 256, 128), **NO_POINTER, "image-color": colour([1, 1, 1, 1]), "opacity": number(1)})])
@@ -511,11 +674,12 @@ def home_document(pause: bool) -> dict:
         doc.events["onBack"] = [{"op": "if", "condition": {"state": "opt.open"}, "then": [{"op": "call", "event": "optionsClose"}],
                                  "else": [{"op": "action", "action": "resume"}]}]
     else:
-        # Back on the title closes an open list, or asks to exit.
+        # Back on the title climbs out of the difficulty flyout, then any open list, or asks to exit.
         doc.events["onBack"] = [{"op": "if", "condition": {"state": "ng.open"}, "then": [{"op": "call", "event": "newGameClose"}],
-                                 "else": [{"op": "if", "condition": {"state": "opt.open"}, "then": [{"op": "call", "event": "optionsClose"}],
-                                           "else": [{"op": "if", "condition": {"state": "mp.open"}, "then": [{"op": "call", "event": "mpClose"}],
-                                                     "else": [{"op": "call", "event": "exitAsk"}]}]}]}]
+                                 "else": [{"op": "if", "condition": {"state": "sp.open"}, "then": [{"op": "call", "event": "spClose"}],
+                                           "else": [{"op": "if", "condition": {"state": "opt.open"}, "then": [{"op": "call", "event": "optionsClose"}],
+                                                     "else": [{"op": "if", "condition": {"state": "mp.open"}, "then": [{"op": "call", "event": "mpClose"}],
+                                                               "else": [{"op": "call", "event": "exitAsk"}]}]}]}]}]
 
     hint = doc.hint_line(STANDARD)
     # Section 3: on a view taller than 4:3 the top bar and its flare stay
@@ -526,7 +690,7 @@ def home_document(pause: bool) -> dict:
     # The band chain's clock: a property no one sees (`chain` above).
     band_clock = group("band-clock", {**absolute(left=0, top=0, width=0, height=0), **NO_POINTER, "display": keyword("none"),
                                       "opacity": number(0)}, [])
-    stage = group("stage", pinned("bottom"), [frame_bottom, canvas, lead_side, trail_side, hint, band_clock])
+    stage = group("stage", pinned("bottom"), [frame_bottom, canvas, lead_side, trail_side, lead_lists, hint, band_clock])
     furniture = group("furniture", {**FULL, "opacity": number(0)}, [
         group("stage-top", {**pinned("top"), **NO_POINTER}, [frame_top]), group("stage-middle", {**pinned("middle"), **NO_POINTER}, [logo]),
         stage])
@@ -572,7 +736,7 @@ def home_document(pause: bool) -> dict:
     # The band takes the standing of whichever list is still open behind the
     # page that closed; the top bar gives the flare its corner back.
     back = [{"op": "call", "event": "navRest"}]
-    for name, mode in (("mp", "navThirdOpen"), ("ng", "navFirstOpen"), ("opt", "navOptions")):
+    for name, mode in (("mp", "navThirdOpen"), ("sp", "navFirstOpen"), ("opt", "navOptions")):
         if name == "opt" or not pause:
             back = [{"op": "if", "condition": {"state": f"{name}.open"}, "then": [{"op": "call", "event": mode}], "else": back}]
     doc.events["open"] = [{"op": "playTimeline", "timeline": "open"}, *ambient]
@@ -581,7 +745,7 @@ def home_document(pause: bool) -> dict:
                             {"op": "call", "event": "navPage"}]
     doc.events["release"] = [{"op": "playTimeline", "timeline": "release"}]
     if not pause:
-        doc.events["open"].insert(0, {"op": "call", "event": "newGameHide"})
+        doc.events["open"].insert(0, {"op": "call", "event": "spHide"})
     return doc.build(root)
 
 
@@ -647,7 +811,7 @@ def main() -> int:
     parser.add_argument("--check", action="store_true", help="fail when a generated document differs from its source")
     args = parser.parse_args()
     documents = {"title": home_document(False), "pause": home_document(True), "msgbox": message_box_document(),
-                 "loadgame": load_game_document(), "savegame": save_game_document(),
+                 "loadgame": load_game_document(), "savegame": save_game_document(), "chapters": chapters_document(),
                  "controls": controls_document(), "game": game_options_document(), "system": system_document(),
                  "credits": credits_document(), "joingame": join_game_document(),
                  "createserver": create_server_document(), "restartmenu": death_document(),

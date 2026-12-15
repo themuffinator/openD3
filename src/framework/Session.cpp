@@ -4722,6 +4722,7 @@ void idSessionLocal::Clear() {
 	guiRetainedSaveStrogg = NULL;
 	guiRetainedRestartStrogg = NULL;
 	guiRetainedDemos = NULL;
+	guiRetainedChapters = NULL;
 	retainedModSelected = -1;
 	guiRetainedRestartMenu = NULL;
 	guiRetainedCredits = NULL;
@@ -8628,6 +8629,18 @@ idStr idSessionLocal::RetainedPauseShot( const char *mapPath, const char *entity
 			}
 		}
 	}
+#endif
+	char screenshot[ MAX_STRING_CHARS ];
+	fileSystem->FindMapScreenshot( resolvedMap.c_str(), screenshot, sizeof( screenshot ) );
+#if defined( OPEND3 )
+	// Defer the generic fallback until after map-specific candidates below
+	// (including mars_city1 -> mars_city2) have been checked.
+	if ( idStr::Icmp( screenshot, "guis/assets/blankLevelShot" ) != 0 &&
+		 idStr::Icmp( screenshot, "guis/assets/blankLevelShot.tga" ) != 0 &&
+		 idStr::Icmp( screenshot, "gfx/guis/loadscreens/generic" ) != 0 &&
+		 idStr::Icmp( screenshot, "gfx/guis/loadscreens/generic.tga" ) != 0 ) {
+		candidates.Append( screenshot );
+	}
 	if ( !resolvedMap.IsEmpty() ) {
 		idStr base = resolvedMap;
 		base.BackSlashesToSlashes();
@@ -8635,12 +8648,17 @@ idStr idSessionLocal::RetainedPauseShot( const char *mapPath, const char *entity
 		base.StripPath();
 		if ( !base.IsEmpty() ) {
 			candidates.Append( va( "guis/assets/splash/%s", base.c_str() ) );
+			if ( !base.Icmp( "mars_city1" ) ) {
+				// mars_city1's retail loading screen has no backdrop picture;
+				// fall back to Mars City's levelshot so Chapter 01 shows a preview.
+				candidates.Append( "guis/assets/levelshots/mars_city2" );
+				candidates.Append( "guis/assets/splash/mars_city2" );
+			}
 		}
 	}
-#endif
-	char screenshot[ MAX_STRING_CHARS ];
-	fileSystem->FindMapScreenshot( resolvedMap.c_str(), screenshot, sizeof( screenshot ) );
+#else
 	candidates.Append( screenshot );
+#endif
 	for ( int i = 0; i < candidates.Num(); ++i ) {
 		if ( candidates[i].Length() > 0 && UI_RetainedImageSource( candidates[i].c_str() ) && Session_ImageInstalled( candidates[i].c_str() ) ) {
 			return candidates[i];
@@ -8818,6 +8836,7 @@ void idSessionLocal::PublishCampaignChapters( idUserInterface *gui, int select )
 	idStrList names;
 	names.SetNum( count );
 	int furthest = 0;
+	int unlockedCount = 0;
 	for ( int i = 0; i < count; i++ ) {
 		idDict mapDecl;
 		const char *name = Session_GetMapDeclDict( chapters[i].map, chapters[i].entityFilter, mapDecl ) ?
@@ -8826,6 +8845,7 @@ void idSessionLocal::PublishCampaignChapters( idUserInterface *gui, int select )
 		const bool open = ( reached & ( 1 << i ) ) != 0;
 		if ( open ) {
 			furthest = i;
+			++unlockedCount;
 		}
 		const char *status = !open ? SESSION_CHAPTER_STATUS_LOCKED : saves[i].Length() ? SESSION_CHAPTER_STATUS_SAVED : SESSION_CHAPTER_STATUS_FRESH;
 		if ( retained ) {
@@ -8865,6 +8885,8 @@ void idSessionLocal::PublishCampaignChapters( idUserInterface *gui, int select )
 		gui->SetStateInt( "chapter.first", 0 );
 		gui->SetStateInt( "chapter.selected", chosen );
 		gui->SetStateBool( "chapter.open", open );
+		gui->SetStateBool( "chapter.saved", saved );
+		gui->SetStateString( "chapter.progress", va( "%d / %d", unlockedCount, count ) );
 		gui->SetStateString( "chapter.shot", shot.c_str() );
 		gui->SetStateString( "chapter.name", names[chosen].c_str() );
 		gui->SetStateString( "chapter.detail", detail );

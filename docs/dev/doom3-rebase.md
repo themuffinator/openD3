@@ -1429,6 +1429,41 @@ run a map.
     `native_input_driver.py` failures were concurrent working-tree drift and
     20-way `clang++` compile timeouts).
 
+- Reworked Single Player menu tree and Doom 3 Chapters page (2026-12-14):
+  - Replaced the title screen's direct `NEW GAME` nav button with `SINGLE PLAYER`
+    (`#str_42000`), opening a Doom 3 UAC sub-list (`CONTINUE` when a save exists
+    via `menu_continue`, `NEW GAME` unfolding the bridged `LEVEL OF DIFFICULTY`
+    flyout beside it, and `CHAPTERS` opening `guis/menu/chapters.rui`).
+  - Added `tools/ui/doom3_menu_chapters.py` generating `content/baseod3/pak0/guis/menu/chapters.rui`
+    in Doom 3's slate/cyan page plate language: all 27 Doom 3 campaign levels in
+    campaign order under `LEVEL` and `STATUS` (`Autosave` / `Fresh start` /
+    `Locked`), unlock progress counter (`chapter.progress`), levelshot preview,
+    chamfered details card, fresh-start `DIFFICULTY` stepper (respecting
+    `g_nightmare`, disabled when a chapter loads from its start autosave),
+    `START CHAPTER` and bottom-notched `BACK` bar returning to the title with
+    `SINGLE PLAYER` open on `CHAPTERS` (`returnFromChapters`).
+  - Wired `RetainedChaptersPage()`, `ReturnRetainedChapters()`, `campaignChapters`
+    handoff, `campaignChaptersBack` 250 ms `pageLeave`, prefetch/warm tables,
+    `chapter.saved`/`chapter.progress` state, and `RetainedPauseShot` levelshot
+    priority (`FindMapScreenshot` before retail `guis/assets/splash/`, with
+    `mars_city1` falling back to Mars City's levelshot before `blankLevelShot`)
+    in `src/framework/Session_local.h`, `Session.cpp` and `Session_menu.cpp`.
+  - Verified live windowed on OpenGL (`ui_retained 1`, `r_fullscreen 0`) at
+    1280x720, 1024x768 (4:3) and 720x1280 (portrait) across both a fresh profile
+    (2-row `SINGLE PLAYER`, cascading `LEVEL OF DIFFICULTY`, `CHAPTERS` `1 / 27`
+    with Mars City levelshot and `MARINE` -> `VETERAN` stepper, Back restoring
+    `SINGLE PLAYER` on `CHAPTERS`) and a progressed profile (`ui_chaptersDoom3
+    1023`, `g_nightmare 1`): starting `05 Alpha Labs Sector 1` from `CHAPTERS`
+    loaded `game/alphalabs1` into play and wrote `Autosave game/alphalabs1`;
+    reopening the title presented the 3-row `SINGLE PLAYER` list (`CONTINUE`,
+    `NEW GAME`, `CHAPTERS`), unlocked `NIGHTMARE`, and distinguished cyan
+    `Autosave` rows (difficulty disabled) from `Fresh start` rows (`09 EnPro
+    Plant`, difficulty enabled). Not verified: Vulkan, Resurrection of Evil,
+    controller/touch input, or non-English languages.
+  - Automated checks: `build_doom3_menus.py --check`, `campaign_chapters.py`
+    (extended to pin `chapters.rui`, `title.rui` SP tree and session wiring),
+    and `suite_inventory.py` pass.
+
 ## Open items
 
 Listed roughly by how much they block a player. The [roadmap](roadmap.md)
