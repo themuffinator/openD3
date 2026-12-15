@@ -1540,6 +1540,29 @@ run a map.
     `renderer_budget_contract.py` (16 Doom 3 per-map budgets), and
     `renderer_vulkan_shadow_compatibility.py` into `checks` (`suite_inventory.py`:
     408 checks, 11 pending).
+- Reworked startup splash artwork and fiery red sweeping scroller (2026-12-15),
+  on the staged Windows x64 client (`openD3-client_x64.exe`, `+set r_fullscreen 0
+  +set ui_retained 1 +quit`):
+  - Replaced `assets/splash/doom3_splash.bmp` with a 512×384 24-bit BMP
+    (589,878 bytes, matching `POSIX_SPLASH_WIDTH`/`POSIX_SPLASH_HEIGHT` and
+    `SYS_SPLASH_FRAME_REF_WIDTH`/`SYS_SPLASH_FRAME_REF_HEIGHT` 1:1) featuring
+    the official beveled `DOOM³` wordmark over the fiery demonic pentagram seal
+    against a dark obsidian and crimson smoke ground.
+  - Replaced the inherited Quake 4 three-tab activity bar in
+    `src/sys/sys_splash_frame.h`, `src/sys/win32/win_syscon.cpp`,
+    `src/sys/posix/posix_syscon.cpp`, and `src/sys/sys_public.h` with a
+    shared ~60 Hz dynamic-length fiery red sweeping scroller along the bottom
+    strip (scorched-iron UAC conduit channel with ribs, furnace nodes,
+    incommensurate chasing crimson filament, trailing hot embers, upward heat
+    bloom, and warm ember-ash `ENGINE_VERSION` label), composited via a
+    dedicated Win32 DIB worker thread and an SDL3 streaming RGBA texture on
+    POSIX/macOS.
+  - Verified live by capturing 9 sequential 512×384 frames from the running
+    `openD3 Splash` window across a full sweep with zero log warnings/errors
+    (`exit=0`) and passing `macos_sdl3_backend_guard.py`,
+    `system_console_presentation.py`, `sdl3_multidisplay_windowing.py`,
+    `linux_dedicated_stock_map_smoke_contract.py`, `macos_metal_bridge.py`, and
+    `suite_inventory.py`.
 
 ## Open items
 
